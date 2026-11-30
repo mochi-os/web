@@ -812,3 +812,72 @@ describe('installShellLinkInterceptor', () => {
     expect(link.getAttribute('target')).toBeNull()
   })
 })
+
+describe('shellDownload in the top window', () => {
+  // A page outside the shell: an anonymous visitor's, as a browser embedded in
+  // another app (an Android WebView) shows it.
+  let links: { href: string; download: string }[]
+
+  beforeEach(() => {
+    Object.defineProperty(window, 'parent', {
+      configurable: true,
+      get() {
+        return window
+      },
+    })
+    links = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(
+      function (this: HTMLAnchorElement) {
+        links.push({ href: this.href, download: this.download })
+      }
+    )
+    URL.createObjectURL = vi.fn(() => 'blob:mochi/file')
+    URL.revokeObjectURL = vi.fn()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it("follows a link to this origin's file within the tap, fetching nothing", async () => {
+    const fetched = vi.fn()
+    vi.stubGlobal('fetch', fetched)
+    const { shellDownload } = await import('./shell-bridge')
+
+    const pending = shellDownload('/feeds/feed/-/attachments/one', 'picture.png')
+
+    // THE POINT: the link is followed before anything is awaited, and names
+    // the file's own address, which an embedding app can fetch; a blob's
+    // address it cannot.
+    expect(links).toEqual([
+      {
+        href: window.location.origin + '/feeds/feed/-/attachments/one',
+        download: 'picture.png',
+      },
+    ])
+    expect(fetched).not.toHaveBeenCalled()
+    expect(await pending).toBe(true)
+  })
+
+  it("fetches another origin's file rather than leaving the page for it", async () => {
+    const fetched = vi.fn(() =>
+      Promise.resolve(new Response('x', { status: 200 }))
+    )
+    vi.stubGlobal('fetch', fetched)
+    const { shellDownload } = await import('./shell-bridge')
+
+    const saved = await shellDownload(
+      'https://elsewhere.example/picture.png',
+      'picture.png'
+    )
+
+    expect(fetched).toHaveBeenCalledTimes(1)
+    expect(String((fetched.mock.calls[0] as unknown[])[0])).toBe(
+      'https://elsewhere.example/picture.png'
+    )
+    expect(saved).toBe(true)
+    // A link to it would open it in place of the page: only its blob is saved.
+    expect(links).toEqual([{ href: 'blob:mochi/file', download: 'picture.png' }])
+  })
+})

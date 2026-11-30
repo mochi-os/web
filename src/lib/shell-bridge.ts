@@ -557,6 +557,20 @@ function saveBlob(blob: Blob, name: string): void {
   }, 1000)
 }
 
+/** Follow a link that saves `url` as `name`, within the caller's tap: the
+ * browser fetches and saves the file itself, so a browser embedded in an app
+ * (an Android WebView) hands the download to that app by its address, which
+ * a blob's address never is. The name holds only for this origin's files. */
+function linkDownload(url: string, name: string): void {
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.style.display = 'none'
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+}
+
 /** Fetch a URL and save it to disk via a blob — only safe where this document
  * is same-origin and not sandboxed (the top window). */
 function directBlobDownload(url: string, name: string): Promise<boolean> {
@@ -585,7 +599,13 @@ export function shellDownload(url: string, name: string): Promise<boolean> {
   // iframe, so the parent receives an unambiguous absolute URL.
   const absolute = new URL(url, document.baseURI).href
   if (!isInShell()) {
-    return directBlobDownload(absolute, name)
+    // A link to another origin's file opens it in place of the page, so that
+    // one is fetched and saved as a blob, as far as its origin allows.
+    if (new URL(absolute).origin !== window.location.origin) {
+      return directBlobDownload(absolute, name)
+    }
+    linkDownload(absolute, name)
+    return Promise.resolve(true)
   }
   const id = ++downloadIdCounter
   return new Promise((resolve) => {
