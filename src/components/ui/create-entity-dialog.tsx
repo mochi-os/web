@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { t } from '@lingui/core/macro'
-import { useState, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Trans } from '@lingui/react/macro'
-import { z } from 'zod'
-import { useForm, type FieldPath } from 'react-hook-form'
-import { zodResolver } from '@hookform/resolvers/zod'
+import type { FieldPath } from 'react-hook-form'
+import type * as Zod from 'zod'
+import type * as FormModule from './create-entity-dialog-form'
 import { Plus, type LucideIcon } from 'lucide-react'
 import { Button } from './button'
 import {
@@ -23,14 +23,6 @@ import { Label } from './label'
 import { ColourPicker, PRESET_COLOURS } from '../colour-picker'
 import { Textarea } from './textarea'
 import { Switch } from './switch'
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from './form'
 
 // Characters the server refuses in an entity name (`^[^<>\r\n]{1,1000}$`).
 // Every app's settings page checks the same set.
@@ -81,9 +73,106 @@ export interface CreateEntityValues {
   toggles?: Record<string, boolean>
 }
 
-export function CreateEntityDialog({
-  open,
-  onOpenChange,
+// The form packages load when a create dialog first opens, or when its button
+// is pointed at or focused, not with every page whose layout mounts the dialog
+// closed: zod, react-hook-form and its resolver came to about 95 KB on each of
+// those pages. They come through create-entity-dialog-form.ts and are handed
+// to the form, so its wording stays in this file, where every app's catalog
+// already finds it.
+type FormPackages = typeof FormModule
+
+let formPackages: FormPackages | null = null
+let formPackagesLoading: Promise<FormPackages> | null = null
+
+// A failed load is forgotten so the next press asks again.
+function loadFormPackages(): Promise<FormPackages> {
+  formPackagesLoading ??= import('./create-entity-dialog-form').then(
+    (module) => (formPackages = module),
+    (error: unknown) => {
+      formPackagesLoading = null
+      throw error
+    }
+  )
+  return formPackagesLoading
+}
+
+// The button's label, written once so every app's catalog finds it once
+function createLabel(entityLabel: string): string {
+  return t`Create ${entityLabel}`
+}
+
+function preloadFormPackages() {
+  void loadFormPackages().catch(() => {})
+}
+
+export function CreateEntityDialog(props: CreateEntityDialogProps) {
+  const {
+    open,
+    onOpenChange,
+    triggerIcon: TriggerIcon,
+    triggerLabel,
+    hideTrigger,
+    entityLabel,
+  } = props
+  const [internalOpen, setInternalOpen] = useState(false)
+  const isOpen = open ?? internalOpen
+  const setIsOpen = onOpenChange ?? setInternalOpen
+  const [packages, setPackages] = useState(formPackages)
+
+  useEffect(() => {
+    if (!isOpen || packages) return
+    let current = true
+    loadFormPackages().then(
+      (loaded) => {
+        if (current) setPackages(loaded)
+      },
+      () => {
+        // Closed again, so the next press asks for the packages again
+        if (current) setIsOpen(false)
+      }
+    )
+    return () => {
+      current = false
+    }
+  }, [isOpen, packages, setIsOpen])
+
+  if (!packages) {
+    // The same button the dialog renders as its trigger once loaded
+    if (hideTrigger) return null
+    return (
+      <Button
+        size='sm'
+        className='text-sm'
+        aria-haspopup='dialog'
+        aria-expanded={false}
+        onClick={() => setIsOpen(true)}
+        onPointerEnter={preloadFormPackages}
+        onFocus={preloadFormPackages}
+      >
+        {TriggerIcon ? (
+          <TriggerIcon className='size-4' />
+        ) : (
+          <Plus className='size-4' />
+        )}
+        {triggerLabel ?? createLabel(entityLabel)}
+      </Button>
+    )
+  }
+
+  return (
+    <CreateEntityForm
+      {...props}
+      packages={packages}
+      isOpen={isOpen}
+      setIsOpen={setIsOpen}
+    />
+  )
+}
+
+function CreateEntityForm({
+  packages,
+  isOpen,
+  setIsOpen,
   triggerIcon: TriggerIcon,
   triggerLabel,
   hideTrigger,
@@ -101,10 +190,20 @@ export function CreateEntityDialog({
   onSubmit,
   isPending = false,
   submitLabel,
-}: CreateEntityDialogProps) {
-  const [internalOpen, setInternalOpen] = useState(false)
-  const isOpen = open ?? internalOpen
-  const setIsOpen = onOpenChange ?? setInternalOpen
+}: CreateEntityDialogProps & {
+  packages: FormPackages
+  isOpen: boolean
+  setIsOpen: (open: boolean) => void
+}) {
+  const {
+    useForm,
+    Form,
+    FormControl,
+    FormField,
+    FormItem,
+    FormLabel,
+    FormMessage,
+  } = packages
   // The picker is its own control rather than a form field: it has no text
   // input to validate and nothing about it can fail.
   const [colour, setColour] = useState(defaultColour)
@@ -112,27 +211,22 @@ export function CreateEntityDialog({
   // Build schema dynamically (memoized to prevent re-validation on every render)
   const schema = useMemo(
     () =>
-      z.object({
-        name: z
-          .string()
-          .min(1, t`Name is required`)
-          .max(1000, t`Name must be 1000 characters or less`)
-          .refine((val: string) => !DISALLOWED_NAME_CHARS.test(val), {
-            message: t`Name cannot contain < or > characters`,
-          }),
-        description: z.string().optional(),
-        allowSearch: z.boolean(),
-        ...Object.fromEntries(
-          extraToggles.map((toggle) => [toggle.name, z.boolean()])
-        ),
-      }),
-    [extraToggles]
+      packages.createEntitySchema(
+        extraToggles.map((toggle) => toggle.name),
+        DISALLOWED_NAME_CHARS,
+        {
+          required: t`Name is required`,
+          tooLong: t`Name must be 1000 characters or less`,
+          disallowed: t`Name cannot contain < or > characters`,
+        }
+      ),
+    [packages, extraToggles]
   )
 
-  type FormValues = z.infer<typeof schema>
+  type FormValues = Zod.infer<typeof schema>
 
   const form = useForm<FormValues>({
-    resolver: zodResolver(schema),
+    resolver: packages.createEntityResolver(schema),
     defaultValues: {
       name: '',
       description: '',
@@ -178,7 +272,7 @@ export function CreateEntityDialog({
     }
   }
 
-  const defaultSubmitLabel = t`Create ${entityLabel}`
+  const defaultSubmitLabel = createLabel(entityLabel)
 
   return (
     <ResponsiveDialog

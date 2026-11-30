@@ -27,16 +27,28 @@ vi.mock('leaflet', () => {
   }
 })
 
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import L from 'leaflet'
 import { MapView, MapTilesProvider, MAP_TILES_DEFAULT } from './map-view'
+
+// Leaflet loads when a map is first built, so a map appears a turn after the
+// render that asks for it.
+async function settle() {
+  await act(async () => {
+    await import('leaflet')
+    await Promise.resolve()
+  })
+}
 
 describe('MapView tiles', () => {
   beforeEach(() => {
     vi.mocked(L.tileLayer).mockClear()
   })
 
-  it('renders OpenStreetMap tiles with their credit when nothing is configured', () => {
+  it('renders OpenStreetMap tiles with their credit when nothing is configured', async () => {
     render(<MapView lat={1} lon={2} />)
+    await settle()
     expect(L.tileLayer).toHaveBeenCalledWith(
       MAP_TILES_DEFAULT.url,
       expect.objectContaining({ attribution: '© OpenStreetMap contributors' })
@@ -46,7 +58,7 @@ describe('MapView tiles', () => {
     )
   })
 
-  it("renders the server's tile source and shows its credit as text", () => {
+  it("renders the server's tile source and shows its credit as text", async () => {
     render(
       <MapTilesProvider
         tiles={{
@@ -57,18 +69,20 @@ describe('MapView tiles', () => {
         <MapView lat={1} lon={2} />
       </MapTilesProvider>
     )
+    await settle()
     expect(L.tileLayer).toHaveBeenCalledWith(
       'https://tiles.example/{z}/{x}/{y}.png',
       expect.objectContaining({ attribution: '© &lt;b&gt;Provider&lt;/b&gt;' })
     )
   })
 
-  it('falls back to the default when the server sends an empty source', () => {
+  it('falls back to the default when the server sends an empty source', async () => {
     render(
       <MapTilesProvider tiles={{ url: '', attribution: '' }}>
         <MapView lat={1} lon={2} />
       </MapTilesProvider>
     )
+    await settle()
     expect(L.tileLayer).toHaveBeenCalledWith(
       MAP_TILES_DEFAULT.url,
       expect.anything()
@@ -131,9 +145,10 @@ describe('MapView lazy', () => {
     Object.defineProperty(element, 'clientHeight', { value: 500 })
   }
 
-  it('builds no map, and asks for no tiles, until its box nears the screen', () => {
+  it('builds no map, and asks for no tiles, until its box nears the screen', async () => {
     const { container } = render(<MapView lat={1} lon={2} lazy />)
     const box = container.firstElementChild as HTMLElement
+    await settle()
 
     expect(L.map).not.toHaveBeenCalled()
     expect(L.tileLayer).not.toHaveBeenCalled()
@@ -144,6 +159,7 @@ describe('MapView lazy', () => {
     const [observer] = FakeObserver.instances
     expect(observer.targets).toEqual([box])
     act(() => observer.callback([{ isIntersecting: true, target: box }]))
+    await settle()
 
     expect(L.map).toHaveBeenCalledTimes(1)
     expect(vi.mocked(L.map).mock.calls[0][0]).toBe(box)
@@ -152,10 +168,11 @@ describe('MapView lazy', () => {
     expect(container.firstElementChild).toBe(box)
   })
 
-  it('stays empty while its box is still far off', () => {
+  it('stays empty while its box is still far off', async () => {
     render(<MapView lat={1} lon={2} lazy />)
     const [observer] = FakeObserver.instances
     act(() => observer.callback([{ isIntersecting: false }]))
+    await settle()
     expect(L.map).not.toHaveBeenCalled()
   })
 
@@ -191,9 +208,24 @@ describe('MapView lazy', () => {
     expect(observer.root).toBeNull()
   })
 
-  it('builds at once without lazy', () => {
+  it('builds at once without lazy', async () => {
     render(<MapView lat={1} lon={2} />)
+    await settle()
     expect(L.map).toHaveBeenCalledTimes(1)
     expect(FakeObserver.instances).toHaveLength(0)
+  })
+})
+
+describe('MapView loading', () => {
+  // Leaflet is the largest package in the library. Imported at the top of
+  // this file it shipped with the first page of every app that mounts a map
+  // picker, opened or not.
+  it('imports Leaflet only when a map is built', () => {
+    const source = readFileSync(
+      // vitest runs with lib/web as the working directory.
+      resolve(process.cwd(), 'src/components/map-view.tsx'),
+      'utf8'
+    )
+    expect(source).not.toMatch(/^import\s+(?!type\b)[^'"]*['"]leaflet['"]/m)
   })
 })

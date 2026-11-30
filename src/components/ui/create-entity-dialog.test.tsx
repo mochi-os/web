@@ -10,7 +10,9 @@ import {
   DISALLOWED_NAME_CHARS,
 } from './create-entity-dialog'
 
-function show(maximum?: number) {
+// The form's packages load when the dialog first opens, so the form appears a
+// turn after the render that opens it.
+async function show(maximum?: number) {
   const onSubmit = vi.fn(async (_values: { name: string }) => {})
   render(
     <I18nProvider i18n={i18n}>
@@ -25,12 +27,13 @@ function show(maximum?: number) {
       />
     </I18nProvider>
   )
+  await screen.findByRole('textbox')
   return onSubmit
 }
 
 describe('CreateEntityDialog', () => {
   it('accepts every name the server accepts, apostrophes included', async () => {
-    const onSubmit = show()
+    const onSubmit = await show()
     fireEvent.change(screen.getByRole('textbox'), {
       target: { value: "Ada's notes; \\ `quoted`" },
     })
@@ -44,7 +47,7 @@ describe('CreateEntityDialog', () => {
   })
 
   it('refuses the two characters the server refuses', async () => {
-    const onSubmit = show()
+    const onSubmit = await show()
     const box = screen.getByRole('textbox')
     const create = screen.getByRole('button', { name: 'Create wiki' })
     fireEvent.change(box, { target: { value: 'fine' } })
@@ -54,13 +57,13 @@ describe('CreateEntityDialog', () => {
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
-  it("stops the name at the app's own maximum when it sets one", () => {
-    show(100)
+  it("stops the name at the app's own maximum when it sets one", async () => {
+    await show(100)
     expect(screen.getByRole('textbox')).toHaveAttribute('maxlength', '100')
   })
 
-  it('leaves the name to the shared limit when the app sets none', () => {
-    show()
+  it('leaves the name to the shared limit when the app sets none', async () => {
+    await show()
     expect(screen.getByRole('textbox')).not.toHaveAttribute('maxlength')
   })
 
@@ -69,7 +72,7 @@ describe('CreateEntityDialog', () => {
     expect(DISALLOWED_NAME_CHARS.test('a<b')).toBe(true)
   })
 
-  it('interpolates the entity label as given, never re-cased', () => {
+  it('interpolates the entity label as given, never re-cased', async () => {
     render(
       <I18nProvider i18n={i18n}>
         <CreateEntityDialog
@@ -84,7 +87,7 @@ describe('CreateEntityDialog', () => {
       </I18nProvider>
     )
     expect(
-      screen.getByRole('button', { name: 'Create Wiki' })
+      await screen.findByRole('button', { name: 'Create Wiki' })
     ).toBeInTheDocument()
     expect(
       screen.getByText('Allow anyone to search for Wiki')
@@ -107,7 +110,7 @@ describe('CreateEntityDialog', () => {
         />
       </I18nProvider>
     )
-    fireEvent.change(screen.getByRole('textbox'), {
+    fireEvent.change(await screen.findByRole('textbox'), {
       target: { value: 'Notes' },
     })
     const create = screen.getByRole('button', { name: 'Create wiki' })
@@ -116,5 +119,46 @@ describe('CreateEntityDialog', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(create).toBeEnabled())
     expect(screen.getByRole('textbox')).toHaveValue('Notes')
+  })
+
+  it('opens from its own button, the form loading on the way', async () => {
+    render(
+      <I18nProvider i18n={i18n}>
+        <CreateEntityDialog
+          title='Create wiki'
+          entityLabel='wiki'
+          onSubmit={vi.fn()}
+        />
+      </I18nProvider>
+    )
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Create wiki' }))
+    expect(await screen.findByRole('textbox')).toBeInTheDocument()
+  })
+
+  // Layouts mount this dialog closed on every page. With the form packages
+  // imported at the top of this file, about 95 KB shipped with each of those
+  // pages, opened or not.
+  it('imports the form packages only when the dialog opens', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    // vitest runs with lib/web as the working directory.
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/components/ui/create-entity-dialog.tsx'),
+      'utf8'
+    )
+    for (const name of [
+      'zod',
+      'react-hook-form',
+      '@hookform/resolvers/zod',
+      './form',
+      './create-entity-dialog-form',
+    ]) {
+      const pattern = new RegExp(
+        `^import\\s+(?!type\\b)[^'"]*['"]${name.replace(/[/.]/g, '\\$&')}['"]`,
+        'm'
+      )
+      expect(source).not.toMatch(pattern)
+    }
   })
 })
