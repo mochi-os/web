@@ -58,6 +58,14 @@ function press(target: Element) {
   fireEvent.click(target)
 }
 
+// Pressing a toast's copy ends in two timers: the pressed toast's removal and
+// the toast saying how the copy went. Both run while the page is still here;
+// one left over fires after the test environment is gone and fails the run.
+async function copied() {
+  await screen.findByText(/^(Copied|Failed to copy)$/)
+  await waitFor(() => expect(screen.queryByText('Boom')).toBeNull())
+}
+
 afterEach(() => {
   vi.restoreAllMocks()
 })
@@ -129,6 +137,7 @@ describe('SidePanel', () => {
     press(copy)
 
     expect(onOpenChange).not.toHaveBeenCalled()
+    await copied()
   })
 
   it('names the dialog from the label when the title is custom', () => {
