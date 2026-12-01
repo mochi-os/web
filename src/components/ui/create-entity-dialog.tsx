@@ -9,6 +9,7 @@ import type * as Zod from 'zod'
 import type * as FormModule from './create-entity-dialog-form'
 import { Plus, type LucideIcon } from 'lucide-react'
 import { Button } from './button'
+import { prefetchAllowed } from '../../lib/route-prefetch'
 import {
   ResponsiveDialog,
   ResponsiveDialogClose,
@@ -105,6 +106,22 @@ function preloadFormPackages() {
   void loadFormPackages().catch(() => {})
 }
 
+// Every app mounts this dialog with its own button hidden and opens it from a
+// menu, so nothing here is pointed at before the first open. The packages are
+// asked for once the page has settled instead, off the first load, unless
+// fetching ahead would cost the user (data saver, a slow link, offline).
+function preloadWhenIdle(): () => void {
+  if (formPackages || !prefetchAllowed()) return () => {}
+  if (typeof window.requestIdleCallback === 'function') {
+    const handle = window.requestIdleCallback(preloadFormPackages, {
+      timeout: 5000,
+    })
+    return () => window.cancelIdleCallback(handle)
+  }
+  const timer = window.setTimeout(preloadFormPackages, 2000)
+  return () => window.clearTimeout(timer)
+}
+
 export function CreateEntityDialog(props: CreateEntityDialogProps) {
   const {
     open,
@@ -117,14 +134,18 @@ export function CreateEntityDialog(props: CreateEntityDialogProps) {
   const [internalOpen, setInternalOpen] = useState(false)
   const isOpen = open ?? internalOpen
   const setIsOpen = onOpenChange ?? setInternalOpen
-  const [packages, setPackages] = useState(formPackages)
+  const [loaded, setPackages] = useState(formPackages)
+  // Loaded since this dialog mounted, by its idle preload or another dialog
+  const packages = loaded ?? formPackages
+
+  useEffect(preloadWhenIdle, [])
 
   useEffect(() => {
     if (!isOpen || packages) return
     let current = true
     loadFormPackages().then(
-      (loaded) => {
-        if (current) setPackages(loaded)
+      (ready) => {
+        if (current) setPackages(ready)
       },
       () => {
         // Closed again, so the next press asks for the packages again
@@ -143,8 +164,9 @@ export function CreateEntityDialog(props: CreateEntityDialogProps) {
       <Button
         size='sm'
         className='text-sm'
+        type='button'
         aria-haspopup='dialog'
-        aria-expanded={false}
+        aria-expanded={isOpen}
         onClick={() => setIsOpen(true)}
         onPointerEnter={preloadFormPackages}
         onFocus={preloadFormPackages}

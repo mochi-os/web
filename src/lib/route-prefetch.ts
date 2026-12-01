@@ -40,7 +40,7 @@ interface NetworkInformation {
 // False when fetching ahead would cost the user: data saver on, a 2G-class
 // connection, offline, or a hidden tab. navigator.connection is Chromium only;
 // elsewhere it is missing and only the other checks apply.
-function prefetchAllowed(): boolean {
+export function prefetchAllowed(): boolean {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden')
     return false
   if (typeof navigator === 'undefined') return true

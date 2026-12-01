@@ -28,6 +28,7 @@ import type { ReactZoomPanPinchRef } from 'react-zoom-pan-pinch'
 import { cn } from '../../lib/utils'
 import { isInShell, shellDownload } from '../../lib/shell-bridge'
 import { AssetImage } from '../asset-image'
+import { LazyBoundary } from '../lazy-boundary'
 import { toast } from '../../lib/toast-utils'
 import { useShellStorage } from '../../hooks/use-shell-storage'
 import { useFormat } from '../../hooks/use-format'
@@ -357,6 +358,33 @@ export function ImageLightbox({
 
   if (!currentMedia) return null
 
+  // The same image with zoom, or without it where the zoom code failed to
+  // load: a dropped connection or a deploy since the page loaded would
+  // otherwise throw to the page's error screen over one picture.
+  const image = (
+    <AssetImage
+      ref={imgRef}
+      src={currentMedia.url}
+      alt={currentMedia.caption || currentMedia.name}
+      className={cn(
+        'max-h-full max-w-full object-contain transition-opacity duration-200',
+        isLoading ? 'opacity-0' : 'opacity-100'
+      )}
+      onLoad={(e) => {
+        const img = e.currentTarget
+        setNaturalSize({
+          width: img.naturalWidth,
+          height: img.naturalHeight,
+        })
+        setIsLoading(false)
+      }}
+      onError={() => {
+        setIsLoading(false)
+        setHasError(true)
+      }}
+    />
+  )
+
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
@@ -423,50 +451,38 @@ export function ImageLightbox({
               />
             ) : (
               <div onDoubleClick={handleDoubleClick} className='h-full w-full'>
-                <Suspense fallback={null}>
-                  <TransformWrapper
-                    ref={transformRef}
-                    initialScale={1}
-                    minScale={1}
-                    maxScale={8}
-                    centerOnInit
-                    doubleClick={{ disabled: true }}
-                    onTransformed={(_, state) => setCurrentScale(state.scale)}
-                  >
-                    <TransformComponent
-                      wrapperStyle={{ width: '100%', height: '100%' }}
-                      contentStyle={{
-                        width: '100%',
-                        height: '100%',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
+                <LazyBoundary
+                  fallback={
+                    <div className='flex h-full w-full items-center justify-center'>
+                      {image}
+                    </div>
+                  }
+                >
+                  <Suspense fallback={null}>
+                    <TransformWrapper
+                      ref={transformRef}
+                      initialScale={1}
+                      minScale={1}
+                      maxScale={8}
+                      centerOnInit
+                      doubleClick={{ disabled: true }}
+                      onTransformed={(_, state) => setCurrentScale(state.scale)}
                     >
-                      <AssetImage
-                        ref={imgRef}
-                        src={currentMedia.url}
-                        alt={currentMedia.caption || currentMedia.name}
-                        className={cn(
-                          'max-h-full max-w-full object-contain transition-opacity duration-200',
-                          isLoading ? 'opacity-0' : 'opacity-100'
-                        )}
-                        onLoad={(e) => {
-                          const img = e.currentTarget
-                          setNaturalSize({
-                            width: img.naturalWidth,
-                            height: img.naturalHeight,
-                          })
-                          setIsLoading(false)
+                      <TransformComponent
+                        wrapperStyle={{ width: '100%', height: '100%' }}
+                        contentStyle={{
+                          width: '100%',
+                          height: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
                         }}
-                        onError={() => {
-                          setIsLoading(false)
-                          setHasError(true)
-                        }}
-                      />
-                    </TransformComponent>
-                  </TransformWrapper>
-                </Suspense>
+                      >
+                        {image}
+                      </TransformComponent>
+                    </TransformWrapper>
+                  </Suspense>
+                </LazyBoundary>
               </div>
             )}
           </div>
