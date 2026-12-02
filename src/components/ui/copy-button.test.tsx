@@ -78,6 +78,23 @@ describe('CopyButton', () => {
     }
   })
 
+  it('keeps a second copy of the same value its own two seconds too', async () => {
+    vi.useFakeTimers()
+    try {
+      renderButton()
+      await act(async () => fireEvent.click(screen.getByRole('button')))
+      await act(async () => vi.advanceTimersByTime(1500))
+      await act(async () => fireEvent.click(screen.getByRole('button')))
+      // Two seconds after the first copy, one after the second
+      await act(async () => vi.advanceTimersByTime(1000))
+      expect(screen.queryByTestId('own-icon')).toBeNull()
+      await act(async () => vi.advanceTimersByTime(1500))
+      expect(screen.getByTestId('own-icon')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('still copies when a wrapper passes its own click handler', async () => {
     const { shellClipboardWrite } = await import('../../lib/shell-bridge')
     const wrapperClick = vi.fn()
