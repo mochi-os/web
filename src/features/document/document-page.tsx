@@ -1,41 +1,13 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-import { queryOptions, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { BookOpen, FileText, Loader2, Lock } from 'lucide-react'
 import { Main } from '../../components/layout/main'
 import { PageHeader } from '../../components/layout/page-header'
-import { apiClient } from '../../lib/api-client'
 import { usePageTitle } from '../../hooks/use-page-title'
-
-export type DocumentName = 'rules' | 'terms' | 'privacy'
-
-interface DocumentResponse {
-  name: string
-  body: string
-  html: string
-}
-
-/**
- * One of the server-level documents, as the page below and a route's loader
- * ask for it, so a loader that starts it beside the route's code hands the
- * page its answer. Fresh across the page mounting; the documents change only
- * when an administrator edits them.
- */
-export function documentQuery(name: DocumentName) {
-  return queryOptions({
-    queryKey: ['document', name],
-    queryFn: async () => {
-      const response = await apiClient.post<DocumentResponse>(
-        '-/document/get',
-        { name }
-      )
-      return response.data.html ?? ''
-    },
-    staleTime: 30_000,
-  })
-}
+import { documentQuery, type DocumentName } from './document-query'
 
 const typography = [
   '[&_h1]:text-3xl [&_h1]:font-bold [&_h1]:mt-2 [&_h1]:mb-6',

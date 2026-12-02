@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { t } from '@lingui/core/macro'
-import { useState, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Trans } from '@lingui/react/macro'
-import { z } from 'zod'
-import { useForm, type FieldPath } from 'react-hook-form'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { Plus, type LucideIcon } from 'lucide-react'
+import type { FieldPath } from 'react-hook-form'
+import type * as Zod from 'zod'
+import type * as FormModule from './create-entity-dialog-form'
+import { Loader2, Plus, type LucideIcon } from 'lucide-react'
 import { Button } from './button'
+import { prefetchAllowed } from '../../lib/route-prefetch'
+import { connectionErrorMessage } from '../../lib/error-normalizer'
+import { toast } from '../../lib/toast-utils'
 import {
   ResponsiveDialog,
   ResponsiveDialogClose,
@@ -23,14 +26,6 @@ import { Label } from './label'
 import { ColourPicker, PRESET_COLOURS } from '../colour-picker'
 import { Textarea } from './textarea'
 import { Switch } from './switch'
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from './form'
 
 // Characters the server refuses in an entity name (`^[^<>\r\n]{1,1000}$`).
 // Every app's settings page checks the same set.
@@ -81,14 +76,177 @@ export interface CreateEntityValues {
   toggles?: Record<string, boolean>
 }
 
-export function CreateEntityDialog({
+// The form packages load when a create dialog first opens, or when its button
+// is pointed at or focused, not with every page whose layout mounts the dialog
+// closed: zod, react-hook-form and its resolver came to about 95 KB on each of
+// those pages. They come through create-entity-dialog-form.ts and are handed
+// to the form, so its wording stays in this file, where every app's catalog
+// already finds it.
+type FormPackages = typeof FormModule
+
+let formPackages: FormPackages | null = null
+let formPackagesLoading: Promise<FormPackages> | null = null
+
+// A failed load is forgotten, here and by the app's module loader, so the next
+// press asks again.
+function loadFormPackages(): Promise<FormPackages> {
+  formPackagesLoading ??= import('./create-entity-dialog-form').then(
+    (module) => (formPackages = module),
+    (error: unknown) => {
+      formPackagesLoading = null
+      throw error
+    }
+  )
+  return formPackagesLoading
+}
+
+// The button's label, written once so every app's catalog finds it once
+function createLabel(entityLabel: string): string {
+  return t`Create ${entityLabel}`
+}
+
+function preloadFormPackages() {
+  void loadFormPackages().catch(() => {})
+}
+
+// Pointing at or focusing the dialog's own button fetches ahead where
+// route-prefetch would fetch a page's code ahead, and nowhere else.
+function preloadOnIntent() {
+  if (prefetchAllowed()) preloadFormPackages()
+}
+
+// Every app mounts this dialog with its own button hidden and opens it from a
+// menu, so nothing here is pointed at before the first open. The packages are
+// asked for once the page has settled instead, off the first load, unless
+// fetching ahead would cost the user (data saver, a slow link, offline). A page
+// opened in a background tab waits until it is first shown: deciding once, at
+// mount, left such a page without the form until its first press.
+function preloadWhenIdle(): () => void {
+  if (formPackages) return () => {}
+  let cancel = () => {}
+  const schedule = () => {
+    if (formPackages || !prefetchAllowed()) return
+    if (typeof window.requestIdleCallback === 'function') {
+      const handle = window.requestIdleCallback(preloadFormPackages, {
+        timeout: 5000,
+      })
+      cancel = () => window.cancelIdleCallback(handle)
+    } else {
+      const timer = window.setTimeout(preloadFormPackages, 2000)
+      cancel = () => window.clearTimeout(timer)
+    }
+  }
+  if (document.visibilityState !== 'hidden') {
+    schedule()
+    return () => cancel()
+  }
+  const shown = () => {
+    if (document.visibilityState === 'hidden') return
+    document.removeEventListener('visibilitychange', shown)
+    schedule()
+  }
+  document.addEventListener('visibilitychange', shown)
+  return () => {
+    document.removeEventListener('visibilitychange', shown)
+    cancel()
+  }
+}
+
+export function CreateEntityDialog(props: CreateEntityDialogProps) {
+  const {
+    open,
+    onOpenChange,
+    triggerIcon: TriggerIcon,
+    triggerLabel,
+    hideTrigger,
+    icon: Icon,
+    title,
+    entityLabel,
+  } = props
+  const [internalOpen, setInternalOpen] = useState(false)
+  const isOpen = open ?? internalOpen
+  const setIsOpen = onOpenChange ?? setInternalOpen
+  const [loaded, setPackages] = useState(formPackages)
+  // Loaded since this dialog mounted, by its idle preload or another dialog
+  const packages = loaded ?? formPackages
+
+  useEffect(preloadWhenIdle, [])
+
+  useEffect(() => {
+    if (!isOpen || packages) return
+    let current = true
+    loadFormPackages().then(
+      (ready) => {
+        if (current) setPackages(ready)
+      },
+      () => {
+        // The dialog cannot work without its form. It closes and says why,
+        // and the next press asks for the packages again.
+        if (!current) return
+        setIsOpen(false)
+        toast.error(connectionErrorMessage())
+      }
+    )
+    return () => {
+      current = false
+    }
+  }, [isOpen, packages, setIsOpen])
+
+  // One dialog from the first press: its title shows at once, and the form
+  // takes the spinner's place when its packages arrive. The form lives inside
+  // the content, which closing unmounts, so each open starts empty.
+  return (
+    <ResponsiveDialog
+      open={isOpen}
+      onOpenChange={setIsOpen}
+      shouldCloseOnInteractOutside={false}
+    >
+      {!hideTrigger && (
+        <ResponsiveDialogTrigger asChild>
+          <Button
+            size='sm'
+            className='text-sm'
+            onPointerEnter={preloadOnIntent}
+            onFocus={preloadOnIntent}
+          >
+            {TriggerIcon ? (
+              <TriggerIcon className='size-4' />
+            ) : (
+              <Plus className='size-4' />
+            )}
+            {triggerLabel ?? createLabel(entityLabel)}
+          </Button>
+        </ResponsiveDialogTrigger>
+      )}
+      <ResponsiveDialogContent className='sm:max-w-[520px]'>
+        <ResponsiveDialogHeader>
+          <ResponsiveDialogTitle className='flex items-center gap-2'>
+            {Icon && <Icon className='size-5' />}
+            {title}
+          </ResponsiveDialogTitle>
+        </ResponsiveDialogHeader>
+        {packages ? (
+          <CreateEntityForm
+            {...props}
+            open={isOpen}
+            packages={packages}
+            close={() => setIsOpen(false)}
+          />
+        ) : (
+          <div className='flex justify-center py-8' aria-busy>
+            <Loader2 className='size-6 animate-spin text-muted-foreground' />
+          </div>
+        )}
+      </ResponsiveDialogContent>
+    </ResponsiveDialog>
+  )
+}
+
+// The form inside the dialog, once its packages are here
+function CreateEntityForm({
   open,
-  onOpenChange,
-  triggerIcon: TriggerIcon,
-  triggerLabel,
-  hideTrigger,
-  icon: Icon,
-  title,
+  packages,
+  close,
   entityLabel,
   maximum,
   showDescription,
@@ -101,10 +259,19 @@ export function CreateEntityDialog({
   onSubmit,
   isPending = false,
   submitLabel,
-}: CreateEntityDialogProps) {
-  const [internalOpen, setInternalOpen] = useState(false)
-  const isOpen = open ?? internalOpen
-  const setIsOpen = onOpenChange ?? setInternalOpen
+}: CreateEntityDialogProps & {
+  packages: FormPackages
+  close: () => void
+}) {
+  const {
+    useForm,
+    Form,
+    FormControl,
+    FormField,
+    FormItem,
+    FormLabel,
+    FormMessage,
+  } = packages
   // The picker is its own control rather than a form field: it has no text
   // input to validate and nothing about it can fail.
   const [colour, setColour] = useState(defaultColour)
@@ -112,27 +279,22 @@ export function CreateEntityDialog({
   // Build schema dynamically (memoized to prevent re-validation on every render)
   const schema = useMemo(
     () =>
-      z.object({
-        name: z
-          .string()
-          .min(1, t`Name is required`)
-          .max(1000, t`Name must be 1000 characters or less`)
-          .refine((val: string) => !DISALLOWED_NAME_CHARS.test(val), {
-            message: t`Name cannot contain < or > characters`,
-          }),
-        description: z.string().optional(),
-        allowSearch: z.boolean(),
-        ...Object.fromEntries(
-          extraToggles.map((toggle) => [toggle.name, z.boolean()])
-        ),
-      }),
-    [extraToggles]
+      packages.createEntitySchema(
+        extraToggles.map((toggle) => toggle.name),
+        DISALLOWED_NAME_CHARS,
+        {
+          required: t`Name is required`,
+          tooLong: t`Name must be 1000 characters or less`,
+          disallowed: t`Name cannot contain < or > characters`,
+        }
+      ),
+    [packages, extraToggles]
   )
 
-  type FormValues = z.infer<typeof schema>
+  type FormValues = Zod.infer<typeof schema>
 
   const form = useForm<FormValues>({
-    resolver: zodResolver(schema),
+    resolver: packages.createEntityResolver(schema),
     defaultValues: {
       name: '',
       description: '',
@@ -142,6 +304,15 @@ export function CreateEntityDialog({
       ),
     },
   })
+
+  // The form stays on screen while the dialog or drawer animates closed, and
+  // one reopened in that time keeps it, with whatever was typed. It is
+  // cleared as the dialog closes, however it closes.
+  useEffect(() => {
+    if (open) return
+    form.reset()
+    setColour(defaultColour)
+  }, [open, form, defaultColour])
 
   const handleSubmit = async (values: FormValues) => {
     const { name, description, allowSearch, ...rest } = values
@@ -167,159 +338,118 @@ export function CreateEntityDialog({
     }
     form.reset()
     setColour(defaultColour)
-    setIsOpen(false)
+    close()
   }
 
-  const handleOpenChange = (open: boolean) => {
-    setIsOpen(open)
-    if (!open) {
-      form.reset()
-      setColour(defaultColour)
-    }
-  }
-
-  const defaultSubmitLabel = t`Create ${entityLabel}`
+  const defaultSubmitLabel = createLabel(entityLabel)
 
   return (
-    <ResponsiveDialog
-      open={isOpen}
-      onOpenChange={handleOpenChange}
-      shouldCloseOnInteractOutside={false}
-    >
-      {!hideTrigger && (
-        <ResponsiveDialogTrigger asChild>
-          <Button size='sm' className='text-sm'>
-            {TriggerIcon ? (
-              <TriggerIcon className='size-4' />
-            ) : (
-              <Plus className='size-4' />
-            )}
-            {triggerLabel ?? defaultSubmitLabel}
-          </Button>
-        </ResponsiveDialogTrigger>
-      )}
-      <ResponsiveDialogContent className='sm:max-w-[520px]'>
-        <ResponsiveDialogHeader>
-          <ResponsiveDialogTitle className='flex items-center gap-2'>
-            {Icon && <Icon className='size-5' />}
-            {title}
-          </ResponsiveDialogTitle>
-        </ResponsiveDialogHeader>
-        <Form {...form}>
-          <form
-            className='space-y-4'
-            onSubmit={form.handleSubmit(handleSubmit)}
-          >
-            <FormField
-              control={form.control}
-              name='name'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>
-                    <Trans>{entityLabel} name</Trans>
-                  </FormLabel>
-                  <FormControl>
-                    <Input
-                      disabled={isPending}
-                      maxLength={maximum}
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+    <Form {...form}>
+      <form className='space-y-4' onSubmit={form.handleSubmit(handleSubmit)}>
+        <FormField
+          control={form.control}
+          name='name'
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>
+                <Trans>{entityLabel} name</Trans>
+              </FormLabel>
+              <FormControl>
+                <Input disabled={isPending} maxLength={maximum} {...field} />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
 
-            {showDescription && (
+        {showDescription && (
+          <FormField
+            control={form.control}
+            name='description'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{descriptionLabel}</FormLabel>
+                <FormControl>
+                  <Textarea disabled={isPending} rows={3} {...field} />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        )}
+
+        {showColour && (
+          <div className='space-y-2'>
+            <Label>
+              <Trans>Colour</Trans>
+            </Label>
+            <ColourPicker value={colour} onChange={setColour} />
+          </div>
+        )}
+
+        {(showPrivacyToggle || extraToggles.length > 0) && (
+          <div className='space-y-3'>
+            {showPrivacyToggle && (
               <FormField
                 control={form.control}
-                name='description'
+                name='allowSearch'
                 render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{descriptionLabel}</FormLabel>
+                  <FormItem className='flex items-center justify-between rounded-lg border px-4 py-3'>
+                    <FormLabel className='text-sm font-medium'>
+                      {privacyLabel}
+                    </FormLabel>
                     <FormControl>
-                      <Textarea disabled={isPending} rows={3} {...field} />
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                        disabled={isPending}
+                      />
                     </FormControl>
-                    <FormMessage />
                   </FormItem>
                 )}
               />
             )}
 
-            {showColour && (
-              <div className='space-y-2'>
-                <Label>
-                  <Trans>Colour</Trans>
-                </Label>
-                <ColourPicker value={colour} onChange={setColour} />
-              </div>
-            )}
-
-            {(showPrivacyToggle || extraToggles.length > 0) && (
-              <div className='space-y-3'>
-                {showPrivacyToggle && (
-                  <FormField
-                    control={form.control}
-                    name='allowSearch'
-                    render={({ field }) => (
-                      <FormItem className='flex items-center justify-between rounded-lg border px-4 py-3'>
-                        <FormLabel className='text-sm font-medium'>
-                          {privacyLabel}
-                        </FormLabel>
-                        <FormControl>
-                          <Switch
-                            checked={field.value}
-                            onCheckedChange={field.onChange}
-                            disabled={isPending}
-                          />
-                        </FormControl>
-                      </FormItem>
-                    )}
-                  />
+            {extraToggles.map((toggle) => (
+              <FormField
+                key={toggle.name}
+                control={form.control}
+                name={toggle.name as FieldPath<FormValues>}
+                render={({ field }) => (
+                  <FormItem className='flex items-center justify-between rounded-lg border px-4 py-3'>
+                    <FormLabel className='text-sm font-medium'>
+                      {toggle.label}
+                    </FormLabel>
+                    <FormControl>
+                      <Switch
+                        checked={field.value === true}
+                        onCheckedChange={field.onChange}
+                        disabled={isPending}
+                      />
+                    </FormControl>
+                  </FormItem>
                 )}
+              />
+            ))}
+          </div>
+        )}
 
-                {extraToggles.map((toggle) => (
-                  <FormField
-                    key={toggle.name}
-                    control={form.control}
-                    name={toggle.name as FieldPath<FormValues>}
-                    render={({ field }) => (
-                      <FormItem className='flex items-center justify-between rounded-lg border px-4 py-3'>
-                        <FormLabel className='text-sm font-medium'>
-                          {toggle.label}
-                        </FormLabel>
-                        <FormControl>
-                          <Switch
-                            checked={field.value === true}
-                            onCheckedChange={field.onChange}
-                            disabled={isPending}
-                          />
-                        </FormControl>
-                      </FormItem>
-                    )}
-                  />
-                ))}
-              </div>
-            )}
-
-            <ResponsiveDialogFooter className='gap-2'>
-              <ResponsiveDialogClose asChild>
-                <Button type='button' variant='outline' disabled={isPending}>
-                  <Trans>Cancel</Trans>
-                </Button>
-              </ResponsiveDialogClose>
-              <Button
-                type='submit'
-                disabled={!form.formState.isValid}
-                loading={isPending}
-                icon={<Plus className='size-4' />}
-              >
-                {submitLabel ?? defaultSubmitLabel}
-              </Button>
-            </ResponsiveDialogFooter>
-          </form>
-        </Form>
-      </ResponsiveDialogContent>
-    </ResponsiveDialog>
+        <ResponsiveDialogFooter className='gap-2'>
+          <ResponsiveDialogClose asChild>
+            <Button type='button' variant='outline' disabled={isPending}>
+              <Trans>Cancel</Trans>
+            </Button>
+          </ResponsiveDialogClose>
+          <Button
+            type='submit'
+            disabled={!form.formState.isValid}
+            loading={isPending}
+            icon={<Plus className='size-4' />}
+          >
+            {submitLabel ?? defaultSubmitLabel}
+          </Button>
+        </ResponsiveDialogFooter>
+      </form>
+    </Form>
   )
 }

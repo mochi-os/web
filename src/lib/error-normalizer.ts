@@ -20,6 +20,15 @@ export const GENERIC_ERROR_MESSAGE = msg`An unexpected error occurred`
 export const genericErrorMessage = (): string =>
   translatable() ? i18n._(GENERIC_ERROR_MESSAGE) : ''
 
+// What to say when a request or a download of code never reached the server.
+// Runtime lookup, not a macro: this file is imported by tests without babel.
+// The msgid stays in every catalog via the identical <Trans> sentence in
+// general-error.tsx, and a caller in another file adds nothing to any catalog.
+export const connectionErrorMessage = (): string =>
+  translatable()
+    ? i18n._('Please check your internet connection and try again.')
+    : ''
+
 function isRecord(value: unknown): value is JsonRecord {
   return value !== null && typeof value === 'object'
 }
@@ -245,13 +254,8 @@ export function normalizeError(
     const errorMessage = asNonEmptyString(error.message)
     if (errorMessage) {
       if (transportFailure(error)) {
-        // Runtime lookup, not a macro: this file is imported by tests without
-        // babel. The msgid stays in every catalog via the identical <Trans>
-        // sentence in general-error.tsx.
         if (translatable()) {
-          message = i18n._(
-            'Please check your internet connection and try again.'
-          )
+          message = connectionErrorMessage()
           source = 'error.message (network)'
         }
       } else {

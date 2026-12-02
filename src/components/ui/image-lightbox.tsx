@@ -16,11 +16,7 @@ import {
   MessageCircle,
   X,
 } from 'lucide-react'
-import {
-  TransformWrapper,
-  TransformComponent,
-  type ReactZoomPanPinchRef,
-} from 'react-zoom-pan-pinch'
+import type { ReactZoomPanPinchRef } from 'react-zoom-pan-pinch'
 import { cn } from '../../lib/utils'
 import { isInShell, shellDownload } from '../../lib/shell-bridge'
 import { AssetImage } from '../asset-image'
@@ -29,6 +25,27 @@ import { useShellStorage } from '../../hooks/use-shell-storage'
 import { useFormat } from '../../hooks/use-format'
 import { Tooltip, TooltipContent, TooltipTrigger } from './tooltip'
 import { t } from '@lingui/core/macro'
+
+type Zoom = typeof import('react-zoom-pan-pinch')
+
+// The zoom and pan package loads with the first image opened, not with every
+// page that shows a thumbnail. The image shows without zoom until it arrives,
+// so the picture's own download does not wait for it. Not React.lazy: lazy()
+// keeps a failed load for the life of the page, and a dropped connection would
+// then leave every image without zoom until a reload. A failed load here is
+// forgotten, so the next image opened asks again.
+let zoomPackage: Zoom | null = null
+let zoomLoading: Promise<Zoom> | null = null
+function loadZoom(): Promise<Zoom> {
+  zoomLoading ??= import('react-zoom-pan-pinch').then(
+    (module) => (zoomPackage = module),
+    (error: unknown) => {
+      zoomLoading = null
+      throw error
+    }
+  )
+  return zoomLoading
+}
 
 export type LightboxMedia = {
   id: string
@@ -102,6 +119,25 @@ export function ImageLightbox({
   const imgRef = useRef<HTMLImageElement>(null)
   const transformRef = useRef<ReactZoomPanPinchRef>(null)
   const [currentScale, setCurrentScale] = useState(1)
+
+  // Loaded since this lightbox mounted, by it or by another one
+  const [loadedZoom, setZoom] = useState(zoomPackage)
+  const zoom = loadedZoom ?? zoomPackage
+  useEffect(() => {
+    if (!open || zoom) return
+    let current = true
+    loadZoom().then(
+      (module) => {
+        if (current) setZoom(module)
+      },
+      () => {
+        // The image stays without zoom; the next open asks again
+      }
+    )
+    return () => {
+      current = false
+    }
+  }, [open, zoom])
   const [naturalSize, setNaturalSize] = useState<{
     width: number
     height: number
@@ -339,6 +375,33 @@ export function ImageLightbox({
 
   if (!currentMedia) return null
 
+  // The same image with zoom, or without it while the zoom code loads or
+  // where it failed to (a dropped connection, or a deploy since the page
+  // loaded).
+  const image = (
+    <AssetImage
+      ref={imgRef}
+      src={currentMedia.url}
+      alt={currentMedia.caption || currentMedia.name}
+      className={cn(
+        'max-h-full max-w-full object-contain transition-opacity duration-200',
+        isLoading ? 'opacity-0' : 'opacity-100'
+      )}
+      onLoad={(e) => {
+        const img = e.currentTarget
+        setNaturalSize({
+          width: img.naturalWidth,
+          height: img.naturalHeight,
+        })
+        setIsLoading(false)
+      }}
+      onError={() => {
+        setIsLoading(false)
+        setHasError(true)
+      }}
+    />
+  )
+
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
@@ -405,48 +468,34 @@ export function ImageLightbox({
               />
             ) : (
               <div onDoubleClick={handleDoubleClick} className='h-full w-full'>
-                <TransformWrapper
-                  ref={transformRef}
-                  initialScale={1}
-                  minScale={1}
-                  maxScale={8}
-                  centerOnInit
-                  doubleClick={{ disabled: true }}
-                  onTransformed={(_, state) => setCurrentScale(state.scale)}
-                >
-                  <TransformComponent
-                    wrapperStyle={{ width: '100%', height: '100%' }}
-                    contentStyle={{
-                      width: '100%',
-                      height: '100%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
+                {zoom ? (
+                  <zoom.TransformWrapper
+                    ref={transformRef}
+                    initialScale={1}
+                    minScale={1}
+                    maxScale={8}
+                    centerOnInit
+                    doubleClick={{ disabled: true }}
+                    onTransformed={(_, state) => setCurrentScale(state.scale)}
                   >
-                    <AssetImage
-                      ref={imgRef}
-                      src={currentMedia.url}
-                      alt={currentMedia.caption || currentMedia.name}
-                      className={cn(
-                        'max-h-full max-w-full object-contain transition-opacity duration-200',
-                        isLoading ? 'opacity-0' : 'opacity-100'
-                      )}
-                      onLoad={(e) => {
-                        const img = e.currentTarget
-                        setNaturalSize({
-                          width: img.naturalWidth,
-                          height: img.naturalHeight,
-                        })
-                        setIsLoading(false)
+                    <zoom.TransformComponent
+                      wrapperStyle={{ width: '100%', height: '100%' }}
+                      contentStyle={{
+                        width: '100%',
+                        height: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
                       }}
-                      onError={() => {
-                        setIsLoading(false)
-                        setHasError(true)
-                      }}
-                    />
-                  </TransformComponent>
-                </TransformWrapper>
+                    >
+                      {image}
+                    </zoom.TransformComponent>
+                  </zoom.TransformWrapper>
+                ) : (
+                  <div className='flex h-full w-full items-center justify-center'>
+                    {image}
+                  </div>
+                )}
               </div>
             )}
           </div>

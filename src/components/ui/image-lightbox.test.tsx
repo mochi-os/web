@@ -272,3 +272,21 @@ describe('ImageLightbox comments slot', () => {
     expect(bar().className).toContain('opacity-100')
   })
 })
+
+describe('ImageLightbox loading', () => {
+  // Every page that shows a thumbnail mounts the lightbox closed. With the
+  // zoom package imported at the top of this file it shipped with each of
+  // those pages, opened or not.
+  it('imports the zoom package only when an image opens', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    // vitest runs with lib/web as the working directory.
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/components/ui/image-lightbox.tsx'),
+      'utf8'
+    )
+    expect(source).not.toMatch(
+      /^import\s+(?!type\b)[^'"]*['"]react-zoom-pan-pinch['"]/m
+    )
+  })
+})

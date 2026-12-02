@@ -481,6 +481,7 @@ export * from './features/subscriptions'
 
 // Server documents (rules / terms / privacy) renderer
 export * from './features/document/document-page'
+export * from './features/document/document-query'
 
 // Custom icons
 export { AssetImage, type AssetImageProps } from './components/asset-image'
