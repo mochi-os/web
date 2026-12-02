@@ -3,17 +3,31 @@
 
 // Closing leaves the form on screen while the dialog or drawer animates out,
 // and a dialog reopened in that time keeps the same form. It is cleared as the
-// dialog closes, so a reopen starts empty either way. jsdom never ends the
-// drawer's exit animation, so on a phone width the closed drawer's form stays
-// mounted here, as it does for a moment in a browser.
+// dialog closes, so a reopen starts empty either way. Whether jsdom keeps a
+// closed dialog's content depends on the dialog library and its version, so
+// the dialog here is a stand-in that keeps it, as every one does for the
+// length of its exit animation in a browser.
 
-import { afterEach, describe, it, expect, vi } from 'vitest'
-import { act, render, screen, fireEvent } from '@testing-library/react'
+import { describe, it, expect, vi } from 'vitest'
+import { render, screen, fireEvent } from '@testing-library/react'
 import { I18nProvider } from '@lingui/react'
 import { i18n } from '@lingui/core'
+import type { ReactNode } from 'react'
 import { CreateEntityDialog } from './create-entity-dialog'
 
-const desktopWidth = window.innerWidth
+vi.mock('./responsive-dialog', () => {
+  const Part = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  return {
+    ResponsiveDialog: Part,
+    ResponsiveDialogClose: Part,
+    // Mounted whether open or not: a dialog mid-way through closing
+    ResponsiveDialogContent: Part,
+    ResponsiveDialogFooter: Part,
+    ResponsiveDialogHeader: Part,
+    ResponsiveDialogTitle: Part,
+    ResponsiveDialogTrigger: Part,
+  }
+})
 
 function dialog(open: boolean) {
   return (
@@ -31,22 +45,8 @@ function dialog(open: boolean) {
 }
 
 describe('CreateEntityDialog reopened while closing', () => {
-  afterEach(() => {
-    act(() => {
-      window.innerWidth = desktopWidth
-      window.dispatchEvent(new Event('resize'))
-    })
-  })
-
   it('starts with an empty name', async () => {
-    const { rerender } = render(dialog(false))
-    // The width store only tells its readers about a change, so the phone
-    // width arrives as a resize once the dialog is listening.
-    act(() => {
-      window.innerWidth = 375
-      window.dispatchEvent(new Event('resize'))
-    })
-    rerender(dialog(true))
+    const { rerender } = render(dialog(true))
     const box = (await screen.findByRole('textbox')) as HTMLInputElement
     fireEvent.change(box, { target: { value: 'hello' } })
     expect(box.value).toBe('hello')
