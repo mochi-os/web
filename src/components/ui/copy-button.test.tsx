@@ -85,7 +85,7 @@ describe('CopyButton', () => {
       await act(async () => fireEvent.click(screen.getByRole('button')))
       await act(async () => vi.advanceTimersByTime(1500))
       await act(async () => fireEvent.click(screen.getByRole('button')))
-      // Two seconds after the first copy, one after the second
+      // Two and a half seconds after the first copy, one after the second
       await act(async () => vi.advanceTimersByTime(1000))
       expect(screen.queryByTestId('own-icon')).toBeNull()
       await act(async () => vi.advanceTimersByTime(1500))
