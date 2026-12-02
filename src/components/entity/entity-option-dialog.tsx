@@ -24,7 +24,16 @@ import {
   DropdownMenuItem,
 } from '../ui/dropdown-menu'
 import { ColourPicker, PRESET_COLOURS } from '../colour-picker'
+import { EntityDeleteConfirm } from './entity-object-detail-panel'
 import type { EntityFieldOption } from '../../types/entity-object'
+
+/**
+ * The words for deleting an option: the action, and the title of the question
+ * asked before it, here and in the field dialog's option list.
+ */
+export function OptionDeleteLabel() {
+  return t`Delete option`
+}
 
 interface EntityOptionDialogProps {
   open: boolean
@@ -53,6 +62,7 @@ export function EntityOptionDialog({
   const isEdit = !!option
   const [name, setName] = useState('')
   const [colour, setColour] = useState(PRESET_COLOURS[1])
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   useEffect(() => {
     if (!open) return
@@ -106,9 +116,9 @@ export function EntityOptionDialog({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align='end'>
-                <DropdownMenuItem onClick={onDelete}>
+                <DropdownMenuItem onClick={() => setConfirmDelete(true)}>
                   <Minus className='size-4' />
-                  <Trans>Delete option</Trans>
+                  <OptionDeleteLabel />
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -193,6 +203,18 @@ export function EntityOptionDialog({
             </>
           )}
         </ResponsiveDialogFooter>
+        {isEdit && onDelete && (
+          <EntityDeleteConfirm
+            open={confirmDelete}
+            onOpenChange={setConfirmDelete}
+            title={<OptionDeleteLabel />}
+            name={option?.name ?? ''}
+            onConfirm={() => {
+              setConfirmDelete(false)
+              onDelete()
+            }}
+          />
+        )}
       </ResponsiveDialogContent>
     </ResponsiveDialog>
   )

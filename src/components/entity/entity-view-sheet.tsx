@@ -30,6 +30,7 @@ import {
 } from '../ui/select'
 import { SortDirectionButton } from '../ui/sort-direction-button'
 import { Switch, SwitchLabel } from '../ui/switch'
+import { EntityDeleteConfirm } from './entity-object-detail-panel'
 import { naturalCompare } from '../../lib/utils'
 import { Check, GripVertical, Minus, MoreHorizontal, Plus } from 'lucide-react'
 import type {
@@ -93,6 +94,10 @@ export function ViewSheet({
   const [direction, setDirection] = useState<'asc' | 'desc'>('asc')
   const [selectedClasses, setSelectedClasses] = useState<string[]>([])
   const [border, setBorder] = useState('')
+  // A view goes for good, on the owner and every subscriber, so the menu
+  // item asks first. Its label is the question's title.
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const deleteLabel = t`Delete view`
   const [draggedViewFieldId, setDraggedViewFieldId] = useState<string | null>(
     null
   )
@@ -302,9 +307,9 @@ export function ViewSheet({
                 align='end'
                 onCloseAutoFocus={(e) => e.preventDefault()}
               >
-                <DropdownMenuItem onSelect={onDelete}>
+                <DropdownMenuItem onSelect={() => setConfirmDelete(true)}>
                   <Minus className='size-4' />
-                  <Trans>Delete view</Trans>
+                  {deleteLabel}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -596,6 +601,18 @@ export function ViewSheet({
           </Button>
         )}
       </SidePanelFooter>
+      {mode === 'edit' && onDelete && (
+        <EntityDeleteConfirm
+          open={confirmDelete}
+          onOpenChange={setConfirmDelete}
+          title={deleteLabel}
+          name={view?.name ?? ''}
+          onConfirm={() => {
+            setConfirmDelete(false)
+            onDelete()
+          }}
+        />
+      )}
     </SidePanel>
   )
 }

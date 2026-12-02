@@ -79,6 +79,35 @@ describe('ViewSheet', () => {
     expect(trigger).toBeDefined()
   })
 
+  it('asks before it deletes the view', async () => {
+    const onDelete = vi.fn()
+    render(
+      <ViewSheet
+        open
+        onOpenChange={() => {}}
+        mode='edit'
+        fields={[]}
+        classes={[createMockEntityClass()]}
+        view={createMockEntityView({ name: 'Roadmap' })}
+        onUpdate={vi.fn()}
+        onDelete={onDelete}
+      />
+    )
+    fireEvent.pointerDown(
+      screen.getByRole('button', { name: 'Open view actions' }),
+      { button: 0, ctrlKey: false, pointerType: 'mouse' }
+    )
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete view' }))
+    expect(onDelete).not.toHaveBeenCalled()
+    expect(
+      await screen.findByText(
+        'Are you sure you want to delete "Roadmap"? This action cannot be undone.'
+      )
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(onDelete).toHaveBeenCalledTimes(1)
+  })
+
   it('leads Add view with the add glyph', () => {
     render(
       <ViewSheet

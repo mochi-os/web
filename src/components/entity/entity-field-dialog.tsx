@@ -23,6 +23,8 @@ import { Label } from '../ui/label'
 import { Switch, SwitchLabel } from '../ui/switch'
 import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/tooltip'
 import { Check, Minus, Pencil, Plus, Trash2 } from 'lucide-react'
+import { EntityDeleteConfirm } from './entity-object-detail-panel'
+import { OptionDeleteLabel } from './entity-option-dialog'
 import type { EntityField, EntityFieldOption } from '../../types/entity-object'
 
 interface EditFieldDialogProps {
@@ -57,6 +59,12 @@ export function EditFieldDialog({
   const [pattern, setPattern] = useState('')
   const [minLength, setMinLength] = useState('')
   const [maxLength, setMaxLength] = useState('')
+  // Deleting the field takes every value it holds with it, and an option
+  // leaves the objects that chose it with none, so both ask first.
+  const [confirmField, setConfirmField] = useState(false)
+  const [confirmOption, setConfirmOption] = useState<EntityFieldOption | null>(
+    null
+  )
 
   useEffect(() => {
     if (field) {
@@ -73,6 +81,8 @@ export function EditFieldDialog({
   if (!field) return null
 
   const isSystemField = isSystemFieldProp ?? false
+  // The button's label is the question's title.
+  const deleteLabel = t`Delete field`
 
   const handleNameBlur = () => {
     if (name.trim() && name.trim() !== field.name) {
@@ -307,7 +317,7 @@ export function EditFieldDialog({
                             variant='ghost'
                             size='icon'
                             className='size-7'
-                            onClick={() => onDeleteOption(opt.id)}
+                            onClick={() => setConfirmOption(opt)}
                             aria-label={t`Delete option ${opt.name}`}
                           >
                             <Trash2 className='size-3.5' />
@@ -333,9 +343,13 @@ export function EditFieldDialog({
         </div>
         <ResponsiveDialogFooter className='justify-between'>
           {!isSystemField ? (
-            <Button type='button' variant='outline' onClick={onDelete}>
+            <Button
+              type='button'
+              variant='outline'
+              onClick={() => setConfirmField(true)}
+            >
               <Minus className='size-4' />
-              <Trans>Delete field</Trans>
+              {deleteLabel}
             </Button>
           ) : (
             <div />
@@ -345,6 +359,28 @@ export function EditFieldDialog({
             <Trans>Done</Trans>
           </Button>
         </ResponsiveDialogFooter>
+        <EntityDeleteConfirm
+          open={confirmField}
+          onOpenChange={setConfirmField}
+          title={deleteLabel}
+          name={field.name}
+          onConfirm={() => {
+            setConfirmField(false)
+            onDelete()
+          }}
+        />
+        <EntityDeleteConfirm
+          open={confirmOption !== null}
+          onOpenChange={(open) => {
+            if (!open) setConfirmOption(null)
+          }}
+          title={<OptionDeleteLabel />}
+          name={confirmOption?.name ?? ''}
+          onConfirm={() => {
+            setConfirmOption(null)
+            if (confirmOption) onDeleteOption(confirmOption.id)
+          }}
+        />
       </ResponsiveDialogContent>
     </ResponsiveDialog>
   )

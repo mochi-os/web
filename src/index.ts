@@ -338,6 +338,7 @@ export {
   createAppHistory,
   getApiBasepath,
   isDomainEntityRouting,
+  getDomainEntity,
   getEntityFingerprint,
   normalizeEntityUrl,
   absoluteRouteUrl,

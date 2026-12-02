@@ -937,21 +937,67 @@ export function EntityObjectDetailPanel<
         </SidePanelBody>
       </Tabs>
 
-      <ConfirmDialog
+      <EntityDeleteConfirm
         open={showDeleteDialog}
         onOpenChange={setShowDeleteDialog}
         title={t`Delete item`}
+        name={title}
         desc={
           descendantCount > 0 && labels?.deleteWithChildren
             ? labels.deleteWithChildren(title, descendantCount)
-            : t`Are you sure you want to delete "${title}"? This action cannot be undone.`
+            : undefined
         }
-        confirmText={t`Delete`}
-        icon={<Trash2 className='size-4' />}
-        destructive
         isLoading={deleteMutation.isPending}
-        handleConfirm={() => deleteMutation.mutate()}
+        onConfirm={() => deleteMutation.mutate()}
       />
     </SidePanel>
   )
+}
+
+interface EntityDeleteConfirmProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  title: ReactNode
+  /** What is deleted, as the user named it. */
+  name: string
+  /** The question, when it is other than whether to delete name. */
+  desc?: string
+  isLoading?: boolean
+  /** Runs the delete; the caller closes the dialog. */
+  onConfirm: () => void
+}
+
+/**
+ * The question asked before an item, or a class, a field, an option or a view
+ * of a design, is deleted: each goes for good, on the owner and every
+ * subscriber. It lives beside the item delete that asked it first, so its
+ * words keep the one place every app's catalogue names for them.
+ */
+export function EntityDeleteConfirm({
+  open,
+  onOpenChange,
+  title,
+  name,
+  desc,
+  isLoading,
+  onConfirm,
+}: EntityDeleteConfirmProps) {
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={title}
+      desc={desc ?? deleteQuestion(name)}
+      confirmText={t`Delete`}
+      icon={<Trash2 className='size-4' />}
+      destructive
+      isLoading={isLoading}
+      handleConfirm={onConfirm}
+    />
+  )
+}
+
+// The parameter is named title: the placeholder the message has always had.
+function deleteQuestion(title: string) {
+  return t`Are you sure you want to delete "${title}"? This action cannot be undone.`
 }

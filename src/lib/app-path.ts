@@ -47,6 +47,25 @@ export function isDomainEntityRouting(): boolean {
   return !!init?.domain
 }
 
+/**
+ * The entity a domain route names: its id and fingerprint, or null when the
+ * page is not on a domain route or the route names an app, not an entity. On
+ * such a host core answers every entity action for this entity, whatever the
+ * path names. In the shell the route arrives with the init message, so this
+ * answers null until it has.
+ */
+export function getDomainEntity(): { id: string; fingerprint: string } | null {
+  if (hasMeta('mochi:domain')) {
+    const id = getMeta('mochi:entity')
+    const fingerprint = getMeta('mochi:fingerprint')
+    return id && fingerprint ? { id, fingerprint } : null
+  }
+  // Core names an entity in the init's route only for an entity route.
+  const domain = getShellInitData()?.domain
+  if (!domain?.entity || !domain.fingerprint) return null
+  return { id: domain.entity, fingerprint: domain.fingerprint }
+}
+
 // For domain routing: the matched route path with a trailing slash.
 // '/' for whole-domain routes, '/feed/' for subpath routes like
 // acunningham.org/feed → feed entity. Falls back to '/' for shell mode
