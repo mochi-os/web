@@ -396,6 +396,7 @@ export function loader(manifest, entry, styles, shared) {
         function (error) {
           load.execute = null
           load.error = error
+          forget(load)
           throw error
         }
       )
@@ -405,6 +406,7 @@ export function loader(manifest, entry, styles, shared) {
         instantiation[0].map(function (dependency, i) {
           var setter = instantiation[1][i]
           var other = record(resolve(dependency, url))
+          other.parents.push(load)
           return Promise.resolve(other.instantiated).then(function () {
             if (setter) {
               other.importers.push(setter)
@@ -417,10 +419,23 @@ export function loader(manifest, entry, styles, shared) {
         load.dependencies = dependencies
       })
     })
+    // A chunk whose dependency failed to arrive never ran, so it is dropped
+    // too. Its importer can fail on another dependency first and never link
+    // it, and it would then answer the next import() with the old failure
+    // without asking for that dependency again. Whoever imports this chunk
+    // hears of the failure through link_all; handled here, it does not also
+    // reach the console as an uncaught rejection.
+    linked.catch(function () {
+      if (load.error) return
+      load.execute = null
+      forget(load)
+    })
 
     load = registry[url] = {
       url: url,
       importers: importers,
+      parents: [], // the loads that import this one, for forget
+      forgotten: false,
       namespace: namespace,
       instantiated: instantiated,
       linked: linked,
@@ -435,6 +450,10 @@ export function loader(manifest, entry, styles, shared) {
   }
 
   function link_all(load, seen) {
+    // A dropped load is never taken as linked, and so never as run: its
+    // importer fails and is dropped in turn, rather than running against it.
+    // Before seen, as a fresh load under the same URL may already be there.
+    if (load.forgotten) return Promise.reject(failure(load.url))
     if (seen[load.url]) return
     seen[load.url] = true
     return Promise.resolve(load.linked)
@@ -448,8 +467,36 @@ export function loader(manifest, entry, styles, shared) {
       .catch(function (error) {
         if (load.error) throw error
         load.execute = null
+        forget(load)
         throw error
       })
+  }
+
+  // A chunk that failed to arrive is dropped, with each chunk it left unable
+  // to run, so the next import() asks for the file again rather than answering
+  // with the old failure. A dropped connection or a server restart is usually
+  // over by the next click, and code that loads on first use (the image zoom,
+  // the map, the create form) retries on the next open. Only loads that never
+  // ran are dropped: one that ran stays, as running it again would make a
+  // second copy of the module. A chunk whose code threw as it ran keeps its
+  // error, since it would throw again.
+  //
+  // Each chunk that imports a dropped one and has not run is dropped with it.
+  // A chunk links once its own imports have arrived, not once theirs have, so
+  // in a chain of three (P imports L, L imports A, A imports D) a failed D
+  // drops A while L stays linked to it. Kept, L would run on the next import()
+  // against A's empty exports, and A would never run at all.
+  function forget(load) {
+    if (load.forgotten) return
+    load.forgotten = true
+    if (registry[load.url] === load) delete registry[load.url]
+    delete carrying[load.url]
+    load.parents.forEach(function (parent) {
+      // Not run yet: one that ran, or threw, has no execute left
+      if (!parent.execute) return
+      parent.execute = null
+      forget(parent)
+    })
   }
 
   var context = Object.freeze(Object.create(null))
