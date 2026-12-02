@@ -306,8 +306,13 @@ function zoneOffset(seconds: number, timezone?: string): number {
  * The instant a wall-clock time falls at in the user's zone, in unix seconds.
  * The second pass is what makes the hour after a DST change land correctly:
  * the offset is read at the first guess, which can sit on the other side of
- * the transition from the answer. Minutes outside the day carry into the
- * days either side of it.
+ * the transition from the answer. A time the clocks skip is read with the
+ * offset in force before the gap, as RFC 5545 3.3.5 says and the server
+ * places it, so New York's 02:30 on 10 March 2024 is 07:30Z, 03:30 in summer
+ * time. A time the clocks repeat is the first of the two, in every zone, as
+ * RFC 5545 3.3.5 says: London's 01:30 on 27 October 2024 is 00:30Z, in
+ * summer time. Minutes outside the day carry into the days either side of
+ * it.
  */
 export function timestampAt(
   day: string,
@@ -317,7 +322,45 @@ export function timestampAt(
   const [year, month, date] = day.split('-').map(Number)
   const wall = Date.UTC(year, month - 1, date, 0, minutes) / 1000
   const first = wall - zoneOffset(wall, timezone)
-  return wall - zoneOffset(first, timezone)
+  const second = wall - zoneOffset(first, timezone)
+  const offset = zoneOffset(second, timezone)
+  if (second + offset === wall) {
+    // A reading the clocks repeat is its first occurrence, which east of UTC
+    // `second` is not: read at the offset in force before the change that
+    // began `second`'s offset, the latest within the 26 hours a change of
+    // offset can span, Kwajalein's from +11 to -12 in 1969 among them.
+    const start = second - 93600
+    if (zoneOffset(start, timezone) === offset) return second
+    const before = offsetBefore(start, second, offset, timezone)
+    const earlier = wall - before
+    return earlier < second && earlier + zoneOffset(earlier, timezone) === wall
+      ? earlier
+      : second
+  }
+  // Skipped: of the reading at the offset `second` has and at the one it was
+  // read with, the later is the one at the offset before the gap.
+  return Math.max(second, wall - offset)
+}
+
+/**
+ * The offset in force just before the latest change of offset between
+ * `from`, whose offset is not `offset`, and `to`, whose offset is: found
+ * by halving the span, to the second.
+ */
+function offsetBefore(
+  from: number,
+  to: number,
+  offset: number,
+  timezone?: string
+): number {
+  let low = from
+  let high = to
+  while (high - low > 1) {
+    const middle = Math.floor((low + high) / 2)
+    if (zoneOffset(middle, timezone) === offset) high = middle
+    else low = middle
+  }
+  return zoneOffset(low, timezone)
 }
 
 // Each shape gets its own cache: building an Intl formatter costs far more
@@ -999,7 +1042,7 @@ const listWords: Record<
   string,
   { separator: string; conjunction: string; disjunction: string }
 > = {
-  ay: { separator: ', ', conjunction: 'ukat', disjunction: 'jan ukax' },
+  ay: { separator: ', ', conjunction: 'ukat', disjunction: 'jan ukax' }, // eslint-disable-line lingui/no-unlocalized-strings -- Aymara's own word, not English text
   bho: { separator: ', ', conjunction: 'आ', disjunction: 'या' },
   ckb: { separator: '، ', conjunction: 'و', disjunction: 'یان' },
   gn: { separator: ', ', conjunction: 'ha', disjunction: 'térã' },

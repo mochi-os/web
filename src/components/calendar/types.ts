@@ -47,6 +47,16 @@ export interface EventMove {
   finish: number
   /** It landed in the all-day band, and becomes an all-day occurrence. */
   allday?: boolean
+  /**
+   * For a block moved within the grid, the clock reading it was dropped at,
+   * the day and minutes `start` is read from in `zone`, the occurrence's own
+   * start zone where the grid places it there (CalendarEvent.zone), or the
+   * user's where it has none. A reading the clocks skip, such as 02:30 on
+   * New York's 10 March 2024, names the instant 03:30 does, so the start
+   * alone cannot say which of the two it was dropped on. A resize, a move
+   * into the band or onto a calendar carries none.
+   */
+  reading?: { day: string; minutes: number; zone?: string }
   /** Alt was held: a copy lands there and the original stays where it was. */
   copy?: boolean
   /**

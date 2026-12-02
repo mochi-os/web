@@ -686,6 +686,84 @@ describe('a wall-clock time outside its day', () => {
   })
 })
 
+describe('a wall-clock time across a change of clocks', () => {
+  // The instant as ISO text, in UTC.
+  const iso = (day: string, minutes: number, zone: string) =>
+    new Date(timestampAt(day, minutes, zone) * 1000).toISOString()
+  const YORK = 'America/New_York'
+
+  it('reads a time the clocks skip with the offset before the gap', () => {
+    // New York goes from 02:00 to 03:00 on 10 March 2024.
+    expect(iso('2024-03-10', 150, YORK)).toBe('2024-03-10T07:30:00.000Z')
+    expect(iso('2024-03-10', 120, YORK)).toBe('2024-03-10T07:00:00.000Z')
+    // Havana goes from midnight to 01:00 that day.
+    expect(iso('2024-03-10', 0, 'America/Havana')).toBe(
+      '2024-03-10T05:00:00.000Z'
+    )
+    // London goes from 01:00 to 02:00 on 31 March 2024, east of UTC.
+    expect(iso('2024-03-31', 90, 'Europe/London')).toBe(
+      '2024-03-31T01:30:00.000Z'
+    )
+  })
+
+  it('reads a time the clocks repeat as the first of the two west of UTC', () => {
+    // New York's 01:00 to 02:00 comes round twice on 3 November 2024, and
+    // São Paulo's 23:00 to midnight on 17 February 2018.
+    expect(iso('2024-11-03', 90, YORK)).toBe('2024-11-03T05:30:00.000Z')
+    expect(iso('2018-02-17', 1410, 'America/Sao_Paulo')).toBe(
+      '2018-02-18T01:30:00.000Z'
+    )
+  })
+
+  it('reads a time the clocks repeat as the first of the two east of UTC', () => {
+    // London's 01:00 to 02:00 comes round twice on 27 October 2024, and
+    // Berlin's 02:00 to 03:00; Sydney's 02:00 to 03:00 on 7 April 2024.
+    expect(iso('2024-10-27', 90, 'Europe/London')).toBe(
+      '2024-10-27T00:30:00.000Z'
+    )
+    expect(iso('2024-10-27', 150, 'Europe/Berlin')).toBe(
+      '2024-10-27T00:30:00.000Z'
+    )
+    expect(iso('2024-04-07', 150, 'Australia/Sydney')).toBe(
+      '2024-04-06T15:30:00.000Z'
+    )
+    // London's 01:00 that day, whose second occurrence is the change itself,
+    // 01:00Z: the first is an hour before.
+    expect(iso('2024-10-27', 60, 'Europe/London')).toBe(
+      '2024-10-27T00:00:00.000Z'
+    )
+  })
+
+  it('reads a time repeated across a change of more than half a day as the first of the two', () => {
+    // Kwajalein went from +11 to -12 at midnight on 1 October 1969, back to
+    // 01:00 on 30 September: 13:00 that day came round twice, first at
+    // 02:00Z, then at 01:00Z on 1 October.
+    expect(iso('1969-09-30', 780, 'Pacific/Kwajalein')).toBe(
+      '1969-09-30T02:00:00.000Z'
+    )
+    // Just after the change, and just before it, read once.
+    expect(iso('1969-09-30', 30, 'Pacific/Kwajalein')).toBe(
+      '1969-09-29T13:30:00.000Z'
+    )
+    expect(iso('1969-10-01', 60, 'Pacific/Kwajalein')).toBe(
+      '1969-10-01T13:00:00.000Z'
+    )
+  })
+
+  it('reads any other time as its zone does', () => {
+    expect(iso('2024-03-10', 90, YORK)).toBe('2024-03-10T06:30:00.000Z')
+    expect(iso('2024-03-10', 180, YORK)).toBe('2024-03-10T07:00:00.000Z')
+    expect(iso('2024-03-11', 150, YORK)).toBe('2024-03-11T06:30:00.000Z')
+    // London's 02:30 and 00:30 on the day its 01:00 to 02:00 repeats.
+    expect(iso('2024-10-27', 150, 'Europe/London')).toBe(
+      '2024-10-27T02:30:00.000Z'
+    )
+    expect(iso('2024-10-27', 30, 'Europe/London')).toBe(
+      '2024-10-26T23:30:00.000Z'
+    )
+  })
+})
+
 describe('a list in a language the runtime has no list data for', () => {
   it('is joined with that language’s own words, not English', () => {
     expect(formatList(['A', 'B', 'C'], 'ht')).toBe('A, B ak C')
