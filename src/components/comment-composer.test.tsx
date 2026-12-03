@@ -112,12 +112,13 @@ describe('CommentBox', () => {
 
     stage(container, photo)
     expect(onFilesChange).toHaveBeenLastCalledWith(1)
-    expect(screen.getByText('photo.png')).toBeInTheDocument()
+    // A previewed tile prints no name: the picture's alt text carries it.
+    expect(screen.getByAltText('photo.png')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Submit comment' }))
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('hello', [photo]))
     await waitFor(() =>
-      expect(screen.queryByText('photo.png')).not.toBeInTheDocument()
+      expect(screen.queryByAltText('photo.png')).not.toBeInTheDocument()
     )
     expect(onFilesChange).toHaveBeenLastCalledWith(0)
   })
@@ -141,7 +142,7 @@ describe('CommentBox', () => {
     stage(container, photo)
     fireEvent.click(screen.getByRole('button', { name: 'Submit comment' }))
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
-    expect(screen.getByText('photo.png')).toBeInTheDocument()
+    expect(screen.getByAltText('photo.png')).toBeInTheDocument()
 
     fireEvent.click(await screen.findByRole('button', { name: /retry/i }))
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2))
