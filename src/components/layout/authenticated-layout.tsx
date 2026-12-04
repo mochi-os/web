@@ -19,7 +19,6 @@ import { useAuthStore } from '../../stores/auth-store'
 
 import { LayoutProvider } from '../../context/layout-provider'
 import { LocaleProvider } from '../../context/locale-provider'
-import { SearchProvider } from '../../context/search-provider'
 
 import { SidebarInset, SidebarProvider } from '../ui/sidebar'
 import { TopBar } from './top-bar'
@@ -157,23 +156,21 @@ export function AuthenticatedLayout({
   if (!isLoggedIn) {
     return (
       <LocaleProvider>
-        <SearchProvider>
-          <LayoutProvider>
-            <SidebarProvider defaultOpen={defaultOpen}>
-              {/* A flex column, as SidebarInset is for a signed-in visitor:
-                  a page's fixed Main then fills the screen and its own
-                  container scrolls, rather than growing to its content. */}
-              <div
-                className={cn(
-                  '@container/content',
-                  'flex h-svh w-full flex-col overflow-auto'
-                )}
-              >
-                {children ?? <Outlet />}
-              </div>
-            </SidebarProvider>
-          </LayoutProvider>
-        </SearchProvider>
+        <LayoutProvider>
+          <SidebarProvider defaultOpen={defaultOpen}>
+            {/* A flex column, as SidebarInset is for a signed-in visitor:
+                a page's fixed Main then fills the screen and its own
+                container scrolls, rather than growing to its content. */}
+            <div
+              className={cn(
+                '@container/content',
+                'flex h-svh w-full flex-col overflow-auto'
+              )}
+            >
+              {children ?? <Outlet />}
+            </div>
+          </SidebarProvider>
+        </LayoutProvider>
       </LocaleProvider>
     )
   }
@@ -300,19 +297,17 @@ export function AuthenticatedLayout({
 
   return (
     <LocaleProvider>
-      <SearchProvider>
-        <LayoutProvider>
-          <SidebarProvider defaultOpen={defaultOpen}>
-            {hasRightPanel ? (
-              <RightPanelProvider defaultOpen={rightPanelDefaultOpen}>
-                {layoutContent}
-              </RightPanelProvider>
-            ) : (
-              layoutContent
-            )}
-          </SidebarProvider>
-        </LayoutProvider>
-      </SearchProvider>
+      <LayoutProvider>
+        <SidebarProvider defaultOpen={defaultOpen}>
+          {hasRightPanel ? (
+            <RightPanelProvider defaultOpen={rightPanelDefaultOpen}>
+              {layoutContent}
+            </RightPanelProvider>
+          ) : (
+            layoutContent
+          )}
+        </SidebarProvider>
+      </LayoutProvider>
     </LocaleProvider>
   )
 }

@@ -30,7 +30,6 @@ import {
 } from './entity-objects-page'
 import type { EntityObject, EntityObjectCopy } from '../../types/entity-object'
 import { FileText } from 'lucide-react'
-import { SearchProvider } from '../../context/search-provider'
 import { toast } from '../../lib/toast-utils'
 import { sortEntityObjects } from '../../lib/entity-sort'
 import { entityObjectsQuery, entityPeopleQuery } from './entity-queries'
@@ -134,17 +133,8 @@ function renderPage(
   } as Parameters<typeof EntityObjectsPage>[0]
   return {
     ...(client
-      ? renderWithClient(
-          <SearchProvider>
-            <EntityObjectsPage {...props} />
-          </SearchProvider>,
-          client
-        )
-      : render(
-          <SearchProvider>
-            <EntityObjectsPage {...props} />
-          </SearchProvider>
-        )),
+      ? renderWithClient(<EntityObjectsPage {...props} />, client)
+      : render(<EntityObjectsPage {...props} />)),
     props,
   }
 }
@@ -707,12 +697,10 @@ describe('EntityObjectsPage filling', () => {
     )
     await waitFor(() => expect(api.listObjects).toHaveBeenCalledTimes(1))
     view.rerender(
-      <SearchProvider>
-        <EntityObjectsPage
-          {...view.props}
-          container={{ ...container, populated: 1 }}
-        />
-      </SearchProvider>
+      <EntityObjectsPage
+        {...view.props}
+        container={{ ...container, populated: 1 }}
+      />
     )
     await waitFor(() => expect(api.listObjects).toHaveBeenCalledTimes(2))
   })

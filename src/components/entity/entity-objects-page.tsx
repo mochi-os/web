@@ -69,7 +69,6 @@ import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts'
 import { usePageTitle } from '../../hooks/use-page-title'
 import { usePoll } from '../../hooks/use-poll'
 import { useShellStorage } from '../../hooks/use-shell-storage'
-import { useSearch } from '../../context/search-provider'
 import { getAppPath } from '../../lib/app-path'
 import { path, tryPath } from '../../lib/request-path'
 import { arraysEqual } from '../../lib/change-detection'
@@ -459,13 +458,6 @@ export function EntityObjectsPage<TObject extends EntityObject>({
   // when a pull lands later.
   const populated = container.populated
   usePoll(!populated, () => void router.invalidate(), container.id)
-
-  // Disable global Ctrl+K search shortcut so we can use it for view options
-  const { setShortcutEnabled } = useSearch()
-  useEffect(() => {
-    setShortcutEnabled(false)
-    return () => setShortcutEnabled(true)
-  }, [setShortcutEnabled])
 
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(
     initialObjectId ?? null
