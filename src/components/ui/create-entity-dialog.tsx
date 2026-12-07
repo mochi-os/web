@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { t } from '@lingui/core/macro'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Trans } from '@lingui/react/macro'
 import type { FieldPath } from 'react-hook-form'
 import type * as Zod from 'zod'
@@ -10,6 +10,7 @@ import type * as FormModule from './create-entity-dialog-form'
 import { Loader2, Plus, type LucideIcon } from 'lucide-react'
 import { Button } from './button'
 import { prefetchAllowed } from '../../lib/route-prefetch'
+import { lazyPart, useLazyPart, usePreloadWhenIdle } from '../../lib/lazy-part'
 import { connectionErrorMessage } from '../../lib/error-normalizer'
 import { toast } from '../../lib/toast-utils'
 import {
@@ -95,67 +96,14 @@ export interface CreateEntityValues {
 // already finds it.
 type FormPackages = typeof FormModule
 
-let formPackages: FormPackages | null = null
-let formPackagesLoading: Promise<FormPackages> | null = null
-
 // A failed load is forgotten, here and by the app's module loader, so the next
 // press asks again.
-function loadFormPackages(): Promise<FormPackages> {
-  formPackagesLoading ??= import('./create-entity-dialog-form').then(
-    (module) => (formPackages = module),
-    (error: unknown) => {
-      formPackagesLoading = null
-      throw error
-    }
-  )
-  return formPackagesLoading
-}
-
-function preloadFormPackages() {
-  void loadFormPackages().catch(() => {})
-}
+const form = lazyPart<FormPackages>(() => import('./create-entity-dialog-form'))
 
 // Pointing at or focusing the dialog's own button fetches ahead where
 // route-prefetch would fetch a page's code ahead, and nowhere else.
 function preloadOnIntent() {
-  if (prefetchAllowed()) preloadFormPackages()
-}
-
-// Every app mounts this dialog with its own button hidden and opens it from a
-// menu, so nothing here is pointed at before the first open. The packages are
-// asked for once the page has settled instead, off the first load, unless
-// fetching ahead would cost the user (data saver, a slow link, offline). A page
-// opened in a background tab waits until it is first shown: deciding once, at
-// mount, left such a page without the form until its first press.
-function preloadWhenIdle(): () => void {
-  if (formPackages) return () => {}
-  let cancel = () => {}
-  const schedule = () => {
-    if (formPackages || !prefetchAllowed()) return
-    if (typeof window.requestIdleCallback === 'function') {
-      const handle = window.requestIdleCallback(preloadFormPackages, {
-        timeout: 5000,
-      })
-      cancel = () => window.cancelIdleCallback(handle)
-    } else {
-      const timer = window.setTimeout(preloadFormPackages, 2000)
-      cancel = () => window.clearTimeout(timer)
-    }
-  }
-  if (document.visibilityState !== 'hidden') {
-    schedule()
-    return () => cancel()
-  }
-  const shown = () => {
-    if (document.visibilityState === 'hidden') return
-    document.removeEventListener('visibilitychange', shown)
-    schedule()
-  }
-  document.addEventListener('visibilitychange', shown)
-  return () => {
-    document.removeEventListener('visibilitychange', shown)
-    cancel()
-  }
+  if (prefetchAllowed()) form.preload()
 }
 
 export function CreateEntityDialog(props: CreateEntityDialogProps) {
@@ -172,31 +120,18 @@ export function CreateEntityDialog(props: CreateEntityDialogProps) {
   const [internalOpen, setInternalOpen] = useState(false)
   const isOpen = open ?? internalOpen
   const setIsOpen = onOpenChange ?? setInternalOpen
-  const [loaded, setPackages] = useState(formPackages)
-  // Loaded since this dialog mounted, by its idle preload or another dialog
-  const packages = loaded ?? formPackages
+  // Every app mounts this dialog with its own button hidden and opens it from
+  // a menu, so nothing here is pointed at before the first open. The packages
+  // are asked for once the page has settled instead (preloadWhenIdle).
+  usePreloadWhenIdle(form)
 
-  useEffect(preloadWhenIdle, [])
-
-  useEffect(() => {
-    if (!isOpen || packages) return
-    let current = true
-    loadFormPackages().then(
-      (ready) => {
-        if (current) setPackages(ready)
-      },
-      () => {
-        // The dialog cannot work without its form. It closes and says why,
-        // and the next press asks for the packages again.
-        if (!current) return
-        setIsOpen(false)
-        toast.error(connectionErrorMessage())
-      }
-    )
-    return () => {
-      current = false
-    }
-  }, [isOpen, packages, setIsOpen])
+  // The dialog cannot work without its form. It closes and says why, and the
+  // next press asks for the packages again.
+  const failed = useCallback(() => {
+    setIsOpen(false)
+    toast.error(connectionErrorMessage())
+  }, [setIsOpen])
+  const packages = useLazyPart(form, isOpen, failed)
 
   // One dialog from the first press: its title shows at once, and the form
   // takes the spinner's place when its packages arrive. The form lives inside

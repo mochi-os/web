@@ -9,5 +9,6 @@ export function loader(
     names: Record<string, string>
     files: Record<string, string>
     menu: string
-  } | null
+  } | null,
+  rooted?: boolean
 ): void

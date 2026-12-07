@@ -18,7 +18,6 @@ import {
 import { useAuthStore } from '../../stores/auth-store'
 
 import { LocaleProvider } from '../../context/locale-provider'
-import { SearchProvider } from '../../context/search-provider'
 
 import { SidebarInset, SidebarProvider } from '../ui/sidebar'
 import { TopBar } from './top-bar'
@@ -124,21 +123,19 @@ export function AuthenticatedLayout({
   if (!isLoggedIn) {
     return (
       <LocaleProvider>
-        <SearchProvider>
-          <SidebarProvider defaultOpen={defaultOpen}>
-            {/* A flex column, as SidebarInset is for a signed-in visitor:
-                a page's fixed Main then fills the screen and its own
-                container scrolls, rather than growing to its content. */}
-            <div
-              className={cn(
-                '@container/content',
-                'flex h-svh w-full flex-col overflow-auto'
-              )}
-            >
-              {children ?? <Outlet />}
-            </div>
-          </SidebarProvider>
-        </SearchProvider>
+        <SidebarProvider defaultOpen={defaultOpen}>
+          {/* A flex column, as SidebarInset is for a signed-in visitor:
+              a page's fixed Main then fills the screen and its own
+              container scrolls, rather than growing to its content. */}
+          <div
+            className={cn(
+              '@container/content',
+              'flex h-svh w-full flex-col overflow-auto'
+            )}
+          >
+            {children ?? <Outlet />}
+          </div>
+        </SidebarProvider>
       </LocaleProvider>
     )
   }
@@ -237,11 +234,9 @@ export function AuthenticatedLayout({
 
   return (
     <LocaleProvider>
-      <SearchProvider>
-        <SidebarProvider defaultOpen={defaultOpen}>
-          {layoutContent}
-        </SidebarProvider>
-      </SearchProvider>
+      <SidebarProvider defaultOpen={defaultOpen}>
+        {layoutContent}
+      </SidebarProvider>
     </LocaleProvider>
   )
 }

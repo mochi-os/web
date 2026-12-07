@@ -149,7 +149,7 @@ export function useKeyboardShortcuts({
   useEffect(() => {
     if (!enabled) return
 
-    // Use capture phase for Ctrl+K to intercept before SearchProvider
+    // Capture phase for Ctrl+K, so the page's own search takes it first
     document.addEventListener('keydown', handleCtrlK, true)
     window.addEventListener('keydown', handleKeyDown)
     return () => {

@@ -4,6 +4,7 @@
 // Mochi Vite plugin for common index.html transformations and locale filtering.
 
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { transformWithEsbuild } from 'vite'
 import { loader } from './loader.js'
@@ -88,15 +89,83 @@ export const MENU_SHARED = '/menu/assets/shared/'
 /**
  * The page's inline loader script, in place of the module script that would
  * load the entry. shared, where the build left React external, is { names,
- * files, menu } as loader.js reads it.
+ * files, menu } as loader.js reads it. rooted, as loader.js reads it: the
+ * app declares its own assets folder, so its code loads from there.
  */
-export async function loaderScript(entrySource, map, styles = [], shared) {
-  const call = `(${loader.toString()})(${JSON.stringify(map)}, ${JSON.stringify(entrySource)}, ${JSON.stringify(styles)}, ${JSON.stringify(shared ?? null)})`
+export async function loaderScript(
+  entrySource,
+  map,
+  styles = [],
+  shared,
+  rooted = false
+) {
+  const call = `(${loader.toString()})(${JSON.stringify(map)}, ${JSON.stringify(entrySource)}, ${JSON.stringify(styles)}, ${JSON.stringify(shared ?? null)}, ${JSON.stringify(rooted)})`
   const minified = await transformWithEsbuild(call, 'loader.js', {
     minify: true,
     target: 'es2020',
   })
   return `<script>${minified.code.trim()}</script>`
+}
+
+/**
+ * app.json's text as plain JSON. Core reads it as JWCC (hujson): JSON with
+ * comments and trailing commas. Both go, outside strings.
+ */
+export function standardJson(text) {
+  // The end of the string opening at i, past its closing quote.
+  const string = (from, i) => {
+    let j = i + 1
+    while (j < from.length && from[j] !== '"') j += from[j] === '\\' ? 2 : 1
+    return j + 1
+  }
+  let bare = ''
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '"') {
+      const end = string(text, i)
+      bare += text.slice(i, end)
+      i = end - 1
+    } else if (text.startsWith('//', i)) {
+      while (i < text.length && text[i] !== '\n') i++
+      bare += '\n'
+    } else if (text.startsWith('/*', i)) {
+      const end = text.indexOf('*/', i + 2)
+      i = end < 0 ? text.length : end + 1
+      bare += ' '
+    } else {
+      bare += text[i]
+    }
+  }
+  let out = ''
+  for (let i = 0; i < bare.length; i++) {
+    if (bare[i] === '"') {
+      const end = string(bare, i)
+      out += bare.slice(i, end)
+      i = end - 1
+    } else if (bare[i] === ',' && /^\s*[}\]]/.test(bare.slice(i + 1))) {
+      // A trailing comma goes.
+    } else {
+      out += bare[i]
+    }
+  }
+  return out
+}
+
+/**
+ * Whether app.json (manifest, its text) declares the app's own assets folder
+ * as the one the build writes (files, relative to the app's directory): the
+ * "assets" action, which core serves to anyone at /<app>/assets/. False for
+ * anything else, a manifest that does not read included.
+ */
+export function rootAssets(manifest, files) {
+  try {
+    const action = JSON.parse(standardJson(manifest))?.actions?.assets
+    return (
+      typeof action?.files === 'string' &&
+      path.posix.normalize(action.files) === path.posix.normalize(files)
+    )
+  } catch {
+    return false
+  }
 }
 
 // A src declaration and its list, a url() - which a data URI's ';' may sit
@@ -214,6 +283,7 @@ export function mochiPlugin(options = {}) {
   let emitting = false
   let root = ''
   let assetsDir = 'assets'
+  let rooted = false // the app declares the assets folder this build writes
   let react = null // Promise of React's shared files, or of null
   let failed = false // whether that promise rejected
 
@@ -263,6 +333,19 @@ export function mochiPlugin(options = {}) {
     configResolved(config) {
       root = config.root
       assetsDir = config.build.assetsDir
+      // app.json sits in the app's directory, the web root's parent, as the
+      // apps are laid out. Without one the page keeps resolving its code
+      // against its own base.
+      const app = path.dirname(root)
+      const written = path.resolve(root, config.build.outDir, assetsDir)
+      try {
+        rooted = rootAssets(
+          readFileSync(path.join(app, 'app.json'), 'utf8'),
+          path.relative(app, written).split(path.sep).join('/')
+        )
+      } catch {
+        rooted = false
+      }
     },
     // Built while the app is, and once per run of the build.
     buildStart() {
@@ -361,7 +444,8 @@ export function mochiPlugin(options = {}) {
           found[1],
           manifest(context.bundle, context.chunk.fileName, files),
           styles,
-          page
+          page,
+          rooted
         )
         return html.replace(stylesheet, '').replace(found[0], () => script)
       },

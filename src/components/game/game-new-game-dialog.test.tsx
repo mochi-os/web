@@ -92,10 +92,11 @@ describe('GameNewGameDialog', () => {
     expect(shellNavigateExternal).toHaveBeenCalledWith('/people/?action=add')
   })
 
-  it('renders the picker once friends have arrived', () => {
+  it('renders the picker once friends have arrived', async () => {
     renderDialog(<GameNewGameDialog {...base} />)
 
-    expect(screen.getByTestId('picker')).toBeInTheDocument()
+    // The picker loads when the dialog first opens
+    expect(await screen.findByTestId('picker')).toBeInTheDocument()
     expect(pickerProps).toHaveBeenCalledWith(
       expect.objectContaining({
         mode: 'single',
