@@ -35,9 +35,21 @@
 // without it, other bytes under its name, no Web Crypto - and the app's own
 // copy runs, as if menu had none.
 //
+// rooted says the app declares its own assets folder, served to anyone at
+// /<app>/assets/ (mochi-plugin.js reads it from app.json). Outside the shell,
+// core gives an item's page the item's own address as its base
+// (/feeds/<fingerprint>/), so the same file had a different address under
+// every item, and a visitor who is not signed in downloaded the app's code
+// again for each item opened as a new page. Where rooted, the code and the
+// stylesheets are resolved against the app's own folder instead, named by
+// the mochi:app meta. A page on a custom domain (mochi:domain) keeps its
+// base, its route's own path, and in the shell's frame core already gives the
+// app's folder as the base and writes no meta. Nothing else the page resolves
+// against its base changes.
+//
 // This function's source is inlined into the page, so it uses nothing from
 // its module.
-export function loader(manifest, entry, styles, shared) {
+export function loader(manifest, entry, styles, shared, rooted) {
   'use strict'
 
   // A load failure reads as the browser's own for a failed dynamic import, so
@@ -52,9 +64,24 @@ export function loader(manifest, entry, styles, shared) {
     window.name === 'mochi:bridge' &&
     origin !== 'null'
 
+  // What the code and the stylesheets are resolved against.
+  function folder() {
+    if (!rooted) return document.baseURI
+    var app = document.querySelector('meta[name="mochi:app"]')
+    var name = app && app.getAttribute('content')
+    if (
+      !name ||
+      !/^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(name) ||
+      document.querySelector('meta[name="mochi:domain"]')
+    )
+      return document.baseURI
+    return new URL('/' + name + '/', location.href).href
+  }
+  var place = folder()
+
   // Chunk URL -> the URLs of every chunk it imports statically.
   var closures = Object.create(null)
-  var base = new URL(entry, document.baseURI)
+  var base = new URL(entry, place)
   var files = manifest[0].map(function (file) {
     return new URL(file, base).href
   })
@@ -879,7 +906,7 @@ export function loader(manifest, entry, styles, shared) {
   }
 
   var urls = (styles || []).map(function (style) {
-    return new URL(style, document.baseURI).href
+    return new URL(style, place).href
   })
   var styled = Promise.resolve()
   if (bridged) {
