@@ -5,17 +5,24 @@
 // localStorage and a mochi_language cookie so the server resolver honours it
 // post-login, then the page reloads. Settings preferences uses a different
 // path.
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLingui } from '@lingui/react/macro'
 import { useQuery } from '@tanstack/react-query'
 import { Globe } from 'lucide-react'
 import { Button } from './ui/button'
-import { Command, CommandGroup, CommandItem, CommandList } from './ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
+import { Skeleton } from './ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 import { setStoredLanguage } from '../context/i18n-provider'
 import { detectLanguage } from '../context/locale-provider'
+import { connectionErrorMessage } from '../lib/error-normalizer'
+import { lazyPart, preloadWhenIdle, useLazyPart } from '../lib/lazy-part'
+import { toast } from '../lib/toast-utils'
 import { cn, naturalCompare } from '../lib/utils'
+
+// The list brings cmdk, which the sign-in page does not need until the list
+// opens. Marked pure so an app that never shows the picker drops it.
+const list = /* @__PURE__ */ lazyPart(() => import('./language-picker-list'))
 
 export type LanguageEntry = {
   tag: string
@@ -254,7 +261,21 @@ export function LanguagePicker({
 
   // Hide the picker when only English is installed — there's nothing real to
   // pick (Auto + English alone gives no choice). Phase 2 catalogs reveal it.
-  if (entries.length <= 2) return null
+  const shown = entries.length > 2
+
+  // Ahead of the first open, once the page has settled, only where the
+  // button shows.
+  useEffect(() => (shown ? preloadWhenIdle(list) : undefined), [shown])
+
+  // Nothing can be picked without the list. It closes and says why, and the
+  // next open asks again.
+  const failed = useCallback(() => {
+    setOpen(false)
+    toast.error(connectionErrorMessage())
+  }, [])
+  const loaded = useLazyPart(list, open, failed)
+
+  if (!shown) return null
 
   const handleSelect = (tag: string) => {
     setStoredLanguage(tag)
@@ -273,6 +294,8 @@ export function LanguagePicker({
               size='icon'
               aria-label={t`Choose language`}
               className={cn('size-9', className)}
+              onPointerEnter={list.preload}
+              onFocus={list.preload}
             >
               <Globe className='size-4' />
             </Button>
@@ -281,21 +304,18 @@ export function LanguagePicker({
         <TooltipContent>{t`Choose language`}</TooltipContent>
       </Tooltip>
       <PopoverContent align={align} className='w-[22rem] p-0'>
-        <Command>
-          <CommandList className='max-h-[60vh]'>
-            <CommandGroup>
-              {entries.map((entry) => (
-                <CommandItem
-                  key={entry.tag}
-                  value={entry.tag}
-                  onSelect={() => handleSelect(entry.tag)}
-                >
-                  <span className='truncate'>{entry.native}</span>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          </CommandList>
-        </Command>
+        {loaded ? (
+          <loaded.LanguagePickerList
+            entries={entries}
+            onSelect={handleSelect}
+          />
+        ) : (
+          <div className='space-y-2 p-2'>
+            <Skeleton className='h-7 w-full' />
+            <Skeleton className='h-7 w-full' />
+            <Skeleton className='h-7 w-full' />
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   )
