@@ -17,12 +17,19 @@ import { setStoredLanguage } from '../context/i18n-provider'
 import { detectLanguage } from '../context/locale-provider'
 import { connectionErrorMessage } from '../lib/error-normalizer'
 import { lazyPart, preloadWhenIdle, useLazyPart } from '../lib/lazy-part'
+import { prefetchAllowed } from '../lib/route-prefetch'
 import { toast } from '../lib/toast-utils'
 import { cn, naturalCompare } from '../lib/utils'
 
 // The list brings cmdk, which the sign-in page does not need until the list
 // opens. Marked pure so an app that never shows the picker drops it.
 const list = /* @__PURE__ */ lazyPart(() => import('./language-picker-list'))
+
+// Ahead of the press, on the button's hover or focus, unless fetching ahead
+// would cost the user (data saver, a slow link, offline).
+function preloadOnIntent() {
+  if (prefetchAllowed()) list.preload()
+}
 
 export type LanguageEntry = {
   tag: string
@@ -294,8 +301,8 @@ export function LanguagePicker({
               size='icon'
               aria-label={t`Choose language`}
               className={cn('size-9', className)}
-              onPointerEnter={list.preload}
-              onFocus={list.preload}
+              onPointerEnter={preloadOnIntent}
+              onFocus={preloadOnIntent}
             >
               <Globe className='size-4' />
             </Button>
