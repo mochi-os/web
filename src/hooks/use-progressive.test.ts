@@ -18,9 +18,12 @@ describe('useProgressive', () => {
   })
 
   it('draws the first hundred at once of a list that arrives after mounting', async () => {
-    const { result, rerender } = renderHook(({ total }) => useProgressive(total), {
-      initialProps: { total: 0 },
-    })
+    const { result, rerender } = renderHook(
+      ({ total }) => useProgressive(total),
+      {
+        initialProps: { total: 0 },
+      }
+    )
     expect(result.current).toBe(0)
     rerender({ total: 1000 })
     expect(result.current).toBe(100)
@@ -28,9 +31,12 @@ describe('useProgressive', () => {
   })
 
   it('draws a list progressively again once it has shrunk, as a search does', async () => {
-    const { result, rerender } = renderHook(({ total }) => useProgressive(total), {
-      initialProps: { total: 1000 },
-    })
+    const { result, rerender } = renderHook(
+      ({ total }) => useProgressive(total),
+      {
+        initialProps: { total: 1000 },
+      }
+    )
     await waitFor(() => expect(result.current).toBe(1000))
     rerender({ total: 20 })
     await waitFor(() => expect(result.current).toBe(20))

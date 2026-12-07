@@ -1,9 +1,10 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
+import { useState } from 'react'
 import { describe, it, expect, vi } from 'vitest'
 import { i18n } from '@lingui/core'
-import { render, screen, fireEvent } from './entity-test-utils'
+import { render, screen, fireEvent, waitFor } from './entity-test-utils'
 import { EntityCommentThread } from './entity-comment-thread'
 import type { EntityComment } from '../../types/entity-object'
 
@@ -63,6 +64,32 @@ describe('EntityCommentThread', () => {
     spy.mockRestore()
   })
 
+  // The author line, the collapsed line and the reply box printed the
+  // author's 50-character entity id when the server sent no name.
+  it('never shows the author by entity id when the server sent no name', () => {
+    const author = 'p'.repeat(50)
+    render(
+      <EntityCommentThread
+        comment={{ ...comment('root'), author, name: '' }}
+        containerId='c1'
+        currentUserId='u1'
+        readOnly={false}
+        replyingTo='root'
+        replyDraft=''
+        onStartReply={vi.fn()}
+        onCancelReply={vi.fn()}
+        onReplyDraftChange={vi.fn()}
+        onSubmitReply={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+    expect(screen.queryByText(author)).toBeNull()
+    expect(screen.getByText('Unknown')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Reply')).toBeInTheDocument()
+    expect(document.body.innerHTML).not.toContain(author)
+  })
+
   it('caps the edited body where the server does', () => {
     show(comment('root'))
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
@@ -82,6 +109,76 @@ describe('EntityCommentThread', () => {
       .parentElement?.parentElement as HTMLElement
     expect(actionsRow.className).toMatch(/(^|\s)hidden(\s|$)/)
     expect(actionsRow.className).toContain('md:flex')
+  })
+})
+
+// Mentions travel as ids beside the text: a reply and an edit each hand on
+// the people picked from the list whose token the text still holds.
+describe('EntityCommentThread mentions', () => {
+  const people = [
+    { id: 'p1', name: 'Bea' },
+    { id: 'p2', name: 'Cal' },
+  ]
+
+  it('hands a reply its mentions beside the text', async () => {
+    const onSubmitReply = vi.fn(async () => {})
+    function Thread() {
+      const [draft, setDraft] = useState('')
+      return (
+        <EntityCommentThread
+          comment={comment('root')}
+          containerId='c1'
+          currentUserId='u1'
+          readOnly={false}
+          replyingTo='root'
+          replyDraft={draft}
+          onStartReply={vi.fn()}
+          onCancelReply={vi.fn()}
+          onReplyDraftChange={setDraft}
+          onSubmitReply={onSubmitReply}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          people={people}
+        />
+      )
+    }
+    render(<Thread />)
+    const box = screen.getByPlaceholderText(
+      'Reply to Ada'
+    ) as HTMLTextAreaElement
+    fireEvent.change(box, { target: { value: 'ok @Be' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    fireEvent.click(screen.getByRole('button', { name: 'Submit reply' }))
+    await waitFor(() =>
+      expect(onSubmitReply).toHaveBeenCalledWith('root', undefined, ['p1'])
+    )
+  })
+
+  it('hands an edit its mentions beside the text', () => {
+    const onEdit = vi.fn()
+    render(
+      <EntityCommentThread
+        comment={comment('root')}
+        containerId='c1'
+        currentUserId='u1'
+        readOnly={false}
+        replyingTo={null}
+        replyDraft=''
+        onStartReply={vi.fn()}
+        onCancelReply={vi.fn()}
+        onReplyDraftChange={vi.fn()}
+        onSubmitReply={vi.fn()}
+        onEdit={onEdit}
+        onDelete={vi.fn()}
+        people={people}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement
+    fireEvent.change(box, { target: { value: 'body root, @Ca' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onEdit).toHaveBeenCalledWith('root', 'body root, @[Cal]', ['p2'])
   })
 })
 

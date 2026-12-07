@@ -9,6 +9,7 @@ import { Popover, PopoverTrigger, PopoverContent } from './ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 import { t } from '@lingui/core/macro'
 import { useFormat } from '../hooks/use-format'
+import { isComposing } from '../lib/composing'
 
 export interface PostTag {
   id: string
@@ -100,7 +101,7 @@ export function PostTagsTooltip({
       {open &&
         createPortal(
           <div
-            className='fixed inset-0 z-[59]'
+            className='fixed inset-0 z-[calc(var(--z-popover)-1)]'
             onPointerDown={(e) => {
               e.preventDefault()
               setOpen(false)
@@ -152,7 +153,7 @@ export function PostTagsTooltip({
               setError('')
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (e.key === 'Enter' && !isComposing(e)) {
                 e.preventDefault()
                 submit()
               }
@@ -180,6 +181,15 @@ function PostTags({
     {}
   )
   const { formatNumber } = useFormat()
+
+  // The weight a click starts from: the one this list last set, where it set
+  // one, which after "Remove interest" is none, so the next click counts from
+  // zero rather than from the weight that was removed.
+  const current = (
+    previous: Record<string, number | null>,
+    tag: PostTag
+  ): number =>
+    tag.qid! in previous ? (previous[tag.qid!] ?? 0) : (tag.interest ?? 0)
 
   if (!tags.length) return null
 
@@ -235,10 +245,7 @@ function PostTags({
                         onInterestUp?.(tag.qid!)
                         setAdjustments((prev) => ({
                           ...prev,
-                          [tag.qid!]: Math.min(
-                            100,
-                            (prev[tag.qid!] ?? tag.interest ?? 0) + 15
-                          ),
+                          [tag.qid!]: Math.min(100, current(prev, tag) + 15),
                         }))
                       }}
                     >
@@ -261,10 +268,7 @@ function PostTags({
                         onInterestDown?.(tag.qid!)
                         setAdjustments((prev) => ({
                           ...prev,
-                          [tag.qid!]: Math.max(
-                            -100,
-                            (prev[tag.qid!] ?? tag.interest ?? 0) - 20
-                          ),
+                          [tag.qid!]: Math.max(-100, current(prev, tag) - 20),
                         }))
                       }}
                     >

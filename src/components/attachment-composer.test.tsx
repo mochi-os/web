@@ -550,6 +550,20 @@ describe('AttachmentComposer', () => {
       expect(onCaption).toHaveBeenCalledWith(0, 'Quay')
     })
 
+    it('leaves an Enter an input method is composing with to the input method', () => {
+      const onCaption = vi.fn()
+      show({ preview: 'tile', onCaption })
+
+      fireEvent.click(screen.getAllByRole('button', { name: 'Add caption' })[0])
+      const editor = screen.getByRole('textbox', { name: 'Caption' })
+      fireEvent.change(editor, { target: { value: 'みなと' } })
+      fireEvent.keyDown(editor, { key: 'Enter', isComposing: true })
+      fireEvent.keyDown(editor, { key: 'Enter', keyCode: 229 })
+      expect(onCaption).not.toHaveBeenCalled()
+      fireEvent.keyDown(editor, { key: 'Enter' })
+      expect(onCaption).toHaveBeenCalledWith(0, 'みなと')
+    })
+
     it('withdraws the caption buttons while a send is in flight', () => {
       show({ preview: 'tile', onCaption: vi.fn(), state: 'uploading' })
       expect(screen.queryByRole('button', { name: 'Add caption' })).toBeNull()

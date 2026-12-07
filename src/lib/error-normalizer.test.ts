@@ -12,7 +12,10 @@ import {
   detectHtmlResponse,
   GENERIC_ERROR_MESSAGE,
 } from './error-normalizer'
+import { fakeNetwork } from '../test/fake-network'
 import { httpErrors } from './http'
+import { createHttpClient } from './http-client'
+import { request } from './request'
 import { path } from './request-path'
 
 function httpError(status: number, data: unknown) {
@@ -184,6 +187,54 @@ describe('a request refused before it was sent', () => {
 
   it('shows the generic message when no fallback was given', () => {
     expect(normalizeError(refusal()).message).not.toContain('refused')
+  })
+})
+
+// The request client's own message is its English for developers ("Request
+// failed with status code 502"): a failure whose body says nothing shows the
+// caller's translated words, whether the app holds the client's error or the
+// ApiError requestHelpers wraps it in.
+describe('an HTTP failure whose body carries no message', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  const fallback = 'Could not save the post'
+
+  it("shows the caller's fallback for the client's error", async () => {
+    fakeNetwork(() => ({ status: 502, body: '' }))
+    const failure = await createHttpClient()
+      .get('/x')
+      .catch((e: unknown) => e)
+    const normalized = normalizeError(failure, fallback)
+    expect(normalized.message).toBe(fallback)
+    expect(normalized.status).toBe(502)
+  })
+
+  it("shows the caller's fallback through requestHelpers' ApiError", async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    fakeNetwork(() => ({ status: 502, body: '' }))
+    const failure = await request({ url: '/x' }).catch((e: unknown) => e)
+    expect(normalizeError(failure, fallback).message).toBe(fallback)
+    expect(normalizeError(failure).message).not.toContain('status code')
+  })
+
+  it("shows the caller's fallback for a timeout", () => {
+    const timeout = httpErrors.timeout({ timeout: 30000 })
+    expect(normalizeError(timeout, fallback).message).toBe(fallback)
+  })
+
+  it('still shows the message a body gives', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    fakeNetwork(() => ({
+      status: 502,
+      body: { error: 'unavailable', message: 'Database unavailable' },
+    }))
+    const failure = await request({ url: '/x' }).catch((e: unknown) => e)
+    const normalized = normalizeError(failure, fallback)
+    expect(normalized.message).toBe('Database unavailable')
+    expect(normalized.code).toBe('unavailable')
   })
 })
 

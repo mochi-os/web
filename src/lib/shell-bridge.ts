@@ -7,7 +7,11 @@
 // happens via postMessage.
 
 import { isSameOriginResource } from './safe-navigation'
-import { getAppPath, isDomainEntityRouting } from './app-path'
+import {
+  getAppPath,
+  getDomainRoutePath,
+  isDomainEntityRouting,
+} from './app-path'
 import { RELOAD_PARAM } from './page-load-recovery'
 import { shellErrorMessage } from './shell-errors'
 
@@ -130,6 +134,12 @@ type ShellInitData = {
    * preference, else the request's Accept-Language, else "en".
    */
   language?: string | null
+  /**
+   * "rtl" or "ltr": the direction `language` is written in, as core decides
+   * it. Absent from an older shell or core, and the page then judges by its
+   * own list (isRtlLocale).
+   */
+  direction?: string | null
   /**
    * The signed-in identity, so the page need not ask /_/identity. Absent from
    * an older shell or core, and the page then asks as before.
@@ -966,15 +976,6 @@ export function onShellMessage(
   }
 }
 
-/** Safely read document.cookie (returns '' in sandboxed iframes) */
-export function safeCookieGet(): string {
-  try {
-    return document.cookie
-  } catch {
-    return ''
-  }
-}
-
 /** Safely write document.cookie (no-op in sandboxed iframes) */
 export function safeCookieSet(value: string): void {
   try {
@@ -1161,14 +1162,16 @@ export function authenticatedUrl(url: string): string {
 export function isOwnResource(url: string): boolean {
   if (!isSameOriginResource(url)) return false
   const prefix = ownResourcePrefix()
-  return !!prefix && new URL(url, document.baseURI).pathname.startsWith(prefix)
+  const path = new URL(url, document.baseURI).pathname
+  // Core's own routes are no app's, whatever the prefix.
+  return !!prefix && path.startsWith(prefix) && !path.startsWith('/_/')
 }
 
-// The path prefix this document's own resources live under: the whole
-// origin on a domain route (the host names the entity), else the app segment
-// the page was served from.
+// The path prefix this document's own resources live under: on a domain
+// route the path the route matched ('/' for a whole-domain route, '/shop/'
+// beside it on the same host), else the app segment the page was served from.
 function ownResourcePrefix(): string {
-  if (isDomainEntityRouting()) return '/'
+  if (isDomainEntityRouting()) return getDomainRoutePath()
   const app = getAppPath()
   return app ? app + '/' : ''
 }

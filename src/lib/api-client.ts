@@ -8,7 +8,7 @@ import {
   createApiResponseHandlers,
   setLogoutHandler,
 } from './api-response-interceptors'
-import { mergeHeaders, type HttpError, type HttpRequestConfig } from './http'
+import { mergeHeaders, type HttpRequestConfig } from './http'
 import { createHttpClient } from './http-client'
 import { Refusal } from './request-path'
 import { isSameOriginRequest } from './safe-navigation'
@@ -70,13 +70,5 @@ export const apiClient = createHttpClient({
     suppress401Handling: isInShell(),
   }),
 })
-
-export function isAuthError(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    'response' in error &&
-    (error as HttpError).response?.status === 401
-  )
-}
 
 export default apiClient

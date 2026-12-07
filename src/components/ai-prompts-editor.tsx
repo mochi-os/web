@@ -101,10 +101,21 @@ function PromptEditor({
     if (textUnchanged(text, customPrompt)) {
       return
     }
+    // An empty prompt is no override: the server clears it, as choosing
+    // Default does, so the editor goes back to Default with the default's
+    // text rather than showing "Custom" over an empty box.
+    const reset = text.trim() === ''
     setSaving(true)
     api
-      .setAiPrompt(entityId, prompt.type, text)
+      .setAiPrompt(entityId, prompt.type, reset ? '' : text)
       .then(() => {
+        if (reset) {
+          setCustom(false)
+          setText(defaultPrompt)
+          onSave('')
+          toast.success(t`Prompt reset to default`)
+          return
+        }
         onSave(text)
         toast.success(t`Prompt saved`)
       })

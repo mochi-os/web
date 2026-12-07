@@ -22,13 +22,19 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from './ui/dropdown-menu'
+import { CopyButton } from './ui/copy-button'
+import {
+  ResponsiveDialog,
+  ResponsiveDialogContent,
+  ResponsiveDialogHeader,
+  ResponsiveDialogTitle,
+} from './ui/responsive-dialog'
 import { ConfirmDialog } from './confirm-dialog'
 import { ShareSubmenu, type ShareLabels } from './share-menu'
 import { toast } from '../lib/toast-utils'
 import { getErrorMessage } from '../lib/handle-server-error'
 import { getAppPath } from '../lib/app-path'
 import { path } from '../lib/request-path'
-import { shellClipboardWrite } from '../lib/shell-bridge'
 
 interface OptionsMenuProps {
   entityId?: string
@@ -82,18 +88,25 @@ export function OptionsMenu({
   const rssEntity = entityId || (showRss ? '*' : null)
 
   const [revokeRssOpen, setRevokeRssOpen] = useState(false)
+  const [rssOpen, setRssOpen] = useState(false)
+  const [rssUrl, setRssUrl] = useState('')
 
-  const handleCopyRssUrl = async (mode: 'posts' | 'all') => {
+  // The address is shown with a copy button of its own rather than copied
+  // here: the copy would come after the token request, outside the press
+  // that asked for it, where the frame's clipboard is refused.
+  const handleShowRssUrl = async (mode: 'posts' | 'all') => {
     if (!rssEntity) return
+    setRssUrl('')
+    setRssOpen(true)
     try {
       const token = await createRssToken(rssEntity, mode)
-      const url =
+      setRssUrl(
         rssEntity === '*'
           ? `${window.location.origin}${getAppPath()}/rss?token=${encodeURIComponent(token)}`
           : `${window.location.origin}${getAppPath()}/${path`${rssEntity}/rss`}?token=${encodeURIComponent(token)}`
-      const ok = await shellClipboardWrite(url)
-      if (ok) toast.success(t`RSS URL copied to clipboard`)
+      )
     } catch (error) {
+      setRssOpen(false)
       toast.error(getErrorMessage(error, t`Failed to get RSS token`))
     }
   }
@@ -143,11 +156,11 @@ export function OptionsMenu({
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
                 <DropdownMenuItem
-                  onSelect={() => void handleCopyRssUrl('posts')}
+                  onSelect={() => void handleShowRssUrl('posts')}
                 >
                   <Trans>Posts</Trans>
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void handleCopyRssUrl('all')}>
+                <DropdownMenuItem onSelect={() => void handleShowRssUrl('all')}>
                   <Trans>Posts and comments</Trans>
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setRevokeRssOpen(true)}>
@@ -190,6 +203,20 @@ export function OptionsMenu({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+
+      <ResponsiveDialog open={rssOpen} onOpenChange={setRssOpen}>
+        <ResponsiveDialogContent>
+          <ResponsiveDialogHeader>
+            <ResponsiveDialogTitle>
+              <Trans>RSS feed</Trans>
+            </ResponsiveDialogTitle>
+          </ResponsiveDialogHeader>
+          <div className='bg-muted flex items-center gap-2 rounded-md p-3 font-mono text-sm'>
+            <code className='flex-1 break-all'>{rssUrl || '…'}</code>
+            <CopyButton value={rssUrl} disabled={!rssUrl} />
+          </div>
+        </ResponsiveDialogContent>
+      </ResponsiveDialog>
 
       <ConfirmDialog
         open={revokeRssOpen}

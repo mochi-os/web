@@ -20,6 +20,7 @@ import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { useFieldTypeLabels } from '../../hooks/use-field-type-labels'
 import { ENTITY_LIMIT } from '../../lib/entity-api'
+import { isComposing } from '../../lib/composing'
 import { naturalCompare } from '../../lib/utils'
 import { Label } from '../ui/label'
 import {
@@ -71,8 +72,13 @@ export function AddFieldDialog({
     setNewOptionName('')
   }
 
+  // While Add field is out: a second click would add a second field.
+  const [pending, setPending] = useState(false)
+
   const handleSubmit = async () => {
-    if (name.trim()) {
+    if (pending || !name.trim()) return
+    setPending(true)
+    try {
       await onAdd(
         name.trim(),
         fieldtype,
@@ -81,6 +87,10 @@ export function AddFieldDialog({
       )
       resetForm()
       onOpenChange(false)
+    } catch {
+      // The caller has said what failed; the form stays for another try.
+    } finally {
+      setPending(false)
     }
   }
 
@@ -214,7 +224,7 @@ export function AddFieldDialog({
                   onChange={(e) => setNewOptionName(e.target.value)}
                   placeholder={t`Option name`}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'Enter' && !isComposing(e)) {
                       e.preventDefault()
                       addOption()
                     }
@@ -245,8 +255,9 @@ export function AddFieldDialog({
           disabled={
             !name.trim() || (fieldtype === 'enumerated' && options.length === 0)
           }
+          loading={pending}
+          icon={<Plus className='size-4' />}
         >
-          <Plus className='size-4' />
           <Trans>Add field</Trans>
         </Button>
       </SidePanelFooter>

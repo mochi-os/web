@@ -77,14 +77,15 @@ export function getSubscriptionData(sub: PushSubscription) {
   }
 }
 
-// Detect browser name from user agent
+// Detect browser name from user agent. Edge and Opera are built on Chrome and
+// name it in their user agents too, so they are tested first.
 export function getBrowserName(): string {
   const ua = navigator.userAgent
   if (ua.includes('Firefox')) return 'Firefox'
   if (ua.includes('Edg/')) return 'Edge'
+  if (ua.includes('Opera') || ua.includes('OPR/')) return 'Opera'
   if (ua.includes('Chrome')) return 'Chrome'
   if (ua.includes('Safari')) return 'Safari'
-  if (ua.includes('Opera') || ua.includes('OPR')) return 'Opera'
   return 'Browser'
 }
 

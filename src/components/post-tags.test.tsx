@@ -51,6 +51,35 @@ describe('PostTagsTooltip', () => {
     expect(tag.getAttribute('title')).toBe('T(3,5)')
   })
 
+  it('counts from zero after "Remove interest", not from the weight removed', async () => {
+    show({
+      tags: [{ id: 't2', label: 'y', interest: 60, qid: 'q2' }],
+      onInterestUp: vi.fn(),
+      onInterestDown: vi.fn(),
+      onInterestRemove: vi.fn(),
+    })
+    const tag = await screen.findByText('#y')
+    expect(tag.getAttribute('title')).toBe('Interest 60')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove interest' }))
+    expect(tag.getAttribute('title')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Boost interest' }))
+    expect(tag.getAttribute('title')).toBe('Interest 15')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove interest' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reduce interest' }))
+    expect(tag.getAttribute('title')).toBe('Interest -20')
+  })
+
+  it('leaves an Enter an input method is composing with to the input method', async () => {
+    const { onAdd } = show()
+    const input = await screen.findByPlaceholderText('Add tag')
+    fireEvent.change(input, { target: { value: 'tokyo' } })
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    expect(onAdd).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onAdd).toHaveBeenCalledWith('tokyo'))
+  })
+
   it('names the slash among the characters a tag may hold', async () => {
     const { onAdd } = show()
     const input = await screen.findByPlaceholderText('Add tag')

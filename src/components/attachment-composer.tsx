@@ -35,6 +35,7 @@ import { Textarea } from './ui/textarea'
 import { useDragReorder } from '../hooks/use-drag-reorder'
 import { useFormat } from '../hooks/use-format'
 import { getFileIcon, isMedia } from '../lib/attachment-utils'
+import { isComposing } from '../lib/composing'
 import { cn } from '../lib/utils'
 import { AssetImage } from './asset-image'
 
@@ -529,7 +530,12 @@ export function AttachmentCaptionDialog({
             onChange={(event) => setValue(event.target.value)}
             onKeyDown={(event) => {
               // Captions are a line or two; Enter saves, Shift+Enter breaks.
-              if (event.key === 'Enter' && !event.shiftKey) {
+              // An Enter confirming an input method's candidate is its own.
+              if (
+                event.key === 'Enter' &&
+                !event.shiftKey &&
+                !isComposing(event)
+              ) {
                 event.preventDefault()
                 onSave(value.trim())
               }

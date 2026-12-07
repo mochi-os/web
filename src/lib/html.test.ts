@@ -13,7 +13,14 @@ describe('isHtml', () => {
   })
 
   it('leaves plain text alone, angle brackets and all', () => {
-    for (const text of ['a < b', '<3 you', 'plain\ntext', '<unknown>', '', 'x > y']) {
+    for (const text of [
+      'a < b',
+      '<3 you',
+      'plain\ntext',
+      '<unknown>',
+      '',
+      'x > y',
+    ]) {
       expect(isHtml(text)).toBe(false)
     }
   })
@@ -21,9 +28,9 @@ describe('isHtml', () => {
 
 describe('textFromHtml', () => {
   it('turns breaks into newlines and drops the tags', () => {
-    expect(textFromHtml('PNR: 2YHEIJ&nbsp;<br>Class: Business<br>Seats: 2K')).toBe(
-      'PNR: 2YHEIJ\nClass: Business\nSeats: 2K'
-    )
+    expect(
+      textFromHtml('PNR: 2YHEIJ&nbsp;<br>Class: Business<br>Seats: 2K')
+    ).toBe('PNR: 2YHEIJ\nClass: Business\nSeats: 2K')
   })
 
   it('ends a block with a newline and decodes entities', () => {
@@ -42,7 +49,9 @@ describe('textFromHtml', () => {
   })
 
   it('collapses runs of blank lines and trims', () => {
-    expect(textFromHtml('<br><br>Top<br><br><br>Bottom<br>')).toBe('Top\n\nBottom')
+    expect(textFromHtml('<br><br>Top<br><br><br>Bottom<br>')).toBe(
+      'Top\n\nBottom'
+    )
   })
 })
 

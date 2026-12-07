@@ -70,7 +70,10 @@ export function MemberList({
         if (b.id === ownerId) return 1
         if (a.id === currentUserId) return -1
         if (b.id === currentUserId) return 1
-        return naturalCompare(a.name || a.id, b.name || b.id)
+        // A member the server sent no name for sorts after the named ones;
+        // an entity id is no name to sort by.
+        if (!a.name || !b.name) return (a.name ? 0 : 1) - (b.name ? 0 : 1)
+        return naturalCompare(a.name, b.name)
       }),
     [members, ownerId, currentUserId]
   )
@@ -94,7 +97,11 @@ export function MemberList({
   return (
     <ul className='space-y-1 py-1'>
       {sorted.map((member) => {
-        const name = member.name || member.id
+        // Read as unknown, as the comment thread and the activity list do,
+        // and the row's buttons name the act alone.
+        const name = member.name || t`Unknown`
+        const removeLabel = member.name ? t`Remove ${name}` : t`Remove member`
+        const blockLabel = member.name ? t`Block ${name}` : t`Block member`
         const isOwner = member.id === ownerId
         const isSelf = member.id === currentUserId
         const urls = avatarUrls?.(member.id)
@@ -130,7 +137,7 @@ export function MemberList({
                     <Button
                       variant='ghost'
                       size='icon'
-                      aria-label={t`Remove ${name}`}
+                      aria-label={removeLabel}
                       disabled={disabled}
                       onClick={() => onRemove(member)}
                       className={ACTION_CLASS}
@@ -138,7 +145,7 @@ export function MemberList({
                       <UserMinus className='size-4' />
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent>{t`Remove ${name}`}</TooltipContent>
+                  <TooltipContent>{removeLabel}</TooltipContent>
                 </Tooltip>
               )}
               {onBlock && (
@@ -147,7 +154,7 @@ export function MemberList({
                     <Button
                       variant='ghost'
                       size='icon'
-                      aria-label={t`Block ${name}`}
+                      aria-label={blockLabel}
                       disabled={disabled}
                       onClick={() => onBlock(member)}
                       className={ACTION_CLASS}
@@ -155,7 +162,7 @@ export function MemberList({
                       <Ban className='size-4' />
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent>{t`Block ${name}`}</TooltipContent>
+                  <TooltipContent>{blockLabel}</TooltipContent>
                 </Tooltip>
               )}
             </div>
@@ -172,7 +179,7 @@ export function MemberList({
                 src={urls?.src ?? null}
                 styleUrl={urls?.styleUrl ?? null}
                 seed={member.id}
-                name={name}
+                name={member.name || undefined}
                 size='md'
               />
               <span className='truncate font-medium'>{name}</span>

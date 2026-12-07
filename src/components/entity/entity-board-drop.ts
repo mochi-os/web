@@ -7,6 +7,7 @@ import type {
   EntityPlace,
   EntitySortState,
 } from '../../types/entity-object'
+import { isUnder } from '../../lib/entity-tree'
 
 /**
  * Where a board drag would land if dropped now: onto a card, becoming its
@@ -223,12 +224,7 @@ function under(
   ancestor: string,
   objects: Record<string, EntityObject>
 ) {
-  let current = objects[id]?.parent || ''
-  for (let i = 0; current && i < 100; i++) {
-    if (current === ancestor) return true
-    current = objects[current]?.parent || ''
-  }
-  return false
+  return isUnder((key) => objects[key]?.parent, id, ancestor)
 }
 
 /**

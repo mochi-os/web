@@ -4,12 +4,14 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { i18n } from '@lingui/core'
 import names from '../data/timezone-names.json'
+import configuration from '../configuration/lingui.js'
 import {
   currentZone,
   dayPeriods,
   formatClock,
   formatClockRange,
   formatDate,
+  formatDay,
   formatHour,
   formatTime,
   formatRange,
@@ -26,6 +28,7 @@ import {
   parseClock,
   parseDate,
   timestampAt,
+  zonedDay,
 } from './locale-format'
 
 // A date whose month abbreviation differs visibly between languages.
@@ -447,6 +450,64 @@ describe('the timezone preference reaches every timestamp display', () => {
   })
 })
 
+describe('a time in the future is a date and time under every preference', () => {
+  beforeEach(() => load('en'))
+
+  const now = () => Math.floor(Date.now() / 1000)
+  const preferences = (timestampDisplay: 'absolute' | 'relative' | 'auto') => ({
+    dateFormat: 'YYYY-MM-DD' as const,
+    timeFormat: '24h' as const,
+    timestampDisplay,
+    timezone: 'UTC',
+  })
+
+  it('writes a renewal a month ahead, or an hour ahead, as a date and time', () => {
+    for (const ahead of [30 * 86400, 3600]) {
+      const later = now() + ahead
+      const written = formatDateTime(
+        new Date(later * 1000),
+        'YYYY-MM-DD',
+        '24h',
+        'UTC'
+      )
+      for (const display of ['relative', 'auto', 'absolute'] as const) {
+        expect([display, formatUserTimestamp(later, preferences(display))]).toEqual(
+          [display, written]
+        )
+      }
+    }
+  })
+
+  it('reads a time a few seconds ahead, clock skew, as now', () => {
+    expect(formatUserTimestamp(now() + 5, preferences('relative'))).toBe(
+      'Just now'
+    )
+    expect(formatUserTimestamp(now() + 5, preferences('auto'))).toBe('Just now')
+  })
+})
+
+describe('a calendar day is written in the date format, with no zone', () => {
+  beforeEach(() => load('en'))
+
+  it('writes the stored day in every format', () => {
+    expect(formatDay('2026-11-07', 'YYYY-MM-DD')).toBe('2026-11-07')
+    expect(formatDay('2026-11-07', 'DD/MM/YYYY')).toBe('07/11/2026')
+    expect(formatDay('2026-11-07', 'DD.MM.YYYY')).toBe('07.11.2026')
+    expect(formatDay('2026-11-07', 'MM/DD/YYYY')).toBe('11/07/2026')
+    expect(formatDay('2026-11-07', 'D MMM YYYY')).toBe('7 Nov 2026')
+    load('fr')
+    expect(formatDay('2026-03-14', 'D MMM YYYY')).toBe(
+      formatDate(new Date(2026, 2, 14), 'D MMM YYYY')
+    )
+  })
+
+  it('returns text that is not a day as it is, rather than throwing', () => {
+    expect(formatDay('next week', 'DD/MM/YYYY')).toBe('next week')
+    expect(formatDay('2026-02-30', 'DD/MM/YYYY')).toBe('2026-02-30')
+    expect(formatDay('', 'D MMM YYYY')).toBe('')
+  })
+})
+
 describe("parseDate reads the user's own format", () => {
   beforeEach(() => load('en'))
 
@@ -477,6 +538,32 @@ describe("parseDate reads the user's own format", () => {
     load('fr')
     expect(parseDate('14 mars 2026', 'D MMM YYYY')).toBe('2026-03-14')
     expect(parseDate('14 Mar 2026', 'D MMM YYYY')).toBeNull()
+  })
+
+  it('reads back the short-month form formatDate writes, in every shipped language', () => {
+    // Names holding marks (Hindi), inner full stops (Thai), a geresh (Hebrew)
+    // or a space (Vietnamese) once split into more than three parts.
+    const failed: string[] = []
+    for (const locale of configuration().locales) {
+      load(locale)
+      for (let month = 0; month < 12; month++) {
+        const day = new Date(2026, month, month + 9, 12)
+        const written = formatDate(day, 'D MMM YYYY')
+        if (parseDate(written, 'D MMM YYYY') !== zonedDay(day)) {
+          failed.push(`${locale}: ${written}`)
+        }
+      }
+    }
+    expect(failed).toEqual([])
+  })
+
+  it('reads the short-month form by position, so the year and day stay whole', () => {
+    load('en')
+    expect(parseDate('22 Sep 202', 'D MMM YYYY')).toBeNull()
+    expect(parseDate('22 Sep 20261', 'D MMM YYYY')).toBeNull()
+    expect(parseDate('122 Sep 2026', 'D MMM YYYY')).toBeNull()
+    expect(parseDate('22  2026', 'D MMM YYYY')).toBeNull()
+    expect(parseDate('22-Sep-2026', 'D MMM YYYY')).toBe('2026-09-22')
   })
 
   it('refuses a day that does not exist', () => {

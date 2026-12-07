@@ -80,6 +80,45 @@ function share(createShareLink: (entity: string) => Promise<string>) {
   fireEvent.click(screen.getByRole('menuitem', { name: 'Share' }))
 }
 
+// The address comes after a token request, outside the press that asked for
+// it, where the frame's clipboard is refused; so it is shown with a copy
+// button of its own, which the reader presses.
+describe('OptionsMenu RSS address', () => {
+  function rss(createRssToken: (entity: string) => Promise<string>) {
+    i18n.load('en', {})
+    i18n.activate('en')
+    render(
+      <I18nProvider i18n={i18n}>
+        <OptionsMenu
+          entityId='abcdefghi'
+          shareLabels={labels}
+          createShareLink={() => Promise.resolve('')}
+          createRssToken={createRssToken}
+          revokeRssToken={() => Promise.resolve()}
+        />
+      </I18nProvider>
+    )
+    fireEvent.pointerDown(
+      screen.getByRole('button', { name: 'More options' }),
+      { button: 0, ctrlKey: false, pointerType: 'mouse' }
+    )
+    fireEvent.click(screen.getByRole('menuitem', { name: 'RSS feed' }))
+  }
+
+  it('shows the address with its own copy button instead of copying it after the request', async () => {
+    navigation.clipboard.mockClear()
+    rss(() => Promise.resolve('tok en'))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Posts' }))
+    const address = `${window.location.origin}/abcdefghi/rss?token=tok%20en`
+    expect(await screen.findByText(address)).toBeInTheDocument()
+    expect(navigation.clipboard).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    await waitFor(() =>
+      expect(navigation.clipboard).toHaveBeenCalledWith(address)
+    )
+  })
+})
+
 describe('OptionsMenu Share', () => {
   it("copies the entity's mochi:// link, asked for as Share opens", async () => {
     navigation.clipboard.mockClear()

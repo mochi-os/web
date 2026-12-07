@@ -4,8 +4,6 @@
 import type { Plugin, Rollup } from 'vite'
 
 export interface MochiPluginOptions {
-  /** Inject theme detection script (default: true) */
-  theme?: boolean
   /**
    * Whether the app's pages load in the shell's frame (default: true). Its
    * bundle is then built as System.register modules for the inline loader,

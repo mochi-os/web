@@ -1,14 +1,68 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
+import type { MentionUser } from './mention-textarea'
+
 /**
  * Match a mention query at the cursor: Unicode letters/marks/numbers,
  * underscore, and hyphen after `@`.
  */
 export const mentionQueryPattern = /(^|[\s])@([\p{L}\p{M}\p{N}_-]*)$/u
 
-/** Display markup `@[Name]` — same shape as highlightMentions / bubble render. */
-export const mentionDisplayTokenPattern = /@\[([^\]]+)\]/g
+/**
+ * Display markup `@[Name]`, as mentionToken writes it: within the name a
+ * backslash travels as `\\` and a `]` as `\]`, and the name runs to the first
+ * `]` not escaped. A backslash before anything else is itself, so a token from
+ * before the escapes, holding neither pair, reads as it did. Group 1 is the
+ * name as written; mentionName reads it.
+ */
+export const mentionDisplayTokenPattern =
+  /@\[((?:\\[\\\]]|\\(?![\\\]])|[^\\\]])+)\]/g
+
+/** The most ids a post or comment sends as its mentions. */
+const mentionMaximum = 50
+
+/** The name a token carries, its escapes undone. */
+function mentionName(written: string): string {
+  return written.replace(/\\([\\\]])/g, '$1')
+}
+
+/**
+ * The `@[Name]` token for a name, with a backslash or `]` in it escaped so the
+ * name cannot end the token early. Inserted as written, never as a
+ * replacement pattern.
+ */
+export function mentionToken(name: string): string {
+  return `@[${name.replace(/[\\\]]/g, (character) => `\\${character}`)}]`
+}
+
+/** Each `@[Name]` token in text, in order: where it starts, its length and its name. */
+export function mentionTokens(
+  text: string
+): { index: number; length: number; name: string }[] {
+  const pattern = new RegExp(mentionDisplayTokenPattern.source, 'g')
+  return Array.from(text.matchAll(pattern), (match) => ({
+    index: match.index ?? 0,
+    length: match[0].length,
+    name: mentionName(match[1]),
+  }))
+}
+
+/**
+ * The mentions a post or comment sends beside its text: the ids of the
+ * people picked from the mention list whose token is still in `text`, each
+ * once, in the order picked, at most 50. A token typed by hand names no one.
+ * Two people picked under one name both stay while a token carrying it does.
+ */
+export function mentionIds(text: string, picked: MentionUser[]): string[] {
+  const names = new Set(mentionTokens(text).map((token) => token.name))
+  const ids: string[] = []
+  for (const person of picked) {
+    if (ids.length >= mentionMaximum) break
+    if (names.has(person.name) && !ids.includes(person.id)) ids.push(person.id)
+  }
+  return ids
+}
 
 /** Minimal person shape for resolving `@[Name]` tokens to ids. */
 export type MentionResolvePerson = {
@@ -36,16 +90,11 @@ export function shouldSyncMentionQueryFromValue(options: {
 }
 
 /**
- * Display names from `@[Name]` tokens in document order (duplicates allowed).
+ * Display names from `@[Name]` tokens in document order (duplicates allowed),
+ * their escapes undone.
  */
 export function extractMentionDisplayNames(body: string): string[] {
-  const names: string[] = []
-  const re = new RegExp(mentionDisplayTokenPattern.source, 'g')
-  let match: RegExpExecArray | null
-  while ((match = re.exec(body)) !== null) {
-    names.push(match[1])
-  }
-  return names
+  return mentionTokens(body).map((token) => token.name)
 }
 
 /**

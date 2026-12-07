@@ -63,4 +63,55 @@ describe('CommandMenu', () => {
     ).toBe(false)
     errors.mockRestore()
   })
+
+  // cmdk selects, steps and runs by value: two entries with one title must
+  // not share one, or both light up and the second cannot be reached.
+  it('reaches the second of two entries with the same title by keyboard', () => {
+    show({
+      navGroups: [
+        {
+          title: 'Feeds',
+          items: [
+            { title: 'News', url: '/one', external: true },
+            { title: 'News', url: '/two', external: true },
+            { title: 'Sport', url: '/three', external: true },
+          ],
+        },
+      ],
+    })
+    const input = screen.getByPlaceholderText('Type a command or search')
+    const selected = () =>
+      screen
+        .getAllByRole('option')
+        .filter((option) => option.getAttribute('aria-selected') === 'true')
+    expect(selected()).toHaveLength(1)
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(selected()).toHaveLength(1)
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(selected()[0]).toHaveTextContent('Sport')
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(shellNavigateExternal).toHaveBeenCalledWith('/two')
+  })
+
+  it('searches the titles alone, not the values that tell items apart', () => {
+    show({
+      navGroups: [
+        {
+          title: 'Apps',
+          items: [
+            { title: 'People', url: '/people/', external: true },
+            { title: 'Feeds', url: '/feeds/', external: true },
+          ],
+        },
+      ],
+    })
+    const input = screen.getByPlaceholderText('Type a command or search')
+    fireEvent.change(input, { target: { value: 'peo' } })
+    expect(screen.getByText('People')).toBeInTheDocument()
+    expect(screen.queryByText('Feeds')).toBeNull()
+    fireEvent.change(input, { target: { value: '0-1' } })
+    expect(screen.queryByText('People')).toBeNull()
+    expect(screen.queryByText('Feeds')).toBeNull()
+  })
 })

@@ -209,34 +209,61 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
     )
   }
 
+  // The first option of each required select the values leave empty, for the
+  // class: such a field cannot be left without one.
+  const fillRequired = (classId: string, values: Record<string, string>) => {
+    const opts = design.options[classId] || {}
+    for (const f of design.fields[classId] || []) {
+      if (
+        f.fieldtype === 'enumerated' &&
+        f.flags?.split(',').includes('required') &&
+        !values[f.id]
+      ) {
+        const fieldOpts = opts[f.id] || []
+        if (fieldOpts.length > 0) {
+          values[f.id] = fieldOpts[0].id
+        }
+      }
+    }
+    return values
+  }
+
+  // The values a form starts with for a class: the defaults it can hold
+  // (a column's or row's value, a copy's values), then the required selects.
+  // Applied where the form opens and where the class changes, never on a
+  // design reload: the reload put them back over what the user had typed.
+  const startValues = (classId: string) => {
+    const values: Record<string, string> = {}
+    for (const df of defaultFields ?? []) {
+      if (usableValue(classId, df.field, df.value)) {
+        values[df.field] = df.value
+      }
+    }
+    return fillRequired(classId, values)
+  }
+
   const resetRef = useRef({
     creatableClasses,
-    defaultFields,
     defaultParent,
     defaultClass,
     copied,
-    design,
-    usableValue,
+    startValues,
   })
   resetRef.current = {
     creatableClasses,
-    defaultFields,
     defaultParent,
     defaultClass,
     copied,
-    design,
-    usableValue,
+    startValues,
   }
   useEffect(() => {
     if (open) {
       const {
         creatableClasses,
-        defaultFields,
         defaultParent,
         defaultClass,
         copied,
-        design,
-        usableValue,
+        startValues,
       } = resetRef.current
       const initialType =
         creatableClasses.find((c) => c.id === defaultClass)?.id ||
@@ -247,47 +274,31 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
       setPendingFiles([])
       setCopies(copied ?? [])
       setError(null)
-      // Initialize field values with defaults valid for the initial class
-      const initialValues: Record<string, string> = {}
-      if (defaultFields) {
-        for (const df of defaultFields) {
-          if (usableValue(initialType, df.field, df.value)) {
-            initialValues[df.field] = df.value
-          }
-        }
-      }
-      // Auto-select first option for required enumerated fields
-      const fields = design.fields[initialType] || []
-      const opts = design.options[initialType] || {}
-      for (const f of fields) {
-        if (
-          f.fieldtype === 'enumerated' &&
-          f.flags?.split(',').includes('required') &&
-          !initialValues[f.id]
-        ) {
-          const fieldOpts = opts[f.id] || []
-          if (fieldOpts.length > 0) {
-            initialValues[f.id] = fieldOpts[0].id
-          }
-        }
-      }
-      setFieldValues(initialValues)
+      setFieldValues(startValues(initialType))
     }
   }, [open])
 
+  // The class the form was on can no longer be created (the objects it needs
+  // a parent among have loaded): it moves to the first that can, with that
+  // class's starting values.
   useEffect(() => {
     if (!open || creatableClasses.length === 0) return
     if (!creatableClasses.some((c) => c.id === selectedClass)) {
-      setSelectedType(creatableClasses[0].id)
+      const next = creatableClasses[0].id
+      setSelectedType(next)
+      setFieldValues(resetRef.current.startValues(next))
     }
   }, [open, creatableClasses, selectedClass])
 
-  // When the class changes: drop values that aren't usable for the new class
-  // (an enumerated value carried over from another class would be rejected by
-  // the server), re-apply the usable defaults, and auto-select the first
-  // option for any required enumerated field left empty.
+  // The class or its design changed (another member's edit, a resync, a
+  // poll while the container fills): drop only the values the class can no
+  // longer hold - an option since deleted, a field another class lacks - and
+  // fill a required select left empty. Typed values and chosen defaults stay.
+  const pruneRef = useRef({ usableValue, fillRequired })
+  pruneRef.current = { usableValue, fillRequired }
   useEffect(() => {
     if (!selectedClass) return
+    const { usableValue, fillRequired } = pruneRef.current
     setFieldValues((prev) => {
       const next: Record<string, string> = {}
       for (const [fieldId, value] of Object.entries(prev)) {
@@ -295,30 +306,9 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
           next[fieldId] = value
         }
       }
-      if (defaultFields) {
-        for (const df of defaultFields) {
-          if (usableValue(selectedClass, df.field, df.value)) {
-            next[df.field] = df.value
-          }
-        }
-      }
-      const fields = design.fields[selectedClass] || []
-      const opts = design.options[selectedClass] || {}
-      for (const f of fields) {
-        if (
-          f.fieldtype === 'enumerated' &&
-          f.flags?.split(',').includes('required') &&
-          !next[f.id]
-        ) {
-          const fieldOpts = opts[f.id] || []
-          if (fieldOpts.length > 0) {
-            next[f.id] = fieldOpts[0].id
-          }
-        }
-      }
-      return next
+      return fillRequired(selectedClass, next)
     })
-  }, [selectedClass, defaultFields, design.fields, design.options])
+  }, [selectedClass, design.fields, design.options])
 
   // Fetch design members for the owner picker
   const { data: peopleData } = useQuery(
@@ -471,9 +461,9 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
       onOpenChange(false)
     },
     onError: (err: Error) => {
-      // An oversized attachment used to surface here as whatever the server
-      // put in the body, which said nothing about the files.
-      setError(attachmentError(err, err.message))
+      // The server's own message where it sent one; an oversized attachment
+      // says so; anything else our own words, not the client's English.
+      setError(attachmentError(err, t`Failed to create item`))
     },
   })
 
@@ -519,32 +509,7 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
   const handleTypeChange = (newType: string) => {
     setSelectedType(newType)
     setParent('')
-    // Reset field values but keep defaults if applicable
-    const newValues: Record<string, string> = {}
-    if (defaultFields) {
-      const newTypeFields = design.fields[newType] || []
-      for (const df of defaultFields) {
-        if (newTypeFields.some((f) => f.id === df.field)) {
-          newValues[df.field] = df.value
-        }
-      }
-    }
-    // Auto-select first option for required enumerated fields
-    const fields = design.fields[newType] || []
-    const opts = design.options[newType] || {}
-    for (const f of fields) {
-      if (
-        f.fieldtype === 'enumerated' &&
-        f.flags?.split(',').includes('required') &&
-        !newValues[f.id]
-      ) {
-        const fieldOpts = opts[f.id] || []
-        if (fieldOpts.length > 0) {
-          newValues[f.id] = fieldOpts[0].id
-        }
-      }
-    }
-    setFieldValues(newValues)
+    setFieldValues(startValues(newType))
   }
 
   const handleClose = () => {
@@ -571,7 +536,7 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
               <SelectTrigger className='h-auto w-auto px-2 py-1 text-lg font-semibold'>
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className='z-[60]'>
+              <SelectContent>
                 {creatableClasses.map((type) => (
                   <SelectItem key={type.id} value={type.id}>
                     {type.name}
@@ -627,7 +592,7 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
                         {currentParent ? objectTitle(currentParent) : t`None`}
                       </SelectValue>
                     </SelectTrigger>
-                    <SelectContent className='z-[60]'>
+                    <SelectContent>
                       {!parentRequired && (
                         <SelectItem value='_none_'>
                           <Trans>None</Trans>
@@ -654,28 +619,19 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
                 field.fieldtype === 'text' &&
                 classFields.findIndex((f) => f.fieldtype === 'text') === index
               return (
-                <div
+                <EntityFieldEditor
                   key={field.id}
-                  className='grid grid-cols-[120px_1fr] gap-4 items-start'
-                >
-                  <label className='text-sm font-medium text-muted-foreground pt-2'>
-                    {field.name}
-                  </label>
-                  <EntityFieldEditor
-                    field={field}
-                    value={fieldValues[field.id] || ''}
-                    options={classOptions[field.id] || []}
-                    onChange={(value) => handleFieldChange(field.id, value)}
-                    disabled={createMutation.isPending}
-                    autoFocus={isFirstTextField}
-                    immediate
-                    hideLabel
-                    localPeople={peopleData}
-                    searchUsers={async (q) =>
-                      (await searchUsers(q)).data.results
-                    }
-                  />
-                </div>
+                  field={field}
+                  value={fieldValues[field.id] || ''}
+                  options={classOptions[field.id] || []}
+                  onChange={(value) => handleFieldChange(field.id, value)}
+                  disabled={createMutation.isPending}
+                  autoFocus={isFirstTextField}
+                  immediate
+                  layout='row'
+                  localPeople={peopleData}
+                  searchUsers={async (q) => (await searchUsers(q)).data.results}
+                />
               )
             })}
 

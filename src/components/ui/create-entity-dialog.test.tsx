@@ -20,7 +20,7 @@ async function show(maximum?: number) {
         open
         onOpenChange={() => {}}
         title='Create wiki'
-        entityLabel='wiki'
+        submitLabel='Create wiki'
         maximum={maximum}
         onSubmit={onSubmit}
         hideTrigger
@@ -72,26 +72,34 @@ describe('CreateEntityDialog', () => {
     expect(DISALLOWED_NAME_CHARS.test('a<b')).toBe(true)
   })
 
-  it('interpolates the entity label as given, never re-cased', async () => {
+  // A sentence built around the app's noun cannot inflect it, so every text
+  // that names the thing created is the app's own, whole.
+  it("shows the app's whole labels and builds none from a noun", async () => {
     render(
       <I18nProvider i18n={i18n}>
         <CreateEntityDialog
           open
           onOpenChange={() => {}}
-          title='Neu'
-          entityLabel='Wiki'
+          title='Новая вики'
+          nameLabel='Название вики'
+          submitLabel='Создать вики'
           showPrivacyToggle
+          privacyLabel='Разрешить всем находить вики'
           onSubmit={vi.fn()}
           hideTrigger
         />
       </I18nProvider>
     )
     expect(
-      await screen.findByRole('button', { name: 'Create Wiki' })
+      await screen.findByRole('button', { name: 'Создать вики' })
     ).toBeInTheDocument()
-    expect(
-      screen.getByText('Allow anyone to search for Wiki')
-    ).toBeInTheDocument()
+    expect(screen.getByText('Разрешить всем находить вики')).toBeInTheDocument()
+    expect(screen.getByLabelText('Название вики')).toBeInTheDocument()
+  })
+
+  it('labels the name field "Name" when the app gives no label', async () => {
+    await show()
+    expect(screen.getByLabelText('Name')).toBeInTheDocument()
   })
 
   it('stays open with the name typed when the create fails, rather than rejecting', async () => {
@@ -104,7 +112,7 @@ describe('CreateEntityDialog', () => {
           open
           onOpenChange={() => {}}
           title='Create wiki'
-          entityLabel='wiki'
+          submitLabel='Create wiki'
           onSubmit={onSubmit}
           hideTrigger
         />
@@ -125,8 +133,8 @@ describe('CreateEntityDialog', () => {
     render(
       <I18nProvider i18n={i18n}>
         <CreateEntityDialog
-          title='Create wiki'
-          entityLabel='wiki'
+          title='New wiki'
+          submitLabel='Create wiki'
           onSubmit={vi.fn()}
         />
       </I18nProvider>

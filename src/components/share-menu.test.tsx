@@ -73,14 +73,12 @@ beforeEach(() => {
 describe('ShareMenu', () => {
   it('offers a feed first, as the likeliest, then a chat, then the link', () => {
     menu()
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Post to a feed',
-      'Send in a chat',
-      'Copy link',
-    ])
+    expect(
+      screen.getAllByRole('menuitem').map((item) => item.textContent)
+    ).toEqual(['Post to a feed', 'Send in a chat', 'Copy link'])
   })
 
-  it("hands Feeds the words and the address for its new post dialog", () => {
+  it('hands Feeds the words and the address for its new post dialog', () => {
     menu()
     fireEvent.click(screen.getByRole('menuitem', { name: 'Post to a feed' }))
     expect(sent(shell.external)).toEqual({
@@ -110,7 +108,9 @@ describe('ShareMenu', () => {
   it('has no Copy link for something with no address', () => {
     menu({ share: () => ({ text: 'Stand-up' }) })
     expect(screen.queryByRole('menuitem', { name: 'Copy link' })).toBeNull()
-    expect(screen.getByRole('menuitem', { name: 'Send in a chat' })).toBeTruthy()
+    expect(
+      screen.getByRole('menuitem', { name: 'Send in a chat' })
+    ).toBeTruthy()
   })
 
   it('asks for a join link as it opens, and copies it within the press', async () => {

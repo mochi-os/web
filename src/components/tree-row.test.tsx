@@ -1,8 +1,8 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { describe, it, expect, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { I18nProvider } from '@lingui/react'
 import { i18n } from '@lingui/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -27,7 +27,8 @@ describe('TreeRow', () => {
                 anySiblingHasChildren={false}
                 fields={[{ id: 'owner', name: 'Owner', fieldtype: 'user' }]}
                 options={{}}
-                peopleMap={{}}
+                // Loaded: the names always hold the reader.
+                peopleMap={{ reader: 'Reader' }}
                 classMap={{}}
                 showId={false}
                 isDragOver={false}
@@ -101,6 +102,72 @@ describe('TreeRow', () => {
     expect(screen.getByText('1,234,567.50')).toBeInTheDocument()
   })
 
+  // A date field holds a calendar day. Read as midnight on the device and
+  // written in the user's zone, it showed the day before wherever the zone
+  // was behind the device's; a value that is no day threw in render and took
+  // the whole list down.
+  it('shows a day as stored, text that is no day as it is, and no option id', () => {
+    const zone = process.env.TZ
+    process.env.TZ = 'Asia/Tokyo'
+    try {
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <I18nProvider i18n={i18n}>
+            <table>
+              <tbody>
+                <TreeRow
+                  object={{
+                    id: 'o1',
+                    class: 'c',
+                    values: {
+                      due: '2099-11-17',
+                      late: '2020-01-01',
+                      broken: 'next week',
+                      status: 'opt_gone',
+                    },
+                  }}
+                  depth={0}
+                  hasChildren={false}
+                  isExpanded={false}
+                  anySiblingHasChildren={false}
+                  fields={[
+                    { id: 'due', name: 'Due', fieldtype: 'date' },
+                    { id: 'late', name: 'Late', fieldtype: 'date' },
+                    { id: 'broken', name: 'Broken', fieldtype: 'date' },
+                    { id: 'status', name: 'Status', fieldtype: 'enumerated' },
+                  ]}
+                  options={{
+                    status: [{ id: 'opt_open', name: 'Open', colour: '' }],
+                  }}
+                  peopleMap={{}}
+                  classMap={{ c: 'Class' }}
+                  showId={false}
+                  isDragOver={false}
+                  isDragBefore={false}
+                  isDragAfter={false}
+                  canReorder={false}
+                  canReparent={false}
+                  onToggleExpand={() => {}}
+                  onClick={() => {}}
+                  onDragStart={() => {}}
+                  onDragOver={() => {}}
+                  onDragEnd={() => {}}
+                />
+              </tbody>
+            </table>
+          </I18nProvider>
+        </QueryClientProvider>
+      )
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+    expect(screen.getByText('2099-11-17')).not.toHaveClass('text-destructive')
+    expect(screen.getByText('2020-01-01')).toHaveClass('text-destructive')
+    expect(screen.getByText('next week')).toBeInTheDocument()
+    expect(screen.queryByText('opt_gone')).toBeNull()
+  })
+
   // Matches the header: the handle and the first content column stay put, and
   // everything after them scrolls.
   it('pins the handle and first content cells', () => {
@@ -145,5 +212,48 @@ describe('TreeRow', () => {
     expect(cells[1]).toHaveClass('sticky', 'start-10')
     expect(cells[2]).not.toHaveClass('sticky')
     expect(cells[2]).toHaveClass('min-w-[15rem]')
+  })
+
+  // A row was a <tr> with a click handler: Tab stopped only on its expand
+  // chevron, so a keyboard user could open no item in the list.
+  it('opens the item from a control named by its title', () => {
+    const onClick = vi.fn()
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <I18nProvider i18n={i18n}>
+          <table>
+            <tbody>
+              <TreeRow
+                object={{ id: 'o1', class: 'c', values: { title: 'Ship it' } }}
+                depth={0}
+                hasChildren={false}
+                isExpanded={false}
+                anySiblingHasChildren={false}
+                fields={[{ id: 'title', name: 'Title', fieldtype: 'text' }]}
+                options={{}}
+                classMap={{}}
+                titleFieldId='title'
+                showId={false}
+                isDragOver={false}
+                isDragBefore={false}
+                isDragAfter={false}
+                canReorder={false}
+                canReparent={false}
+                onToggleExpand={() => {}}
+                onClick={onClick}
+                onDragStart={() => {}}
+                onDragOver={() => {}}
+                onDragEnd={() => {}}
+              />
+            </tbody>
+          </table>
+        </I18nProvider>
+      </QueryClientProvider>
+    )
+    const open = screen.getByRole('button', { name: 'Ship it' })
+    expect(open).toHaveAttribute('data-card-focus')
+    fireEvent.click(open)
+    expect(onClick).toHaveBeenCalledTimes(1)
+    expect(onClick).toHaveBeenCalledWith('o1')
   })
 })

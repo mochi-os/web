@@ -45,6 +45,13 @@ export interface EntityView {
   classes: string[]
   rank: number
   border: string
+  /**
+   * A list view's own columns to draw beside its fields, comma separated:
+   * 'class' and 'id' (the readable id, where the app numbers its objects).
+   * Kept apart from `fields`, so a field whose id is "class" or "id" is a
+   * field. Absent from a server that does not store it yet.
+   */
+  show?: string
 }
 
 export interface EntityClass {

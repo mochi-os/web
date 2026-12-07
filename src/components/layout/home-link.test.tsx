@@ -26,10 +26,6 @@ vi.mock('../../context/theme-provider', () => ({
   useTheme: () => ({ resolvedTheme: 'light' }),
 }))
 
-vi.mock('../../context/layout-provider', () => ({
-  useLayout: () => ({ collapsible: 'icon' }),
-}))
-
 // Signing out is not what these tests are about, and its hook needs a query
 // client.
 vi.mock('../sign-out-dialog', () => ({ SignOutDialog: () => null }))
@@ -50,11 +46,15 @@ vi.mock('../ui/sidebar', () => ({
   useSidebar: () => ({
     isMobile: size.isMobile,
     state: 'expanded',
-    open: false,
+    open: sidebar.open,
+    openMobile: sidebar.openMobile,
     setOpenMobile: () => {},
     toggleSidebar: () => {},
   }),
 }))
+
+// The desktop rail's state and the phone sheet's, which differ.
+const sidebar = { open: false, openMobile: false }
 
 const { TopBar } = await import('./top-bar')
 const { MochiMenu } = await import('./mochi-menu')
@@ -83,6 +83,36 @@ beforeEach(() => {
   useAuthStore.setState({ isAuthenticated: true })
   size.isMobile = false
   size.isTablet = false
+  sidebar.open = false
+  sidebar.openMobile = false
+})
+
+// On a phone the button toggles the sheet, on a tablet the rail; it says and
+// draws the state of the one it toggles.
+describe('the top bar navigation button', () => {
+  const button = () =>
+    screen.getByRole('button', { name: /(Open|Close) navigation/ })
+
+  it("follows the phone's sheet, not the desktop rail", () => {
+    size.isMobile = true
+    sidebar.open = true
+    const first = show(<TopBar showSidebarTrigger />)
+    expect(button()).toHaveAccessibleName('Open navigation')
+    expect(button()).toHaveAttribute('aria-expanded', 'false')
+    first.unmount()
+    sidebar.openMobile = true
+    show(<TopBar showSidebarTrigger />)
+    expect(button()).toHaveAccessibleName('Close navigation')
+    expect(button()).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('follows the rail on a tablet', () => {
+    size.isTablet = true
+    sidebar.open = true
+    sidebar.openMobile = false
+    show(<TopBar showSidebarTrigger />)
+    expect(button()).toHaveAccessibleName('Close navigation')
+  })
 })
 
 describe('the link home outside the shell', () => {

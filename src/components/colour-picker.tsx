@@ -25,6 +25,38 @@ export const PRESET_COLOURS = [
   '#000000',
 ]
 
+// The name a screen reader gives each preset, in the order of PRESET_COLOURS.
+function presetName(colour: string): string {
+  switch (colour) {
+    case '#ffffff':
+      return t({ message: 'White', context: 'colour' })
+    case '#94a3b8':
+      return t({ message: 'Slate', context: 'colour' })
+    case '#f87171':
+      return t({ message: 'Red', context: 'colour' })
+    case '#fb923c':
+      return t({ message: 'Orange', context: 'colour' })
+    case '#fbbf24':
+      return t({ message: 'Amber', context: 'colour' })
+    case '#4ade80':
+      return t({ message: 'Green', context: 'colour' })
+    case '#2dd4bf':
+      return t({ message: 'Teal', context: 'colour' })
+    case '#22d3ee':
+      return t({ message: 'Cyan', context: 'colour' })
+    case '#60a5fa':
+      return t({ message: 'Blue', context: 'colour' })
+    case '#a78bfa':
+      return t({ message: 'Violet', context: 'colour' })
+    case '#f472b6':
+      return t({ message: 'Pink', context: 'colour' })
+    case '#000000':
+      return t({ message: 'Black', context: 'colour' })
+    default:
+      return colour
+  }
+}
+
 // Convert hex to HSV
 function hexToHsv(hex: string): [number, number, number] {
   const r = parseInt(hex.slice(1, 3), 16) / 255
@@ -109,8 +141,9 @@ export function ColourPicker({
   )
   const svCanvasRef = useRef<HTMLCanvasElement>(null)
   const hueCanvasRef = useRef<HTMLCanvasElement>(null)
-  const [draggingSV, setDraggingSV] = useState(false)
-  const [draggingHue, setDraggingHue] = useState(false)
+  // The pointer dragging on a canvas, if any: the canvas captures it, so its
+  // moves arrive there wherever the pointer goes until it lifts.
+  const dragging = useRef<number | null>(null)
   const [hexInput, setHexInput] = useState(value)
   // Advanced picker visibility. Always open when not collapsible. When
   // collapsible, open automatically if the current value isn't a preset.
@@ -226,38 +259,31 @@ export function ColourPicker({
     [hsv[1], hsv[2], updateFromHsv]
   )
 
-  // Mouse event handlers
-  useEffect(() => {
-    if (!draggingSV && !draggingHue) return
-
-    const handleMouseMove = (e: MouseEvent) => {
+  // One pointer path for mouse, pen and touch. The canvases are touch-none,
+  // so a finger dragging on one neither scrolls the page nor, through vaul
+  // (data-vaul-no-drag), pulls the drawer the picker sits in: React's
+  // touchmove listener is passive, so preventDefault there could not.
+  const pointerHandlers = (
+    interact: (clientX: number, clientY: number) => void
+  ) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return
       e.preventDefault()
-      if (draggingSV) handleSVInteraction(e.clientX, e.clientY)
-      if (draggingHue) handleHueInteraction(e.clientX)
-    }
-    const handleMouseUp = () => {
-      setDraggingSV(false)
-      setDraggingHue(false)
-    }
-
-    window.addEventListener('mousemove', handleMouseMove)
-    window.addEventListener('mouseup', handleMouseUp)
-    return () => {
-      window.removeEventListener('mousemove', handleMouseMove)
-      window.removeEventListener('mouseup', handleMouseUp)
-    }
-  }, [draggingSV, draggingHue, handleSVInteraction, handleHueInteraction])
-
-  // Touch event handlers
-  const handleTouchMove = useCallback(
-    (e: React.TouchEvent, type: 'sv' | 'hue') => {
-      e.preventDefault()
-      const touch = e.touches[0]
-      if (type === 'sv') handleSVInteraction(touch.clientX, touch.clientY)
-      else handleHueInteraction(touch.clientX)
+      e.currentTarget.setPointerCapture?.(e.pointerId)
+      dragging.current = e.pointerId
+      interact(e.clientX, e.clientY)
     },
-    [handleSVInteraction, handleHueInteraction]
-  )
+    onPointerMove: (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (dragging.current !== e.pointerId) return
+      interact(e.clientX, e.clientY)
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (dragging.current === e.pointerId) dragging.current = null
+    },
+    onPointerCancel: (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (dragging.current === e.pointerId) dragging.current = null
+    },
+  })
 
   // Hex input handler
   const handleHexChange = (val: string) => {
@@ -281,6 +307,8 @@ export function ColourPicker({
     <button
       key={c}
       type='button'
+      aria-label={presetName(c)}
+      aria-pressed={isSelected(c)}
       className={cn(
         'rounded-full border border-border',
         // Beside the toggle, a line of swatches is as tall as the toggle.
@@ -348,20 +376,16 @@ export function ColourPicker({
 
       {/* Advanced picker — kept mounted (so the canvases stay drawn) but hidden when collapsed */}
       <div className={cn(collapsible && !advancedOpen && 'hidden')}>
-        {/* SV gradient box */}
+        {/* SV gradient box: pointer-only, the swatches and the hex field
+            are the keyboard and screen-reader path */}
         <canvas
           ref={svCanvasRef}
           width={280}
           height={160}
-          className='w-full h-40 rounded-md cursor-crosshair mt-3 border border-border'
-          onMouseDown={(e) => {
-            setDraggingSV(true)
-            handleSVInteraction(e.clientX, e.clientY)
-          }}
-          onTouchStart={(e) => {
-            handleSVInteraction(e.touches[0].clientX, e.touches[0].clientY)
-          }}
-          onTouchMove={(e) => handleTouchMove(e, 'sv')}
+          aria-hidden='true'
+          data-vaul-no-drag=''
+          className='w-full h-40 rounded-md cursor-crosshair mt-3 border border-border touch-none select-none'
+          {...pointerHandlers(handleSVInteraction)}
         />
         {/* SV indicator overlay */}
         <div className='relative -mt-40 h-40 pointer-events-none'>
@@ -381,15 +405,10 @@ export function ColourPicker({
           ref={hueCanvasRef}
           width={280}
           height={16}
-          className='w-full h-4 rounded-full cursor-pointer mt-3 border border-border'
-          onMouseDown={(e) => {
-            setDraggingHue(true)
-            handleHueInteraction(e.clientX)
-          }}
-          onTouchStart={(e) => {
-            handleHueInteraction(e.touches[0].clientX)
-          }}
-          onTouchMove={(e) => handleTouchMove(e, 'hue')}
+          aria-hidden='true'
+          data-vaul-no-drag=''
+          className='w-full h-4 rounded-full cursor-pointer mt-3 border border-border touch-none select-none'
+          {...pointerHandlers((clientX) => handleHueInteraction(clientX))}
         />
         {/* Hue indicator overlay */}
         <div className='relative -mt-4 h-4 pointer-events-none'>
@@ -414,6 +433,7 @@ export function ColourPicker({
           <Input
             value={hexInput}
             onChange={(e) => handleHexChange(e.target.value)}
+            aria-label={t`Hex code`}
             className='w-28 font-mono text-sm'
             maxLength={7}
             placeholder={hasValue ? '#rrggbb' : t`None`}

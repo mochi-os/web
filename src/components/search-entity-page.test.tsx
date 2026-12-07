@@ -1,10 +1,9 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-/* eslint-disable lingui/no-unlocalized-strings */
 import { useEffect, type ReactNode } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { I18nProvider } from '@lingui/react'
 import { i18n } from '@lingui/core'
@@ -47,6 +46,54 @@ function show(query: string, shows: boolean) {
     </I18nProvider>
   )
 }
+
+describe('FindEntityPage link probe', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(requestHelpers.get).mockResolvedValue([])
+  })
+
+  // The probe connects to the server a link names, so it waits for the
+  // typing to stop: a link typed by hand sends one probe, not one a key.
+  it('probes once, for the link the typing settled on', async () => {
+    const resolveUri = vi.fn(async () => null)
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <I18nProvider i18n={i18n}>
+        <QueryClientProvider client={client}>
+          <FindEntityPage
+            onSubscribe={vi.fn()}
+            entityClass='feed'
+            searchEndpoint='-/directory/search'
+            icon={Hash}
+            title='Find feeds'
+            emptyMessage='No feeds found'
+            resolveUri={resolveUri}
+          />
+        </QueryClientProvider>
+      </I18nProvider>
+    )
+    const box = screen.getByRole('textbox')
+    for (const typed of [
+      'https://e',
+      'https://ex',
+      'https://example.org/feeds/abc',
+      '  https://example.org/feeds/abcd ',
+    ]) {
+      fireEvent.change(box, { target: { value: typed } })
+    }
+    expect(resolveUri).not.toHaveBeenCalled()
+    await waitFor(() => expect(resolveUri).toHaveBeenCalled(), {
+      timeout: 2000,
+    })
+    expect(resolveUri).toHaveBeenCalledExactlyOnceWith(
+      'https://example.org/feeds/abcd'
+    )
+    expect(requestHelpers.get).not.toHaveBeenCalled()
+  })
+})
 
 describe('FindEntityPage supplement', () => {
   beforeEach(() => {

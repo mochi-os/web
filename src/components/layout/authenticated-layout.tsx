@@ -17,7 +17,6 @@ import {
 } from '../../lib/shell-bridge'
 import { useAuthStore } from '../../stores/auth-store'
 
-import { LayoutProvider } from '../../context/layout-provider'
 import { LocaleProvider } from '../../context/locale-provider'
 import { SearchProvider } from '../../context/search-provider'
 
@@ -27,30 +26,11 @@ import type { MochiMenuNotifications } from './mochi-menu'
 import { AppSidebar } from './app-sidebar'
 import { useVerifySession } from '../../hooks/use-verify-session'
 
-import {
-  RightPanel,
-  RightPanelProvider,
-  RightPanelHeader,
-  RightPanelContent,
-  RightPanelFooter,
-  RightPanelCloseButton,
-} from './right-panel'
-
 import type { SidebarData } from './types'
 
 /* ------------------------------------------------------------------ */
 /* Types */
 /* ------------------------------------------------------------------ */
-
-type RightPanelConfig = {
-  header?: React.ReactNode
-  content?: React.ReactNode
-  footer?: React.ReactNode
-  headerClassName?: string
-  contentClassName?: string
-  footerClassName?: string
-  showCloseButton?: boolean
-}
 
 type AuthenticatedLayoutProps = {
   children?: React.ReactNode
@@ -59,10 +39,7 @@ type AuthenticatedLayoutProps = {
   sidebarHeader?: React.ReactNode
   sidebarFooter?: React.ReactNode
   notifications?: MochiMenuNotifications
-  title?: string
   mobileTitle?: React.ReactNode
-  rightPanel?: RightPanelConfig
-  rightPanelDefaultOpen?: boolean
   isLoadingSidebar?: boolean
 }
 
@@ -74,12 +51,9 @@ export function AuthenticatedLayout({
   children,
   sidebarData,
   notifications,
-  title,
   mobileTitle: _mobileTitle,
   sidebarHeader,
   sidebarFooter,
-  rightPanel,
-  rightPanelDefaultOpen = true,
   isLoadingSidebar,
 }: AuthenticatedLayoutProps) {
   // Skip session verification when in shell — shell guarantees authentication
@@ -94,10 +68,6 @@ export function AuthenticatedLayout({
       installShellClipboardProxy()
     }
   }, [inShell])
-
-  useEffect(() => {
-    if (title) document.title = title
-  }, [title])
 
   useEffect(() => {
     const root = document.documentElement
@@ -132,9 +102,6 @@ export function AuthenticatedLayout({
   useEffect(() => {
     if (inShell) shellSetSidebarPresent(hasSidebar)
   }, [inShell, hasSidebar])
-  const hasRightPanel =
-    !!rightPanel &&
-    !!(rightPanel.header || rightPanel.content || rightPanel.footer)
 
   if (isLogoutInProgress) {
     return (
@@ -158,21 +125,19 @@ export function AuthenticatedLayout({
     return (
       <LocaleProvider>
         <SearchProvider>
-          <LayoutProvider>
-            <SidebarProvider defaultOpen={defaultOpen}>
-              {/* A flex column, as SidebarInset is for a signed-in visitor:
-                  a page's fixed Main then fills the screen and its own
-                  container scrolls, rather than growing to its content. */}
-              <div
-                className={cn(
-                  '@container/content',
-                  'flex h-svh w-full flex-col overflow-auto'
-                )}
-              >
-                {children ?? <Outlet />}
-              </div>
-            </SidebarProvider>
-          </LayoutProvider>
+          <SidebarProvider defaultOpen={defaultOpen}>
+            {/* A flex column, as SidebarInset is for a signed-in visitor:
+                a page's fixed Main then fills the screen and its own
+                container scrolls, rather than growing to its content. */}
+            <div
+              className={cn(
+                '@container/content',
+                'flex h-svh w-full flex-col overflow-auto'
+              )}
+            >
+              {children ?? <Outlet />}
+            </div>
+          </SidebarProvider>
         </SearchProvider>
       </LocaleProvider>
     )
@@ -181,30 +146,6 @@ export function AuthenticatedLayout({
   /* ------------------------------------------------------------------
    * Authenticated layout
    * ------------------------------------------------------------------ */
-
-  // The same panel sits beside either body, so it is built once.
-  const rightPanelNode = hasRightPanel ? (
-    <RightPanel className='h-full'>
-      {(rightPanel.header || rightPanel.showCloseButton) && (
-        <RightPanelHeader className={rightPanel.headerClassName}>
-          <div className='flex-1'>{rightPanel.header}</div>
-          {rightPanel.showCloseButton && <RightPanelCloseButton />}
-        </RightPanelHeader>
-      )}
-
-      {rightPanel.content && (
-        <RightPanelContent className={rightPanel.contentClassName}>
-          {rightPanel.content}
-        </RightPanelContent>
-      )}
-
-      {rightPanel.footer && (
-        <RightPanelFooter className={rightPanel.footerClassName}>
-          {rightPanel.footer}
-        </RightPanelFooter>
-      )}
-    </RightPanel>
-  ) : null
 
   const layoutContent = (
     <div
@@ -247,8 +188,6 @@ export function AuthenticatedLayout({
           >
             {children ?? <Outlet />}
           </SidebarInset>
-
-          {rightPanelNode}
         </>
       ) : (
         <>
@@ -289,8 +228,6 @@ export function AuthenticatedLayout({
           >
             {children ?? <Outlet />}
           </div>
-
-          {rightPanelNode}
         </>
       )}
     </div>
@@ -301,17 +238,9 @@ export function AuthenticatedLayout({
   return (
     <LocaleProvider>
       <SearchProvider>
-        <LayoutProvider>
-          <SidebarProvider defaultOpen={defaultOpen}>
-            {hasRightPanel ? (
-              <RightPanelProvider defaultOpen={rightPanelDefaultOpen}>
-                {layoutContent}
-              </RightPanelProvider>
-            ) : (
-              layoutContent
-            )}
-          </SidebarProvider>
-        </LayoutProvider>
+        <SidebarProvider defaultOpen={defaultOpen}>
+          {layoutContent}
+        </SidebarProvider>
       </SearchProvider>
     </LocaleProvider>
   )

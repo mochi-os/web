@@ -16,6 +16,9 @@ import {
  */
 const ENTITY_LIST_JOIN = 5000
 
+/** How long a run of design events must pause before the design reloads. */
+const DESIGN_SETTLE = 300
+
 interface UseEntityWebsocketOptions {
   /**
    * The app's entity noun, used in the server event type (`<entity>/update`)
@@ -44,7 +47,10 @@ export function useEntityWebsocket({
   const queryClient = useQueryClient()
   const authReady = useAuthStore((state) => state.isInitialized)
   const signedIn = useAuthStore((state) => state.isAuthenticated)
-  const authToken = useAuthStore((state) => state.token)
+  // The account, not the token: the shell sends a fresh token every ten
+  // minutes, and the manager reads it from the store whenever it connects.
+  // Closing the socket on each refresh lost the events sent in the gap.
+  const identity = useAuthStore((state) => state.identity)
   // Keep the latest onSync without re-subscribing the socket on every render.
   const onSyncRef = useRef(onSync)
   onSyncRef.current = onSync
@@ -59,6 +65,8 @@ export function useEntityWebsocket({
 
     const invalidate = (queryKey: unknown[]) =>
       void queryClient.invalidateQueries({ queryKey })
+    // A pending reload of the design, for a run of design events.
+    let design: ReturnType<typeof setTimeout> | null = null
 
     // The item and people lists are held for a while (entity-queries.ts), and
     // whatever changed while this page was not listening - away on another
@@ -144,11 +152,28 @@ export function useEntityWebsocket({
         case 'view/delete':
         case 'view/reorder':
         case 'hierarchy/set':
+          // The design editor holds the design as the [entity, id] query;
+          // the board and list take theirs from the route loader, which
+          // onSync re-runs. A design change arrives as a run of events (an
+          // import sends one per class, field and option), so the reload
+          // waits for the run to end.
           invalidate([entity, pid])
+          if (design) clearTimeout(design)
+          design = setTimeout(() => {
+            design = null
+            onSyncRef.current?.()
+          }, DESIGN_SETTLE)
           break
       }
     }
 
-    return entityWebsocketManager.subscribe(fingerprint, handleMessage)
-  }, [authReady, signedIn, authToken, entity, fingerprint, queryClient])
+    const unsubscribe = entityWebsocketManager.subscribe(
+      fingerprint,
+      handleMessage
+    )
+    return () => {
+      if (design) clearTimeout(design)
+      unsubscribe()
+    }
+  }, [authReady, signedIn, identity, entity, fingerprint, queryClient])
 }

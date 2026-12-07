@@ -197,10 +197,9 @@ describe('shell-storage getItem', () => {
   })
 })
 
-// The direct (not-in-shell) path. The shell prefixes every key with
-// `app:<name>:` before touching its own localStorage, so this path has to
-// agree or the same logical value lands in two different slots depending on
-// how the page was loaded, and two top-window apps collide on a bare key.
+// The direct (not-in-shell) path on a page from a core that names no app id:
+// keys go under the app's path, `app:<path>:`, which the shell still reads
+// for one release, so two top-window apps never collide on a bare key.
 describe('storage keys are namespaced by app outside the shell', () => {
   beforeEach(() => {
     // Undo the outer stub: parent IS window here, so isInShell() is false and
@@ -222,11 +221,10 @@ describe('storage keys are namespaced by app outside the shell', () => {
     window.history.replaceState(null, '', path)
   }
 
-  it('writes under the same app: prefix the shell uses', async () => {
+  it('writes under the app path where the page names no id', async () => {
     const { getItem, setItem } = await import('./shell-storage')
     atPath('/feeds/')
     setItem('sidebar', 'open')
-    // Exactly the shape shell.js builds: 'app:' + appName + ':' + key.
     expect(localStorage.getItem('app:feeds:sidebar')).toBe('open')
     expect(localStorage.getItem('sidebar')).toBeNull()
     expect(await getItem('sidebar')).toBe('open')
@@ -255,5 +253,60 @@ describe('storage keys are namespaced by app outside the shell', () => {
     removeItem('draft')
     expect(localStorage.getItem('app:wikis:draft')).toBeNull()
     expect(await getItem('draft')).toBeNull()
+  })
+})
+
+// Core names the app's id in the page (mochi:app:identifier), the id the
+// shell keys the app's values on, so the direct path keys on it too; the
+// path's key stays readable for one release.
+describe('storage keys follow the app id core names outside the shell', () => {
+  beforeEach(() => {
+    Object.defineProperty(window, 'parent', {
+      configurable: true,
+      get() {
+        return window
+      },
+    })
+    localStorage.clear()
+  })
+  afterEach(() => {
+    localStorage.clear()
+    document.head.innerHTML = ''
+    window.history.replaceState(null, '', '/')
+  })
+
+  // A page as core serves it for the feeds app, reached at address.
+  function served(address: string) {
+    window.history.replaceState(null, '', address)
+    document.head.innerHTML =
+      '<meta name="mochi:app" content="feeds">' +
+      '<meta name="mochi:app:identifier" content="1feeds">'
+  }
+
+  it('writes under the app id, as the shell does, whatever the address', async () => {
+    const { getItem, setItem } = await import('./shell-storage')
+    served('/abcdefghi/')
+    setItem('sidebar', 'open')
+    // Exactly shell.js's storagePrefix: 'app:' + id + ':' + key.
+    expect(localStorage.getItem('app:1feeds:sidebar')).toBe('open')
+    expect(localStorage.getItem('app:feeds:sidebar')).toBeNull()
+    served('/feeds/')
+    expect(await getItem('sidebar')).toBe('open')
+  })
+
+  it('reads what was kept under the path before the id, and removes both', async () => {
+    const { getItem, setItem, removeItem } = await import('./shell-storage')
+    served('/feeds/')
+    localStorage.setItem('app:feeds:view', 'grid')
+    expect(await getItem('view')).toBe('grid')
+
+    setItem('view', 'list')
+    expect(localStorage.getItem('app:1feeds:view')).toBe('list')
+    expect(await getItem('view')).toBe('list')
+
+    removeItem('view')
+    expect(localStorage.getItem('app:1feeds:view')).toBeNull()
+    expect(localStorage.getItem('app:feeds:view')).toBeNull()
+    expect(await getItem('view')).toBeNull()
   })
 })

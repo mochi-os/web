@@ -4,6 +4,7 @@
 import React from 'react'
 import { Trans } from '@lingui/react/macro'
 import { useNavigate } from '@tanstack/react-router'
+import { defaultFilter } from 'cmdk'
 import { ArrowRight, ChevronRight } from 'lucide-react'
 import { useSearch } from '../context/search-provider'
 import { shellNavigateExternal } from '../lib/shell-bridge'
@@ -49,8 +50,18 @@ export function CommandMenu({ sidebarData }: CommandMenuProps) {
     [navigate, runCommand]
   )
 
+  // Each item's value is its place in the menu, which only tells it apart:
+  // cmdk selects, steps and runs by value, so two entries with one title (two
+  // feeds called "News") would light up together and trap the arrow keys.
+  // What a search matches is the item's title, given as its keywords.
+  const filter = React.useCallback(
+    (_value: string, search: string, keywords?: string[]) =>
+      defaultFilter((keywords ?? []).join(' '), search),
+    []
+  )
+
   return (
-    <CommandDialog modal open={open} onOpenChange={setOpen}>
+    <CommandDialog modal open={open} onOpenChange={setOpen} filter={filter}>
       <CommandInput placeholder={t`Type a command or search`} />
       <CommandList>
         <ScrollArea type='hover' className='h-72 pe-1'>
@@ -65,7 +76,8 @@ export function CommandMenu({ sidebarData }: CommandMenuProps) {
                   return (
                     <CommandItem
                       key={`action-${navItem.title}-${i}`}
-                      value={navItem.title}
+                      value={`${index}-${i}`}
+                      keywords={[navItem.title]}
                       onSelect={() => runCommand(() => navItem.onClick())}
                     >
                       <div className='flex size-4 items-center justify-center'>
@@ -81,7 +93,8 @@ export function CommandMenu({ sidebarData }: CommandMenuProps) {
                   return (
                     <CommandItem
                       key={`${navItem.url}-${i}`}
-                      value={navItem.title}
+                      value={`${index}-${i}`}
+                      keywords={[navItem.title]}
                       onSelect={() =>
                         navigateTo(
                           navItem.url as string,
@@ -98,10 +111,11 @@ export function CommandMenu({ sidebarData }: CommandMenuProps) {
 
                 // Handle collapsible items (items array)
                 return ('items' in navItem ? navItem.items : [])?.map(
-                  (subItem, i) => (
+                  (subItem, j) => (
                     <CommandItem
-                      key={`${navItem.title}-${subItem.url}-${i}`}
-                      value={`${navItem.title}-${subItem.url}`}
+                      key={`${navItem.title}-${subItem.url}-${j}`}
+                      value={`${index}-${i}-${j}`}
+                      keywords={[navItem.title, subItem.title]}
                       onSelect={() =>
                         navigateTo(subItem.url as string, subItem.external)
                       }

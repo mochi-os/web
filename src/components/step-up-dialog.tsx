@@ -15,6 +15,8 @@ import {
   ResponsiveDialogHeader,
   ResponsiveDialogTitle,
 } from './ui/responsive-dialog'
+import { isComposing } from '../lib/composing'
+import { getErrorMessage } from '../lib/handle-server-error'
 import { shellWebauthnGet } from '../lib/shell-bridge'
 import { providerName } from '../lib/provider-name'
 
@@ -85,6 +87,13 @@ export function StepUpDialog({
   // waits for everything required.
   const [earnedToken, setEarnedToken] = useState<string | null>(null)
 
+  // Why the code email was not sent: the server's own words (a rate limit,
+  // a refused address) where it gave some.
+  const sendFailed = (failure: unknown) =>
+    setError(
+      getErrorMessage(failure, t`Couldn't send the code. Please try again.`)
+    )
+
   // Bumped on every open and close. The generation is captured before an OAuth
   // verify's await and compared after, so a result that lands after the dialog
   // was dismissed or reopened is discarded.
@@ -127,9 +136,16 @@ export function StepUpDialog({
         // Auto-send the emailed code only when email is offered and there is
         // no OAuth alternative; otherwise wait for the user to choose so we
         // don't send an unprompted email.
+        // A send that fails leaves the "Send email" button in place of the
+        // code field, with the reason, rather than a field for a code that
+        // is not coming.
         if (methods.includes('email') && linked.length === 0) {
-          await client.send().catch(() => {})
-          if (!cancelled) setSent(true)
+          try {
+            await client.send()
+            if (!cancelled) setSent(true)
+          } catch (failure) {
+            if (!cancelled) sendFailed(failure)
+          }
         }
       } catch {
         if (!cancelled)
@@ -178,8 +194,8 @@ export function StepUpDialog({
     try {
       await client.send()
       setSent(true)
-    } catch {
-      setError(t`Couldn't send the code. Please try again.`)
+    } catch (failure) {
+      sendFailed(failure)
     }
   }
 
@@ -326,7 +342,12 @@ export function StepUpDialog({
                         value={emailCode}
                         onChange={(e) => setEmailCode(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !busy && canVerify)
+                          if (
+                            e.key === 'Enter' &&
+                            !isComposing(e) &&
+                            !busy &&
+                            canVerify
+                          )
                             submitActive()
                         }}
                         className='font-mono'
@@ -359,7 +380,12 @@ export function StepUpDialog({
                     value={totpCode}
                     onChange={(e) => setTotpCode(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !busy && canVerify)
+                      if (
+                        e.key === 'Enter' &&
+                        !isComposing(e) &&
+                        !busy &&
+                        canVerify
+                      )
                         submitActive()
                     }}
                     className='font-mono'

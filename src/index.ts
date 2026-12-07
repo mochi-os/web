@@ -225,7 +225,6 @@ export * from './components/comment-tree-layout'
 export * from './components/comment-thread-context'
 export * from './components/comment-share-button'
 export * from './components/mention-textarea'
-export * from './components/filter-bar'
 export * from './components/header-search'
 export * from './components/icon-button'
 export * from './components/post-tags'
@@ -272,6 +271,8 @@ export * from './hooks/use-screen-size'
 export * from './hooks/use-notification-category-picker'
 export * from './hooks/use-push'
 export * from './hooks/use-page-title'
+export * from './hooks/use-page-visible'
+export * from './lib/composing'
 export * from './hooks/useAuth'
 export * from './hooks/use-logout'
 export * from './hooks/use-verify-session'
@@ -365,7 +366,6 @@ export {
   getShellInitData,
   shellIdentity,
   isOwnResource,
-  safeCookieGet,
   safeCookieSet,
   installShellLinkInterceptor,
   installShellNavigationSync,
@@ -475,9 +475,6 @@ export * from './features/access'
 
 // Connected accounts components
 export * from './features/accounts'
-
-// Subscriptions components
-export * from './features/subscriptions'
 
 // Server documents (rules / terms / privacy) renderer
 export * from './features/document/document-page'

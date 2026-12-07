@@ -47,4 +47,12 @@ describe('NotificationSourceIcon', () => {
     fireEvent.error(image)
     expect(container.textContent).toBe('F')
   })
+
+  it('draws the whole first character of a name outside the basic plane', () => {
+    const { container } = render(
+      <NotificationSourceIcon app='feeds' name='𝔉eeds' isUnread={false} />
+    )
+    fireEvent.error(container.querySelector('img')!)
+    expect(container.textContent).toBe('𝔉')
+  })
 })

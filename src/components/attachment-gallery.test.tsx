@@ -9,15 +9,28 @@
 // had started telling the truth.
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { I18nProvider } from '@lingui/react'
 import { i18n } from '@lingui/core'
 import { AttachmentGallery, type GalleryAttachment } from './attachment-gallery'
-import { shellDownload } from '../lib/shell-bridge'
+import { isInShell, shellDownload } from '../lib/shell-bridge'
 
 vi.mock('../lib/shell-bridge', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/shell-bridge')>()),
   shellDownload: vi.fn(async () => true),
+  isInShell: vi.fn(() => false),
+}))
+
+// The router the lightbox reads the page's address from; none by default.
+const routing = vi.hoisted(() => ({
+  router: null as null | {
+    state: { location: { publicHref: string } }
+    history: { createHref: (href: string) => string }
+  },
+}))
+vi.mock('@tanstack/react-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-router')>()),
+  useRouter: () => routing.router,
 }))
 
 i18n.load('en', {})
@@ -298,5 +311,99 @@ describe('AttachmentGallery file chips', () => {
       '/app/e/-/attachments/f1',
       'notes.pdf'
     )
+  })
+})
+
+describe('AttachmentGallery lightbox history', () => {
+  const pictures = () => [
+    attachment({ id: 'a1', name: 'one.jpg', url: '/app/e/-/attachments/a1' }),
+    attachment({ id: 'a2', name: 'two.jpg', url: '/app/e/-/attachments/a2' }),
+  ]
+  const opened = () => document.querySelector('[role=dialog]') !== null
+  const escape = () => fireEvent.keyDown(document, { key: 'Escape' })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    window.history.replaceState(null, '', '/')
+  })
+
+  it('opens with one entry, steps by replacing it, and closes by going back over it', async () => {
+    window.history.replaceState(null, '', '/app/page?view=grid')
+    const push = vi.spyOn(window.history, 'pushState')
+    const back = vi.spyOn(window.history, 'back')
+    show(pictures())
+    fireEvent.click(screen.getByAltText('one.jpg'))
+    expect(window.location.hash).toBe('#attachment-a1')
+    fireEvent.click(screen.getByLabelText('Next image'))
+    expect(window.location.hash).toBe('#attachment-a2')
+    expect(window.location.search).toBe('?view=grid')
+    expect(push).toHaveBeenCalledTimes(1)
+    escape()
+    expect(back).toHaveBeenCalledTimes(1)
+    expect(push).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(window.location.hash).toBe(''))
+    expect(opened()).toBe(false)
+  })
+
+  it('closes a picture the loaded address opened by replacing the address', async () => {
+    window.history.replaceState(null, '', '/app/page#attachment-a2')
+    const push = vi.spyOn(window.history, 'pushState')
+    const back = vi.spyOn(window.history, 'back')
+    show(pictures())
+    await waitFor(() => expect(opened()).toBe(true))
+    escape()
+    expect(back).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+    expect(window.location.pathname + window.location.hash).toBe('/app/page')
+  })
+
+  it("writes the router's address, not the frame's own, which WebKit leaves behind", () => {
+    window.history.replaceState(null, '', '/app/first')
+    routing.router = {
+      state: { location: { publicHref: '/app/second?view=grid' } },
+      history: { createHref: (href) => href },
+    }
+    const push = vi.spyOn(window.history, 'pushState')
+    show(pictures())
+    fireEvent.click(screen.getByAltText('one.jpg'))
+    expect(push.mock.calls[0][2]).toBe('/app/second?view=grid#attachment-a1')
+    routing.router = null
+  })
+
+  it('only replaces the address inside the shell, whose back loads the page again', () => {
+    vi.mocked(isInShell).mockReturnValue(true)
+    window.history.replaceState(null, '', '/app/page')
+    const push = vi.spyOn(window.history, 'pushState')
+    const back = vi.spyOn(window.history, 'back')
+    show(pictures())
+    fireEvent.click(screen.getByAltText('one.jpg'))
+    expect(window.location.hash).toBe('#attachment-a1')
+    escape()
+    expect(window.location.hash).toBe('')
+    expect(push).not.toHaveBeenCalled()
+    expect(back).not.toHaveBeenCalled()
+    vi.mocked(isInShell).mockReturnValue(false)
+  })
+
+  it('does not open a closed picture again where the address never changes', async () => {
+    // WebKit refuses a shell frame's history changes: the frame's own address
+    // keeps the hash it was loaded with after the picture is closed.
+    window.history.replaceState(null, '', '/app/page#attachment-a1')
+    vi.spyOn(window.history, 'pushState').mockImplementation(() => {})
+    vi.spyOn(window.history, 'replaceState').mockImplementation(() => {})
+    const { rerender } = show(pictures())
+    await waitFor(() => expect(opened()).toBe(true))
+    escape()
+    await waitFor(() => expect(opened()).toBe(false))
+    rerender(
+      <I18nProvider i18n={i18n}>
+        <AttachmentGallery attachments={pictures()} />
+      </I18nProvider>
+    )
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(opened()).toBe(false)
   })
 })

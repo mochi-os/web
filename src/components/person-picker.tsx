@@ -7,10 +7,10 @@
 import { useState, useEffect, useMemo } from 'react'
 import { Trans } from '@lingui/react/macro'
 import { useQuery } from '@tanstack/react-query'
-import { Search, Loader2, X, Check } from 'lucide-react'
+import { Loader2, X, Check } from 'lucide-react'
+import { useFormat } from '../hooks/use-format'
 import { Button } from './ui/button'
 import { EntityAvatar } from './entity-avatar'
-import { Input } from './ui/input'
 import { Checkbox } from './ui/checkbox'
 import {
   Combobox,
@@ -20,7 +20,13 @@ import {
   ComboboxContent,
   ComboboxInput,
 } from './ui/combobox'
-import { CommandGroup, CommandItem, CommandList } from './ui/command'
+import {
+  Command,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from './ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 import { cn } from '../lib/utils'
 import { plural, t } from '@lingui/core/macro'
@@ -33,6 +39,34 @@ export interface Person {
 
 // Module-level cache for selected people's info (persists across component remounts)
 const selectedPeopleGlobalCache = new Map<string, Person>()
+
+// Case- and accent-insensitive, as naturalCompare sorts: NFD splits the marks
+// off and they are dropped, so "e" finds "Élodie".
+function fold(text: string): string {
+  return text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase()
+}
+
+// The length of a fingerprint, the shortest identifier a person is pasted by.
+const FINGERPRINT_LENGTH = 9
+
+/**
+ * Whether a person answers a typed search. The name matches anywhere in it.
+ * An id or fingerprint matches only from its start, and only once the query
+ * is at least a fingerprint long (its hyphens dropped), so a pasted one still
+ * finds its person while a short query, which sits somewhere in nearly every
+ * fifty-character id, does not let unrelated people through.
+ */
+function personMatches(person: Person, search: string): boolean {
+  const query = search.trim()
+  if (!query) return true
+  if (fold(person.name).includes(fold(query))) return true
+  const identifier = query.replace(/-/g, '')
+  if (identifier.length < FINGERPRINT_LENGTH) return false
+  return (
+    person.id.startsWith(identifier) ||
+    !!person.fingerprint?.replace(/-/g, '').startsWith(identifier)
+  )
+}
 
 export interface PersonPickerProps {
   /** Selection mode - single or multiple */
@@ -92,6 +126,7 @@ export function PersonPicker({
   open: controlledOpen,
   onOpenChange,
 }: PersonPickerProps) {
+  const { formatList, formatNumber } = useFormat()
   const [internalOpen, setInternalOpen] = useState(false)
   const open = controlledOpen ?? internalOpen
   const setOpen = onOpenChange ?? setInternalOpen
@@ -176,18 +211,10 @@ export function PersonPicker({
   }, [local, friendsData, directoryData])
 
   // Filter people based on search query
-  const filteredPeople = useMemo(() => {
-    if (!searchQuery.trim()) {
-      return allPeople
-    }
-    const query = searchQuery.toLowerCase()
-    return allPeople.filter(
-      (person) =>
-        person.name.toLowerCase().includes(query) ||
-        person.id.toLowerCase().includes(query) ||
-        person.fingerprint?.toLowerCase().includes(query)
-    )
-  }, [allPeople, searchQuery])
+  const filteredPeople = useMemo(
+    () => allPeople.filter((person) => personMatches(person, searchQuery)),
+    [allPeople, searchQuery]
+  )
 
   // Group people by source for display
   const groupedPeople = useMemo(() => {
@@ -239,28 +266,6 @@ export function PersonPicker({
     }
   }
 
-  // Get display info for trigger button
-  const displayInfo = useMemo(() => {
-    if (selectedIds.length === 0) return null
-
-    const selectedPeople = selectedIds
-      .map(
-        (id) =>
-          allPeople.find((p) => p.id === id) ||
-          local.find((p) => p.id === id) ||
-          selectedPeopleGlobalCache.get(id)
-      )
-      .filter(Boolean) as Person[]
-
-    if (selectedPeople.length === 0) {
-      return { names: [], count: selectedIds.length }
-    }
-
-    const names = selectedPeople.map((p) => p.name)
-    return { names, count: selectedPeople.length }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedIds, allPeople, local, cacheVersion])
-
   // Every selected id in order, with its person when one can be found.
   const selectedPeople = useMemo(
     () =>
@@ -274,11 +279,24 @@ export function PersonPicker({
     [selectedIds, allPeople, local, cacheVersion]
   )
 
+  // The trigger's text: the first two names it can find, and how many of the
+  // selection that leaves unshown, counting those it has no name for; "N
+  // selected" when it can name none.
+  const displayInfo = useMemo(() => {
+    if (selectedIds.length === 0) return null
+    const names = selectedPeople
+      .filter((person): person is Person => !!person)
+      .map((person) => person.name)
+      .slice(0, 2)
+    return { names, rest: selectedIds.length - names.length }
+  }, [selectedIds, selectedPeople])
+
+  const searching = isLoading && !!debouncedSearch
+  const hasPeople = filteredPeople.length > 0
+  const searchedAndEmpty = !isLoading && !!debouncedSearch && !hasPeople
+
   if (presentation === 'combobox') {
     const single = mode === 'single'
-    const searching = isLoading && !!debouncedSearch
-    const hasPeople = filteredPeople.length > 0
-    const searchedAndEmpty = !isLoading && !!debouncedSearch && !hasPeople
     const showList = searching || hasPeople || searchedAndEmpty
     // An id with no name to show, as when a caller preselects someone who is
     // in no loaded list, reads "N selected" like the trigger does, never the
@@ -420,103 +438,86 @@ export function PersonPicker({
     )
   }
 
+  const showNone = mode === 'single' && selectedIds.length > 0 && !searchQuery
+  const showList = showNone || searching || hasPeople || searchedAndEmpty
+  // The clear control sits beside the trigger, not inside it: a button
+  // within a button is neither reachable nor named.
+  const clearable = !!displayInfo && !disabled
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          variant='outline'
-          role='combobox'
-          aria-expanded={open}
-          disabled={disabled}
-          className={cn(
-            'w-full justify-between font-normal',
-            !displayInfo && 'text-muted-foreground',
-            className
-          )}
-        >
-          {displayInfo ? (
-            <span className='flex items-center gap-1 min-w-0 flex-1'>
-              <span className='truncate'>
-                {displayInfo.names.length > 0
-                  ? displayInfo.names.slice(0, 2).join(', ')
-                  : plural(displayInfo.count, {
-                      one: '# selected',
-                      other: '# selected',
-                    })}
-              </span>
-              {displayInfo.count > 2 && (
-                <span className='shrink-0 text-xs text-muted-foreground'>
-                  +{displayInfo.count - 2}
-                </span>
-              )}
-            </span>
-          ) : (
-            <span className='truncate'>{placeholder}</span>
-          )}
-          <div className='flex items-center gap-1 shrink-0'>
-            {displayInfo && (
-              <span
-                role='button'
-                tabIndex={0}
-                onClick={(e) => {
-                  e.preventDefault()
-                  e.stopPropagation()
-                  onChange(mode === 'single' ? '' : [])
-                }}
-                onPointerDown={(e) => {
-                  e.preventDefault()
-                  e.stopPropagation()
-                }}
-                onMouseDown={(e) => {
-                  e.preventDefault()
-                  e.stopPropagation()
-                }}
-                className='rounded-sm hover:bg-hover p-0.5'
-              >
-                <X className='size-4 opacity-50 hover:opacity-100' />
-              </span>
+      <div className='relative w-full'>
+        <PopoverTrigger asChild>
+          <Button
+            variant='outline'
+            role='combobox'
+            aria-expanded={open}
+            disabled={disabled}
+            className={cn(
+              'w-full justify-between font-normal',
+              clearable && 'pe-9',
+              !displayInfo && 'text-muted-foreground',
+              className
             )}
-          </div>
-        </Button>
-      </PopoverTrigger>
+          >
+            {displayInfo ? (
+              <span className='flex items-center gap-1 min-w-0 flex-1'>
+                <span className='truncate'>
+                  {displayInfo.names.length > 0
+                    ? formatList(displayInfo.names)
+                    : plural(displayInfo.rest, {
+                        one: '# selected',
+                        other: '# selected',
+                      })}
+                </span>
+                {displayInfo.names.length > 0 && displayInfo.rest > 0 && (
+                  <span className='shrink-0 text-xs text-muted-foreground'>
+                    +{formatNumber(displayInfo.rest)}
+                  </span>
+                )}
+              </span>
+            ) : (
+              <span className='truncate'>{placeholder}</span>
+            )}
+          </Button>
+        </PopoverTrigger>
+        {clearable && (
+          <button
+            type='button'
+            aria-label={t`Clear`}
+            onClick={() => onChange(mode === 'single' ? '' : [])}
+            className='hover:bg-hover absolute end-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5'
+          >
+            <X className='size-4 opacity-50 hover:opacity-100' />
+          </button>
+        )}
+      </div>
       <PopoverContent className='w-72 p-0' align='start'>
-        {/* Search input */}
-        <div className='p-2'>
-          <div className='relative'>
-            <Search className='absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground' />
-            <Input
-              placeholder={t`Search`}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className='ps-8 h-8'
-              autoFocus
-            />
-          </div>
-        </div>
-
-        {(() => {
-          const showNone =
-            mode === 'single' && selectedIds.length > 0 && !searchQuery
-          const searching = isLoading && !!debouncedSearch
-          const hasPeople = filteredPeople.length > 0
-          const searchedAndEmpty = !isLoading && !!debouncedSearch && !hasPeople
-          if (!showNone && !searching && !hasPeople && !searchedAndEmpty)
-            return null
-          return (
-            <div className='max-h-64 overflow-y-auto border-t p-1'>
+        {/* The component filters, so cmdk only moves the highlight: the
+            arrow keys step through the rows, Enter chooses one. */}
+        <Command shouldFilter={false}>
+          <CommandInput
+            placeholder={t`Search`}
+            value={searchQuery}
+            onValueChange={setSearchQuery}
+            autoFocus
+          />
+          {showList && (
+            <CommandList className='max-h-64 p-1'>
               {showNone && (
-                <div
-                  onClick={() => {
+                <CommandItem
+                  value='none'
+                  onSelect={() => {
                     onChange('')
                     setOpen(false)
                   }}
-                  className='flex items-center gap-2 px-2 py-1.5 rounded-sm cursor-pointer hover:bg-hover hover:text-hover-foreground text-muted-foreground'
+                  className='text-muted-foreground'
                 >
                   <div className='size-4 shrink-0' />
                   <span className='text-sm'>
                     <Trans>None</Trans>
                   </span>
-                </div>
+                </CommandItem>
               )}
 
               {searching && (
@@ -533,30 +534,27 @@ export function PersonPicker({
 
               {!isLoading &&
                 groupedPeople.map((group) => (
-                  <div key={group.label}>
-                    {groupedPeople.length > 1 && (
-                      <div className='px-2 py-1.5 text-xs font-medium text-muted-foreground'>
-                        {group.label}
-                      </div>
-                    )}
+                  <CommandGroup
+                    key={group.label}
+                    heading={groupedPeople.length > 1 ? group.label : undefined}
+                    className='p-0'
+                  >
                     {group.people.map((person) => {
                       const isSelected = selectedIds.includes(person.id)
                       return (
-                        <div
+                        <CommandItem
                           key={person.id}
-                          onClick={() => handleSelect(person.id)}
-                          className={cn(
-                            'flex items-center gap-2 px-2 py-1.5 rounded-sm cursor-pointer',
-                            'hover:bg-hover hover:text-hover-foreground',
-                            isSelected && 'bg-selected'
-                          )}
+                          value={`person-${person.id}`}
+                          aria-checked={isSelected}
+                          onSelect={() => handleSelect(person.id)}
+                          className={cn(isSelected && 'bg-selected')}
                         >
                           {mode === 'multiple' ? (
                             <Checkbox
                               checked={isSelected}
-                              className='shrink-0'
-                              onClick={(e) => e.stopPropagation()}
-                              onCheckedChange={() => handleSelect(person.id)}
+                              tabIndex={-1}
+                              aria-hidden='true'
+                              className='pointer-events-none shrink-0'
                             />
                           ) : (
                             <div className='size-4 shrink-0 flex items-center justify-center'>
@@ -577,14 +575,14 @@ export function PersonPicker({
                           <span className='truncate text-sm'>
                             {person.name}
                           </span>
-                        </div>
+                        </CommandItem>
                       )
                     })}
-                  </div>
+                  </CommandGroup>
                 ))}
-            </div>
-          )
-        })()}
+            </CommandList>
+          )}
+        </Command>
       </PopoverContent>
     </Popover>
   )

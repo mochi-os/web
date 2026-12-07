@@ -97,6 +97,15 @@
   /* Default card/component radius; overridable by Mochi themes via border_radius */
   --radius: 10px;
 
+  /* Stacking, defined once. Every modal surface - dialog, alert dialog,
+   * sheet, drawer, image lightbox - shares one level, so whichever opened
+   * last is on top: their portals append to the body in the order they open.
+   * Popovers, menus, selects and tooltips sit above any modal, toasts above
+   * everything. */
+  --z-modal: 60;
+  --z-popover: 65;
+  --z-toast: 70;
+
   /* Soft shadows (TweekCN style but visible) */
   --shadow-color: rgba(0, 0, 0, 0.08);
   --shadow-2xs: 0 1px 2px var(--shadow-color);

@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { Bell } from 'lucide-react'
 import { EntityAvatar } from './entity-avatar'
 import { path, tryPath } from '../lib/request-path'
+import { initials } from '../lib/utils'
 
 export function NotificationSourceIcon({
   app,
@@ -40,7 +41,7 @@ export function NotificationSourceIcon({
         ) : iconFailed || !icon ? (
           name ? (
             <div className='text-hover-foreground flex size-6 items-center justify-center text-[10px] font-semibold uppercase'>
-              {name.slice(0, 1)}
+              {initials(name, 1)}
             </div>
           ) : (
             <Bell aria-hidden='true' className='text-hover-foreground size-4' />

@@ -261,6 +261,15 @@ export function currentZone(zone: string): string {
   return renamed.get(listed) ?? zone
 }
 
+// The device's zone by its current name: Chrome still gives Asia/Calcutta.
+export function detectTimezone(): string {
+  try {
+    return currentZone(Intl.DateTimeFormat().resolvedOptions().timeZone)
+  } catch {
+    return 'UTC'
+  }
+}
+
 /**
  * The sea's zones, which the browser's own list leaves out: one per whole
  * hour from UTC-12 to UTC+12, named the zone database's way, where Etc/GMT+5
@@ -744,13 +753,52 @@ function civilDay(year: number, month: number, day: number): string | null {
   return `${year}-${pad(month)}-${pad(day)}`
 }
 
-/** The twelve short month names of the interface language, lower-cased. */
+/**
+ * A calendar day held as YYYY-MM-DD (a date field, a due date), in the user's
+ * date format. A day is not an instant, so no zone applies: it is the same day
+ * wherever it is read. Text that is not a day is returned as it is, so stored
+ * data that is not one shows rather than throwing in a render.
+ */
+export function formatDay(day: string, dateFormat: DateFormat): string {
+  const found = ISO_DAY.exec(day)
+  if (!found) return day
+  const [year, month, date] = [found[1], found[2], found[3]].map(Number)
+  if (!civilDay(year, month, date)) return day
+  switch (dateFormat) {
+    case 'YYYY-MM-DD':
+      return `${found[1]}-${found[2]}-${found[3]}`
+    case 'DD/MM/YYYY':
+      return `${found[3]}/${found[2]}/${found[1]}`
+    case 'DD.MM.YYYY':
+      return `${found[3]}.${found[2]}.${found[1]}`
+    case 'MM/DD/YYYY':
+      return `${found[2]}/${found[3]}/${found[1]}`
+    case 'D MMM YYYY':
+      // Mid-month at noon names the month in every zone the browser runs in.
+      return `${date} ${monthShort(new Date(year, month - 1, 15, 12))} ${found[1]}`
+  }
+}
+
+// What tells one month name from another: its letters, their marks and its
+// digits, lower-cased. The full stops, geresh and spaces some languages write
+// inside a short month name ("ม.ค.", "ינו׳", "Tháng 1") are left out, so a name
+// matches however it is punctuated.
+function monthKey(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '')
+}
+
+/** The twelve short month names of the interface language, as monthKey. */
 function monthShortNames(): string[] {
   return Array.from({ length: 12 }, (_, index) =>
-    monthShort(new Date(2000, index, 15))
-      .toLowerCase()
-      .replace(/\.$/, '')
+    monthKey(monthShort(new Date(2000, index, 15)))
   )
+}
+
+// A month typed as a number or as the language's short name, as 1-12, or 0.
+function monthNumber(text: string): number {
+  const key = monthKey(text)
+  if (/^\d{1,2}$/.test(key)) return Number(key)
+  return monthShortNames().indexOf(key) + 1
 }
 
 /**
@@ -767,14 +815,27 @@ export function parseDate(text: string, dateFormat: DateFormat): string | null {
   const trimmed = text.trim()
   const iso = ISO_DAY.exec(trimmed)
   if (iso) return civilDay(Number(iso[1]), Number(iso[2]), Number(iso[3]))
+  if (dateFormat === 'D MMM YYYY') {
+    // Read by position, not by splitting on separators: a short month name may
+    // itself hold marks, full stops or a space, as formatDate writes it. The
+    // leading digits are the day, the trailing four the year, and what lies
+    // between is the month.
+    const found = /^(\d{1,2})(?!\d)(.*?)(?<!\d)(\d{4})$/su.exec(trimmed)
+    if (!found) return null
+    const month = monthNumber(found[2])
+    if (!month) return null
+    return civilDay(Number(found[3]), month, Number(found[1]))
+  }
   const parts = trimmed.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
   if (parts.length !== 3) return null
-  const order: Record<DateFormat, [number, number, number]> = {
+  const order: Record<
+    Exclude<DateFormat, 'D MMM YYYY'>,
+    [number, number, number]
+  > = {
     'YYYY-MM-DD': [0, 1, 2],
     'DD/MM/YYYY': [2, 1, 0],
     'DD.MM.YYYY': [2, 1, 0],
     'MM/DD/YYYY': [2, 0, 1],
-    'D MMM YYYY': [2, 1, 0],
   }
   const [yearAt, monthAt, dayAt] = order[dateFormat]
   const year = parts[yearAt]
@@ -785,8 +846,7 @@ export function parseDate(text: string, dateFormat: DateFormat): string | null {
   if (digits.test(parts[monthAt])) {
     month = Number(parts[monthAt])
   } else {
-    const wanted = parts[monthAt].toLowerCase().replace(/\.$/, '')
-    month = monthShortNames().indexOf(wanted) + 1
+    month = monthShortNames().indexOf(monthKey(parts[monthAt])) + 1
     if (month === 0) return null
   }
   return civilDay(Number(year), month, Number(day))
@@ -906,6 +966,11 @@ export function formatRelativeTime(
   return formatDate(new Date(timestamp * 1000), dateFormat, timezone)
 }
 
+// How far ahead of the browser's clock a time may be and still read as now: the
+// server's clock and the browser's disagree by a few seconds, and a post made a
+// moment ago is not in the future.
+const SKEW = 60
+
 /** Format a Unix timestamp for user display, respecting timestamp_display preference */
 export function formatUserTimestamp(
   timestamp: number,
@@ -913,22 +978,14 @@ export function formatUserTimestamp(
   fallback = ''
 ): string {
   if (!timestamp) return fallback
-  if (locale.timestampDisplay === 'auto') {
-    // Relative for recent past (< 24h ago), absolute otherwise. Future
-    // timestamps always use absolute so "in 30 days" reads as a real date
-    // rather than "Just now".
-    const diff = Date.now() / 1000 - timestamp
-    if (diff >= 0 && diff < 86400) {
-      return formatRelativeTime(timestamp, locale.dateFormat, locale.timezone)
-    }
-    return formatDateTime(
-      new Date(timestamp * 1000),
-      locale.dateFormat,
-      locale.timeFormat,
-      locale.timezone
-    )
+  const diff = Date.now() / 1000 - timestamp
+  // A time in the future is a date and time under every preference, since the
+  // relative form has no words for one. Auto is relative for the past 24 hours.
+  const future = diff <= -SKEW
+  if (locale.timestampDisplay === 'auto' && !future && diff < 86400) {
+    return formatRelativeTime(timestamp, locale.dateFormat, locale.timezone)
   }
-  if (locale.timestampDisplay === 'relative') {
+  if (locale.timestampDisplay === 'relative' && !future) {
     return formatRelativeTime(timestamp, locale.dateFormat, locale.timezone)
   }
   return formatDateTime(
@@ -993,15 +1050,6 @@ export function formatNumber(
 
   const result = decPart ? grouped + fmt.decimal + decPart : grouped
   return isNeg ? '-' + result : result
-}
-
-/** Format a price from minor currency units (e.g. 1500 → "£15.00") */
-export function formatPrice(
-  amount: number,
-  symbol: string,
-  numberFormat: NumberFormat
-): string {
-  return `${symbol}${formatNumber(amount / 100, numberFormat, 2)}`
 }
 
 /** Format a byte count as a human-readable file size (e.g. 1048576 → "1.0 MB") */

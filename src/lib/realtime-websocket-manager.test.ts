@@ -238,6 +238,32 @@ describe('ChatWebsocketManager readiness', () => {
     expect(manager.ready()).toBe(false)
   })
 
+  // A socket that survives a short drop went on carrying messages while the
+  // page said "Disconnected" and ready() said false for as long as it stayed
+  // open.
+  it('keeps an open socket ready through a drop, and opens a fresh one when the network returns', async () => {
+    const statuses: string[] = []
+    manager.subscribe('c1', {
+      chatKey: 'k1',
+      onMessage: () => {},
+      onStatusChange: (snapshot) => statuses.push(snapshot.status),
+    })
+    await flush()
+    MockWebSocket.instances[0].open()
+
+    window.dispatchEvent(new Event('offline'))
+    expect(manager.ready()).toBe(true)
+
+    statuses.length = 0
+    window.dispatchEvent(new Event('online'))
+    await flush()
+    expect(MockWebSocket.instances[0].closeCalled).toBe(true)
+    expect(MockWebSocket.instances).toHaveLength(2)
+    MockWebSocket.instances[1].open()
+    expect(manager.ready()).toBe(true)
+    expect(statuses.at(-1)).toBe('ready')
+  })
+
   it('stops telling a watcher that has let go', async () => {
     const changed = vi.fn()
     const unwatch = manager.watch(changed)

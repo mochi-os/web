@@ -45,8 +45,6 @@ export const entityEndpoints = {
     path`${entityId}/-/objects/${objectId}/move`,
 
   // Value endpoints
-  valuesSet: (entityId: string, objectId: string) =>
-    path`${entityId}/-/objects/${objectId}/values`,
   valueSet: (entityId: string, objectId: string, field: string) =>
     path`${entityId}/-/objects/${objectId}/values/${field}`,
 
@@ -104,7 +102,6 @@ export const entityEndpoints = {
   dataImport: (entityId: string) => path`${entityId}/-/data/import`,
 
   // View endpoints
-  views: (entityId: string) => path`${entityId}/-/views`,
   viewCreate: (entityId: string) => path`${entityId}/-/views/create`,
   viewReorder: (entityId: string) => path`${entityId}/-/views/reorder`,
   viewUpdate: (entityId: string, viewId: string) =>
@@ -113,7 +110,6 @@ export const entityEndpoints = {
     path`${entityId}/-/views/${viewId}/delete`,
 
   // Class endpoints
-  classes: (entityId: string) => path`${entityId}/-/classes`,
   classCreate: (entityId: string) => path`${entityId}/-/classes/create`,
   classUpdate: (entityId: string, classId: string) =>
     path`${entityId}/-/classes/${classId}/update`,
@@ -121,14 +117,10 @@ export const entityEndpoints = {
     path`${entityId}/-/classes/${classId}/delete`,
 
   // Hierarchy endpoints
-  hierarchy: (entityId: string, classId: string) =>
-    path`${entityId}/-/classes/${classId}/hierarchy`,
   hierarchySet: (entityId: string, classId: string) =>
     path`${entityId}/-/classes/${classId}/hierarchy/set`,
 
   // Field endpoints
-  fields: (entityId: string, classId: string) =>
-    path`${entityId}/-/classes/${classId}/fields`,
   fieldCreate: (entityId: string, classId: string) =>
     path`${entityId}/-/classes/${classId}/fields/create`,
   fieldReorder: (entityId: string, classId: string) =>
@@ -139,8 +131,6 @@ export const entityEndpoints = {
     path`${entityId}/-/classes/${classId}/fields/${fieldId}/delete`,
 
   // Option endpoints
-  options: (entityId: string, classId: string, fieldId: string) =>
-    path`${entityId}/-/classes/${classId}/fields/${fieldId}/options`,
   optionCreate: (entityId: string, classId: string, fieldId: string) =>
     path`${entityId}/-/classes/${classId}/fields/${fieldId}/options/create`,
   optionReorder: (entityId: string, classId: string, fieldId: string) =>

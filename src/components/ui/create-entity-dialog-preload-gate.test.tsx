@@ -18,7 +18,7 @@ function mount() {
         open={false}
         onOpenChange={() => {}}
         title='Create wiki'
-        entityLabel='wiki'
+        submitLabel='Create wiki'
         onSubmit={vi.fn()}
         hideTrigger
       />

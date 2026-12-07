@@ -18,7 +18,8 @@ import {
 } from 'lucide-react'
 import type { ReactZoomPanPinchRef } from 'react-zoom-pan-pinch'
 import { cn } from '../../lib/utils'
-import { isInShell, shellDownload } from '../../lib/shell-bridge'
+import { shellDownload } from '../../lib/shell-bridge'
+import { preloadAssetImage } from '../../lib/shell-image'
 import { AssetImage } from '../asset-image'
 import { toast } from '../../lib/toast-utils'
 import { useShellStorage } from '../../hooks/use-shell-storage'
@@ -45,6 +46,18 @@ function loadZoom(): Promise<Zoom> {
     }
   )
   return zoomLoading
+}
+
+// A layer opened over the lightbox, which closes on its own Escape: a menu, a
+// list, a dialog other than the lightbox itself.
+const LAYERS = `[role="menu"], [role="listbox"], [role="alertdialog"], [role="dialog"]:not([data-lightbox])`
+
+// What owns an Escape pressed inside it ahead of the lightbox: the comments
+// panel, and the layers.
+const ESCAPE_OWNERS = `[data-slot="lightbox-comments"], ${LAYERS}`
+
+function rightToLeft(): boolean {
+  return getComputedStyle(document.documentElement).direction === 'rtl'
 }
 
 export type LightboxMedia = {
@@ -223,18 +236,15 @@ export function ImageLightbox({
     }
   }, [naturalSize, currentScale])
 
-  // Preload adjacent images for smoother navigation (skip videos). Not in the
-  // shell's frame: its opaque origin caches nothing, so the request would buy
-  // nothing but the asset token's address in another request.
+  // Preload adjacent images for smoother navigation (skip videos). In the
+  // shell's frame through the shell, into the entry the image will be shown
+  // from: the frame's opaque origin caches nothing a plain load would fetch.
   useEffect(() => {
-    if (!open || images.length <= 1 || isInShell()) return
+    if (!open || images.length <= 1) return
 
     const preload = (index: number) => {
       const media = images[index]
-      if (media.type === 'image') {
-        const img = new Image()
-        img.src = media.url
-      }
+      if (media.type === 'image') preloadAssetImage(media.url)
     }
 
     const prevIndex = currentIndex > 0 ? currentIndex - 1 : images.length - 1
@@ -264,16 +274,24 @@ export function ImageLightbox({
         // eslint-disable-next-line lingui/no-unlocalized-strings
         e.target.closest('input, textarea, [contenteditable="true"]')
       if (e.key === 'Escape') {
+        // Inside the comments panel, or a menu or dialog opened from it, the
+        // key is theirs first: a mention list or a menu closes, a draft asks
+        // before it is discarded. The panel closes the lightbox itself when
+        // the key reaches it unclaimed.
+        if (e.target instanceof Element && e.target.closest(ESCAPE_OWNERS)) {
+          return
+        }
         e.stopImmediatePropagation()
         onOpenChange(false)
       } else if (editing) {
         return
-      } else if (e.key === 'ArrowLeft') {
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        // The arrows follow the reading direction: in a right-to-left page
+        // the next picture is to the left.
         e.preventDefault()
-        goToPrevious()
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault()
-        goToNext()
+        const forward = (e.key === 'ArrowRight') !== rightToLeft()
+        if (forward) goToNext()
+        else goToPrevious()
       }
     }
 
@@ -355,12 +373,14 @@ export function ImageLightbox({
       const deltaX = e.changedTouches[0].clientX - touchStartX.current
       const deltaY = e.changedTouches[0].clientY - touchStartY.current
 
-      // Only trigger if horizontal swipe is dominant and exceeds threshold
+      // Only trigger if horizontal swipe is dominant and exceeds threshold.
+      // A swipe towards the start of the line brings the next picture: to
+      // the left in a left-to-right page, to the right in a right-to-left one.
       if (
         Math.abs(deltaX) > Math.abs(deltaY) &&
         Math.abs(deltaX) > SWIPE_THRESHOLD
       ) {
-        if (deltaX > 0) {
+        if (deltaX > 0 !== rightToLeft()) {
           goToPrevious()
         } else {
           goToNext()
@@ -405,10 +425,22 @@ export function ImageLightbox({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className='fixed inset-0 z-[60] bg-black/90 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0' />
+        <DialogPrimitive.Overlay className='fixed inset-0 z-(--z-modal) bg-black/90 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0' />
         <DialogPrimitive.Content
-          className='fixed inset-0 z-[60] outline-none'
+          className='fixed inset-0 z-(--z-modal) outline-none'
           aria-describedby={undefined}
+          data-lightbox=''
+          // An Escape inside the comments panel is the panel's first (see
+          // the keydown listener): Radix's would close the lightbox before
+          // the panel's own handlers ran.
+          onEscapeKeyDown={(event) => {
+            if (
+              event.target instanceof Element &&
+              event.target.closest(ESCAPE_OWNERS)
+            ) {
+              event.preventDefault()
+            }
+          }}
         >
           <DialogPrimitive.Title className='sr-only'>
             {isVideo ? (
@@ -425,7 +457,7 @@ export function ImageLightbox({
           <div
             className={cn(
               'flex h-full w-full items-center justify-center',
-              hasComments && commentsOpen && 'sm:pr-[24rem]'
+              hasComments && commentsOpen && 'sm:pe-[24rem]'
             )}
             onTouchStart={hasMultiple ? handleTouchStart : undefined}
             onTouchEnd={hasMultiple ? handleTouchEnd : undefined}
@@ -512,10 +544,11 @@ export function ImageLightbox({
               // mid-word.
               'absolute left-1/2 top-3 flex max-w-[90vw] -translate-x-1/2 flex-col items-center gap-1 bg-black/60 backdrop-blur-md px-4 py-2 text-white transition-opacity duration-300',
               // Centred over the image, not the window: with the panel open
-              // on a wide screen the image area is the left remainder.
+              // on a wide screen the image area is the remainder at the
+              // inline start, the left in a left-to-right page.
               hasComments &&
                 commentsOpen &&
-                'sm:left-[calc(50%-12rem)] sm:max-w-[calc(90vw-24rem)]',
+                'sm:max-w-[calc(90vw-24rem)] sm:ltr:left-[calc(50%-12rem)] sm:rtl:left-[calc(50%+12rem)]',
               // A one-row bar keeps the pill; the caption row would stretch
               // fully-round corners into a lozenge, so it squares them a step.
               currentMedia.caption ? 'rounded-2xl' : 'rounded-full',
@@ -599,15 +632,31 @@ export function ImageLightbox({
             )}
           </div>
 
-          {/* Comments panel: a right-hand column on wide screens, a sheet over the
-              image on narrow ones. stopPropagation so pointer activity inside it
-              neither re-arms the auto-hide nor reaches the swipe handlers. */}
+          {/* Comments panel: a column at the inline end on wide screens, a
+              sheet over the image on narrow ones. stopPropagation so pointer
+              activity inside it neither re-arms the auto-hide nor reaches the
+              swipe handlers. An Escape that reaches it, which nothing inside
+              claimed by stopping it (a mention list, a reply box's discard
+              question) and which no menu or dialog opened from it took,
+              closes the lightbox from here. */}
           {hasComments && commentsOpen && (
             <div
-              className='absolute inset-x-0 bottom-0 flex max-h-[55vh] flex-col overflow-hidden bg-background text-foreground sm:inset-x-auto sm:inset-y-0 sm:right-0 sm:max-h-none sm:w-[24rem] sm:border-l'
+              data-slot='lightbox-comments'
+              className='absolute inset-x-0 bottom-0 flex max-h-[55vh] flex-col overflow-hidden bg-background text-foreground sm:inset-x-auto sm:inset-y-0 sm:end-0 sm:max-h-none sm:w-[24rem] sm:border-s'
               onTouchStart={(event) => event.stopPropagation()}
               onTouchEnd={(event) => event.stopPropagation()}
-              onKeyDown={(event) => event.stopPropagation()}
+              onKeyDown={(event) => {
+                event.stopPropagation()
+                if (
+                  event.key === 'Escape' &&
+                  !(
+                    event.target instanceof Element &&
+                    event.target.closest(LAYERS)
+                  )
+                ) {
+                  onOpenChange(false)
+                }
+              }}
             >
               <div className='min-h-0 flex-1 overflow-y-auto'>
                 {renderComments?.(currentMedia.id)}
@@ -623,7 +672,7 @@ export function ImageLightbox({
                   <button
                     onClick={goToPrevious}
                     className={cn(
-                      'absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-black/50 p-2 text-white/70 transition-all duration-300 hover:bg-black/70 hover:text-white sm:left-4 sm:p-3',
+                      'absolute start-2 top-1/2 -translate-y-1/2 rounded-full bg-black/50 p-2 text-white/70 transition-all duration-300 hover:bg-black/70 hover:text-white sm:start-4 sm:p-3',
                       isVideo || controlsVisible
                         ? 'opacity-100'
                         : 'opacity-0 pointer-events-none'
@@ -640,8 +689,8 @@ export function ImageLightbox({
                   <button
                     onClick={goToNext}
                     className={cn(
-                      'absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-black/50 p-2 text-white/70 transition-all duration-300 hover:bg-black/70 hover:text-white sm:right-4 sm:p-3',
-                      hasComments && commentsOpen && 'sm:right-[25rem]',
+                      'absolute end-2 top-1/2 -translate-y-1/2 rounded-full bg-black/50 p-2 text-white/70 transition-all duration-300 hover:bg-black/70 hover:text-white sm:end-4 sm:p-3',
+                      hasComments && commentsOpen && 'sm:end-[25rem]',
                       isVideo || controlsVisible
                         ? 'opacity-100'
                         : 'opacity-0 pointer-events-none'

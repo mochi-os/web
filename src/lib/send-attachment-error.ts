@@ -3,6 +3,7 @@
 
 import { extractStatus } from './error-normalizer'
 import { getErrorMessage } from './handle-server-error'
+import { isHttpError } from './http'
 
 export interface SendAttachmentErrorMessages {
   fallback: string
@@ -14,6 +15,18 @@ export function isAttachmentPayloadTooLargeError(error: unknown): boolean {
   return extractStatus(error) === 413
 }
 
+// Whether the request never got an answer: the HTTP client's network failure,
+// or an error wrapping one (requestHelpers' ApiError keeps it as its cause).
+// The error's code, not its text, which is translated for display.
+function networkFailure(error: unknown): boolean {
+  let current = error
+  for (let depth = 0; depth < 4 && current; depth++) {
+    if (isHttpError(current)) return current.code === 'ERR_NETWORK'
+    current = (current as { cause?: unknown }).cause
+  }
+  return false
+}
+
 export function getSendAttachmentErrorMessage(
   error: unknown,
   messages: SendAttachmentErrorMessages
@@ -23,10 +36,11 @@ export function getSendAttachmentErrorMessage(
     return messages.tooLargeForServer
   }
 
-  const message = getErrorMessage(error, messages.fallback)
-  if (message === 'Network Error') {
+  // A body the server cuts off mid-transfer reaches the browser as a network
+  // failure, with nothing to say the size was the reason.
+  if (networkFailure(error)) {
     return messages.networkMaybeTooLarge
   }
 
-  return message
+  return getErrorMessage(error, messages.fallback)
 }

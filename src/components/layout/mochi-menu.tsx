@@ -9,13 +9,8 @@ import { onShellMessage } from '../../lib/shell-bridge'
 import { useAuthStore } from '../../stores/auth-store'
 import useDialogState from '../../hooks/use-dialog-state'
 import { useScreenSize } from '../../hooks/use-screen-size'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '../ui/dropdown-menu'
+import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
+import { Separator } from '../ui/separator'
 import {
   Drawer,
   DrawerContent,
@@ -106,9 +101,11 @@ export function MochiMenu({
     })
   }, [])
 
+  // A panel of controls, not a menu of items: a link, a button and the
+  // notifications, which Tab moves through in either presentation.
   const menuContent = (
     <>
-      <DropdownMenuLabel className='p-0 font-normal'>
+      <div>
         <div className='flex items-center justify-between px-2 py-1.5'>
           <div className='flex items-center gap-2 text-sm'>
             <EntityAvatar
@@ -146,11 +143,11 @@ export function MochiMenu({
             </Tooltip>
           </div>
         </div>
-      </DropdownMenuLabel>
+      </div>
 
       {notifications && (
         <>
-          <DropdownMenuSeparator />
+          <Separator className='my-1' />
           <NotificationsSection
             onClose={() => setMenuOpen(false)}
             notifications={notifications.items}
@@ -217,17 +214,21 @@ export function MochiMenu({
             </DrawerContent>
           </Drawer>
         ) : (
-          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+          <Popover open={menuOpen} onOpenChange={setMenuOpen}>
             <Tooltip>
               <TooltipTrigger asChild>
-                <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+                <PopoverTrigger asChild>{trigger}</PopoverTrigger>
               </TooltipTrigger>
               <TooltipContent>{triggerLabel}</TooltipContent>
             </Tooltip>
-            <DropdownMenuContent align='start' className='min-w-72'>
+            <PopoverContent
+              align='start'
+              aria-label={t`Menu`}
+              className='w-auto min-w-72 p-1'
+            >
               {menuContent}
-            </DropdownMenuContent>
-          </DropdownMenu>
+            </PopoverContent>
+          </Popover>
         )}
       </div>
 

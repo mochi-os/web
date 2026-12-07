@@ -7,6 +7,57 @@ import { I18nProvider } from '@lingui/react'
 import { i18n } from '@lingui/core'
 import { AuditTimeline } from './audit-timeline'
 
+describe('AuditTimeline failure', () => {
+  it('says the trail could not be read, unlike an empty one, and retries', async () => {
+    const entry = {
+      id: 'a1',
+      action: 'listing.created',
+      data: '{}',
+      actor: 'system',
+      actor_name: '',
+      timestamp: 1700000000,
+    }
+    const fetchAudit = vi
+      .fn()
+      .mockRejectedValueOnce({})
+      .mockResolvedValueOnce({ audit: [entry] })
+    render(
+      <I18nProvider i18n={i18n}>
+        <AuditTimeline
+          kind='listing'
+          object='l1'
+          fetchAudit={fetchAudit}
+          actionLabels={{ 'listing.created': 'Created' }}
+          formatFingerprint={(actor) => actor}
+        />
+      </I18nProvider>
+    )
+    expect(
+      await screen.findByText('Failed to load history')
+    ).toBeInTheDocument()
+    expect(screen.getByText('History')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Created')).toBeInTheDocument()
+    expect(screen.queryByText('Failed to load history')).toBeNull()
+    expect(fetchAudit).toHaveBeenCalledTimes(2)
+  })
+
+  it('still shows nothing for a trail with no entries', async () => {
+    const { container } = render(
+      <I18nProvider i18n={i18n}>
+        <AuditTimeline
+          kind='listing'
+          object='l1'
+          fetchAudit={async () => ({ audit: [] })}
+          actionLabels={{}}
+          formatFingerprint={(actor) => actor}
+        />
+      </I18nProvider>
+    )
+    await waitFor(() => expect(container.innerHTML).toBe(''))
+  })
+})
+
 describe('AuditTimeline', () => {
   it('labels an action the caller has no word for as Unknown', async () => {
     render(

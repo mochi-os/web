@@ -31,6 +31,7 @@
     "./eslint-i18n-config": "./eslint-i18n-config.js",
     "./configuration/eslint": "./src/configuration/eslint.js",
     "./configuration/lingui": "./src/configuration/lingui.js",
+    "./configuration/prettier": "./src/configuration/prettier.js",
     "./configuration/vite": {
       "types": "./src/configuration/vite.d.ts",
       "default": "./src/configuration/vite.js"

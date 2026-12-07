@@ -20,6 +20,7 @@ import {
 import { Input } from '../ui/input'
 import { Label } from '../ui/label'
 import { PageUtilityBar } from '../layout/page-utility-bar'
+import { StickyBar } from '../layout/sticky-bar'
 import {
   Select,
   SelectContent,
@@ -35,12 +36,17 @@ import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/tooltip'
 import { SearchInput } from '../search-input'
 import { ViewTabs } from '../view-tabs'
 import { useScreenSize } from '../../hooks/use-screen-size'
-import type { FilterState } from '../filter-bar'
 import type {
   EntityField,
   EntitySortState,
   EntityView,
 } from '../../types/entity-object'
+
+/** The list's text search and its "watched only" switch. */
+export interface FilterState {
+  search: string
+  watched: boolean
+}
 
 // `number` is only offered where the app issues numbered objects. Sorting a crm
 // by it compared 0 against 0 for every pair, so the option sat in the dropdown
@@ -149,7 +155,7 @@ export function EntityViewOptionsBar({
 
   return (
     <>
-      <div className='sticky top-[calc(var(--sticky-top,0px)+56px)] z-20 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/90 lg:hidden'>
+      <StickyBar className='border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/90 lg:hidden'>
         <div className='flex items-center'>
           <div className='min-w-0 flex-1 overflow-x-auto no-scrollbar'>
             <div className='flex min-w-max items-center px-4 py-2'>
@@ -178,7 +184,7 @@ export function EntityViewOptionsBar({
             </Tooltip>
           </div>
         </div>
-      </div>
+      </StickyBar>
 
       <Drawer
         open={isCompact && isMobileControlsOpen}

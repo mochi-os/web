@@ -43,6 +43,35 @@ describe('EntityObjectLinks', () => {
     expect(remove.className).toContain('[@media(hover:none)]:opacity-100')
   })
 
+  // B's panel read "Duplicates A" for "A duplicates B", and a type the client
+  // had no words for showed its stored name.
+  it('names each link from this side, and an unknown type neutrally', async () => {
+    render(
+      <EntityObjectLinks
+        containerId='c1'
+        objectId='o1'
+        outgoing={[
+          { target: 'o4', linktype: 'supersedes', created: 1, title: 'Four' },
+        ]}
+        incoming={[
+          { source: 'o2', linktype: 'duplicates', created: 1, title: 'Two' },
+          { source: 'o3', linktype: 'blocks', created: 1, title: 'Three' },
+        ]}
+        classes={[createMockEntityClass()]}
+        readOnly={false}
+        listObjects={vi.fn(async () => ({ data: { objects: [] } }))}
+        createLink={vi.fn(async () => ({}))}
+        deleteLink={vi.fn(async () => ({}))}
+      />
+    )
+    expect(await screen.findByText('Duplicated by')).toBeInTheDocument()
+    expect(screen.getByText('Blocked by')).toBeInTheDocument()
+    const four = screen.getByText(/Four/).parentElement as HTMLElement
+    expect(four.textContent).toBe('LinksFour')
+    expect(screen.queryByText('Duplicates')).toBeNull()
+    expect(screen.queryByText('supersedes')).toBeNull()
+  })
+
   it('reuses the item list the page already holds', async () => {
     // The page fetched the list a moment ago; with the shared client's
     // staleTime 0 a second observer used to download it all again.

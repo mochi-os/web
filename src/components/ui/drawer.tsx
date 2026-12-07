@@ -46,7 +46,7 @@ function DrawerOverlay({
     <DrawerPrimitive.Overlay
       data-slot='drawer-overlay'
       className={cn(
-        'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-[60] bg-black/50',
+        'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-(--z-modal) bg-black/50',
         className
       )}
       {...props}
@@ -93,8 +93,9 @@ function DrawerContent({
         ref={ref}
         data-slot='drawer-content'
         className={cn(
-          // Drawers must sit above sheets/dialogs so mobile confirm flows opened
-          // from existing panels remain visible and interactive.
+          // One level with every other modal surface (--z-modal): a confirm
+          // drawer opened from a sheet or dialog mounts after it, so it sits
+          // above it and stays visible and interactive.
           // The side inset lives here, once, so header, every body block and
           // the footer share one 16px edge whatever shape the body takes:
           // loose siblings, a form around all of it, a form around body and
@@ -102,7 +103,7 @@ function DrawerContent({
           // children instead covered only the first block after the header,
           // and it padded a bordered or tinted block from the inside, leaving
           // its edge on the screen edge.
-          'group/drawer-content bg-background fixed z-[60] flex h-auto flex-col overflow-y-auto px-4',
+          'group/drawer-content bg-background fixed z-(--z-modal) flex h-auto flex-col overflow-y-auto px-4',
           // vaul hangs an absolute ::after, twice the drawer's height, below
           // it to cover the gap on an upward overdrag. Once the drawer is its
           // own scroll container that strip counts as scrollable overflow, so

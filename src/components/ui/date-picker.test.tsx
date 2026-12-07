@@ -74,6 +74,20 @@ describe('DatePicker', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
+  // Typing with an input method, Enter confirms the candidate it offers; the
+  // text is judged on the Enter after, or when the field is left.
+  it('leaves an Enter that confirms an input method candidate to it', () => {
+    const { input, onInvalid } = show('2026-09-22')
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: '来週' } })
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    expect(input.getAttribute('aria-invalid')).toBeNull()
+    expect(onInvalid).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+  })
+
   it('clears the value when the text is emptied', () => {
     const { input, onChange } = show('2026-09-22')
     fireEvent.focus(input)

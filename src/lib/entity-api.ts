@@ -12,13 +12,9 @@ import type { AccessRule } from '../features/access/types'
 import type {
   EntityActivity,
   EntityAttachment,
-  EntityClass,
   EntityComment,
-  EntityField,
-  EntityFieldOption,
   EntityObject,
   EntityObjectLink,
-  EntityView,
   EntityWatcher,
 } from '../types/entity-object'
 
@@ -72,12 +68,6 @@ export interface EntityCreateResponse {
   data: {
     id: string
     fingerprint: string
-  }
-}
-
-export interface EntityViewListResponse {
-  data: {
-    views: EntityView[]
   }
 }
 
@@ -180,15 +170,11 @@ export interface EntityCreateViewRequest {
   direction?: 'asc' | 'desc'
   classes?: string
   border?: string
+  /** The list's own columns to draw, comma-separated: 'class', 'id'. */
+  show?: string
 }
 
 export type EntityUpdateViewRequest = Partial<EntityCreateViewRequest>
-
-export interface EntityClassListResponse {
-  data: {
-    classes: EntityClass[]
-  }
-}
 
 export interface EntityClassCreateResponse {
   data: {
@@ -206,18 +192,6 @@ export interface EntityCreateClassRequest {
 export interface EntityUpdateClassRequest {
   name?: string
   title?: string
-}
-
-export interface EntityHierarchyGetResponse {
-  data: {
-    parents: string[]
-  }
-}
-
-export interface EntityFieldListResponse {
-  data: {
-    fields: EntityField[]
-  }
 }
 
 export interface EntityFieldCreateResponse {
@@ -254,12 +228,6 @@ export interface EntityUpdateFieldRequest {
   format?: string
   position?: string
   rows?: string
-}
-
-export interface EntityOptionListResponse {
-  data: {
-    options: EntityFieldOption[]
-  }
 }
 
 export interface EntityOptionCreateResponse {
@@ -427,18 +395,6 @@ export function createEntityApi<TShapes extends EntityApiShapes>({
       )
     },
 
-    // Set multiple values
-    setValues: async (
-      entityId: string,
-      objectId: string,
-      values: Record<string, string>
-    ): Promise<EntitySuccessResponse> => {
-      return request.post<EntitySuccessResponse>(
-        endpoints.valuesSet(entityId, objectId),
-        values
-      )
-    },
-
     // Set single value
     setValue: async (
       entityId: string,
@@ -503,17 +459,22 @@ export function createEntityApi<TShapes extends EntityApiShapes>({
     },
 
     // Create comment
+    // `mentions`: the ids of the people the comment mentions (mentionIds),
+    // sent as a JSON array whenever given, an empty one included, so the
+    // server matches on the ids rather than on the names in the text.
     createComment: async (
       entityId: string,
       objectId: string,
       content: string,
       parent?: string,
       files?: File[],
-      onProgress?: (event: TransferProgress) => void
+      onProgress?: (event: TransferProgress) => void,
+      mentions?: string[]
     ): Promise<{ data: EntityComment }> => {
       const formData = new FormData()
       formData.append('content', content)
       if (parent) formData.append('parent', parent)
+      if (mentions) formData.append('mentions', JSON.stringify(mentions))
       if (files) {
         files.forEach((file) => formData.append('files', file))
       }
@@ -524,16 +485,17 @@ export function createEntityApi<TShapes extends EntityApiShapes>({
       )
     },
 
-    // Update comment
+    // Update comment; `mentions` as createComment sends it.
     updateComment: async (
       entityId: string,
       objectId: string,
       commentId: string,
-      content: string
+      content: string,
+      mentions?: string[]
     ): Promise<EntitySuccessResponse> => {
       return request.post<EntitySuccessResponse>(
         endpoints.commentUpdate(entityId, objectId, commentId),
-        { content }
+        mentions ? { content, mentions: JSON.stringify(mentions) } : { content }
       )
     },
 
@@ -750,11 +712,6 @@ export function createEntityApi<TShapes extends EntityApiShapes>({
 
     // ============= View Methods =============
 
-    // List views
-    listViews: async (entityId: string): Promise<EntityViewListResponse> => {
-      return request.get<EntityViewListResponse>(endpoints.views(entityId))
-    },
-
     // Create view
     createView: async (
       entityId: string,
@@ -808,11 +765,6 @@ export function createEntityApi<TShapes extends EntityApiShapes>({
 
     // ============= Class Methods =============
 
-    // List classes
-    listClasses: async (entityId: string): Promise<EntityClassListResponse> => {
-      return request.get<EntityClassListResponse>(endpoints.classes(entityId))
-    },
-
     // Create class
     createClass: async (
       entityId: string,
@@ -848,16 +800,6 @@ export function createEntityApi<TShapes extends EntityApiShapes>({
 
     // ============= Hierarchy Methods =============
 
-    // Get hierarchy
-    getHierarchy: async (
-      entityId: string,
-      classId: string
-    ): Promise<EntityHierarchyGetResponse> => {
-      return request.get<EntityHierarchyGetResponse>(
-        endpoints.hierarchy(entityId, classId)
-      )
-    },
-
     // Set hierarchy
     setHierarchy: async (
       entityId: string,
@@ -873,16 +815,6 @@ export function createEntityApi<TShapes extends EntityApiShapes>({
     },
 
     // ============= Field Methods =============
-
-    // List fields
-    listFields: async (
-      entityId: string,
-      classId: string
-    ): Promise<EntityFieldListResponse> => {
-      return request.get<EntityFieldListResponse>(
-        endpoints.fields(entityId, classId)
-      )
-    },
 
     // Create field
     createField: async (
@@ -933,17 +865,6 @@ export function createEntityApi<TShapes extends EntityApiShapes>({
     },
 
     // ============= Option Methods =============
-
-    // List options
-    listOptions: async (
-      entityId: string,
-      classId: string,
-      fieldId: string
-    ): Promise<EntityOptionListResponse> => {
-      return request.get<EntityOptionListResponse>(
-        endpoints.options(entityId, classId, fieldId)
-      )
-    },
 
     // Create option
     createOption: async (
@@ -1130,3 +1051,14 @@ export const ENTITY_LIMIT = {
   description: 10000,
   comment: 50000,
 } as const
+
+/**
+ * Whether text may stand as a structural id (a field's, an option's): letters
+ * and their marks of any script (a vowel sign of Devanagari or Thai is part of
+ * the word), decimal digits, "_" and "-", the characters the servers'
+ * structural_id keeps when it mints one. An id is a key, a URL segment and an
+ * element of a comma-separated list, so nothing else may stand in one.
+ */
+export function isStructuralId(text: string): boolean {
+  return /^[\p{L}\p{M}\p{Nd}_-]+$/u.test(text)
+}

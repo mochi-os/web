@@ -201,6 +201,24 @@ describe('response interceptors', () => {
     expect(toast.error).not.toHaveBeenCalled()
   })
 
+  // Core answers { error: <code>, message: <text in the user's language> }:
+  // the toast says the text, never the code.
+  it("describes a 500, 502, 503 or 409 with the server's message, not its code", async () => {
+    for (const status of [500, 502, 503, 409]) {
+      vi.mocked(toast.error).mockClear()
+      await clientAnswering(status, {
+        error: 'restore_failed',
+        message: 'La restauration a échoué',
+      })
+        .post('/x')
+        .catch(() => {})
+      expect([status, vi.mocked(toast.error).mock.calls[0]?.[1]]).toEqual([
+        status,
+        { description: 'La restauration a échoué' },
+      ])
+    }
+  })
+
   it('toasts a dropped connection, but not a request that was never sent', async () => {
     fakeNetwork(() => Promise.reject(new TypeError('Failed to fetch')))
     const client = createHttpClient({ handlers: createApiResponseHandlers() })

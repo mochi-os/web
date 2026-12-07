@@ -7,15 +7,33 @@
 // When not in shell, uses real localStorage directly.
 
 import { fromShell, isInShell, shellRequest } from './shell-bridge'
-import { getAppPath } from './app-path'
+import { getAppIdentifier, getAppPath } from './app-path'
 
-// The shell namespaces every key as `app:<name>:` (shell.js storagePrefix), so
-// the direct path must use the same namespace or a value written in the shell
-// is invisible to the top window. Not applied in the shell, or it prefixes
-// twice.
-function namespaced(key: string): string {
-  const app = getAppPath().replace(/^\//, '')
-  return `app:${app}:${key}`
+// The prefixes an app's keys sit under on the direct path, the one a page
+// outside the shell takes (an anonymous visit, the login app); the first is
+// the one written. The shell keys an app's values on its id, `app:<id>:`
+// (shell.js storagePrefix), and so does this path, with the id core names in
+// the page, so a value written in one is seen by the other whatever address
+// the app was reached by. Keys kept before under the app's path,
+// `app:<path>:`, are read where the id's holds nothing and removed with it,
+// for one release, as the shell reads its own. A page from a core that names
+// no id keeps the path's. Not applied in the shell, or it prefixes twice.
+function prefixes(): string[] {
+  const path = `app:${getAppPath().replace(/^\//, '')}:`
+  const identifier = getAppIdentifier()
+  if (!identifier) return [path]
+  const prefix = `app:${identifier}:`
+  return prefix === path ? [prefix] : [prefix, path]
+}
+
+// The value kept for key on the direct path, under the id's prefix or else
+// the path's.
+function stored(key: string): string | null {
+  for (const prefix of prefixes()) {
+    const value = localStorage.getItem(prefix + key)
+    if (value !== null) return value
+  }
+  return null
 }
 
 let requestId = 0
@@ -54,7 +72,7 @@ export async function readItem(
 ): Promise<string | null | undefined> {
   if (!isInShell()) {
     try {
-      return localStorage.getItem(namespaced(key))
+      return stored(key)
     } catch {
       return null
     }
@@ -78,7 +96,7 @@ export async function readItem(
 export function setItem(key: string, value: string): void {
   if (!isInShell()) {
     try {
-      localStorage.setItem(namespaced(key), value)
+      localStorage.setItem(prefixes()[0] + key, value)
     } catch {
       // Ignore storage errors
     }
@@ -90,8 +108,10 @@ export function setItem(key: string, value: string): void {
 /** Remove an item from storage */
 export function removeItem(key: string): void {
   if (!isInShell()) {
+    // Under the path's prefix too: left there, the key would be read back
+    // through the fallback once the id's copy is gone.
     try {
-      localStorage.removeItem(namespaced(key))
+      for (const prefix of prefixes()) localStorage.removeItem(prefix + key)
     } catch {
       // Ignore storage errors
     }

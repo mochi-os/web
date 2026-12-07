@@ -18,6 +18,7 @@ import { useLingui } from '@lingui/react/macro'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { sortEntityObjects } from '../../lib/entity-sort'
+import { entityDrawnParents } from '../../lib/entity-tree'
 import {
   EntityBoardColumn,
   type EntityBoardCollapseLabels,
@@ -92,6 +93,16 @@ export interface EntityBoardContainerProps<TObject extends EntityObject> {
   collapsedRows?: string[]
   onToggleRowCollapsed?: (rowId: string) => void
   collapseLabels?: EntityBoardCollapseLabels
+  /** The object the page's j/k keys have selected, drawn with a ring. */
+  selectedObjectId?: string | null
+  /**
+   * How many of the container's objects hold each value of `statusField`,
+   * counted over all of them: `objects` is what the page draws, less what
+   * its search, Watched filter or view leave out. A column is offered for
+   * deletion only while no object holds its value; without counts, only
+   * while it draws no card.
+   */
+  columnCounts?: Record<string, number>
 }
 
 export function EntityBoardContainer<TObject extends EntityObject>({
@@ -121,6 +132,8 @@ export function EntityBoardContainer<TObject extends EntityObject>({
   collapsedRows,
   onToggleRowCollapsed,
   preview,
+  selectedObjectId,
+  columnCounts,
 }: EntityBoardContainerProps<TObject>) {
   const { t } = useLingui()
   // Get the effective class — use the view's class filter if set, otherwise first class
@@ -174,12 +187,17 @@ export function EntityBoardContainer<TObject extends EntityObject>({
   }, [design.classes])
 
   // Build children-by-parent map for nested card rendering
+  // The parent each card is drawn inside: none for one whose parent is not
+  // on the board, or whose parents lead back to it (a cycle an import or a
+  // sync delivered), which is drawn in its column instead of nowhere.
+  const drawnParents = useMemo(() => entityDrawnParents(objects), [objects])
   const childrenByParent = useMemo(() => {
     const map: Record<string, TObject[]> = {}
     for (const obj of objects) {
-      if (obj.parent && objectMap[obj.parent]) {
-        if (!map[obj.parent]) map[obj.parent] = []
-        map[obj.parent].push(obj)
+      const parent = drawnParents.get(obj.id)
+      if (parent) {
+        if (!map[parent]) map[parent] = []
+        map[parent].push(obj)
       }
     }
     for (const key of Object.keys(map)) {
@@ -189,7 +207,7 @@ export function EntityBoardContainer<TObject extends EntityObject>({
       })
     }
     return map
-  }, [objects, objectMap])
+  }, [objects, drawnParents])
 
   // Get status options for columns
   const statusOptions = useMemo(() => {
@@ -205,6 +223,18 @@ export function EntityBoardContainer<TObject extends EntityObject>({
   }, [classOptions, rowField])
 
   const hasRows = rowField && rowOptions.length > 0
+
+  // Every column a card can be moved to from its menu, the one for no value
+  // last, as the board draws them; each column offers the others.
+  const moveTargets = useMemo(
+    () => [
+      ...statusOptions.map((option) => ({ id: option.id, name: option.name })),
+      { id: '', name: t`[not set]` },
+    ],
+    [statusOptions, t]
+  )
+  const movesFrom = (columnId: string) =>
+    moveTargets.filter((target) => target.id !== columnId)
 
   // Exact height, not min-height, so a tall column cannot grow the board past
   // the viewport: headers stay visible and cards scroll inside each column.
@@ -369,7 +399,7 @@ export function EntityBoardContainer<TObject extends EntityObject>({
 
     // Group objects — skip nested children (they render inside parent cards)
     objects.forEach((obj) => {
-      if (obj.parent && objectMap[obj.parent]) return
+      if (drawnParents.get(obj.id)) return
       const status = obj.values[statusField] || ''
       if (grouped[status]) {
         grouped[status].push(obj)
@@ -384,7 +414,7 @@ export function EntityBoardContainer<TObject extends EntityObject>({
     })
 
     return grouped
-  }, [objects, objectMap, statusOptions, statusField, sort])
+  }, [objects, drawnParents, statusOptions, statusField, sort])
 
   // Group top-level objects by row then column (swimlane mode)
   const objectsByRowAndStatus = useMemo(() => {
@@ -409,7 +439,7 @@ export function EntityBoardContainer<TObject extends EntityObject>({
 
     // Group objects — skip nested children
     objects.forEach((obj) => {
-      if (obj.parent && objectMap[obj.parent]) return
+      if (drawnParents.get(obj.id)) return
       const status = obj.values[statusField] || ''
       const row = obj.values[rowField!] || ''
 
@@ -430,7 +460,7 @@ export function EntityBoardContainer<TObject extends EntityObject>({
     return grouped
   }, [
     objects,
-    objectMap,
+    drawnParents,
     statusOptions,
     rowOptions,
     statusField,
@@ -797,7 +827,6 @@ export function EntityBoardContainer<TObject extends EntityObject>({
           fallbackTitle={fallbackTitle}
           objectMap={objectMap}
           allFields={design.fields}
-          allObjects={objects}
           statusField={statusField}
           rowField={rowField}
           borderField={borderField}
@@ -846,6 +875,9 @@ export function EntityBoardContainer<TObject extends EntityObject>({
               : undefined
           }
           collapseLabels={collapseLabels}
+          selectedObjectId={selectedObjectId}
+          moves={movesFrom(status.id)}
+          held={columnCounts ? (columnCounts[status.id] ?? 0) : undefined}
         />
       </div>
     )
@@ -997,7 +1029,6 @@ export function EntityBoardContainer<TObject extends EntityObject>({
               fallbackTitle={fallbackTitle}
               objectMap={objectMap}
               allFields={design.fields}
-              allObjects={objects}
               statusField={statusField}
               rowField={rowField}
               borderField={borderField}
@@ -1010,6 +1041,8 @@ export function EntityBoardContainer<TObject extends EntityObject>({
               onDrop={isReordering ? undefined : handleDrop}
               onDragPreview={handleDragPreview}
               dragPreview={dragPreview}
+              selectedObjectId={selectedObjectId}
+              moves={movesFrom('')}
               rows={swimlaneRows.map((row) => ({
                 id: row.id,
                 label: row.label,
@@ -1048,7 +1081,6 @@ export function EntityBoardContainer<TObject extends EntityObject>({
           fallbackTitle={fallbackTitle}
           objectMap={objectMap}
           allFields={design.fields}
-          allObjects={objects}
           statusField={statusField}
           rowField={rowField}
           borderField={borderField}
@@ -1061,6 +1093,8 @@ export function EntityBoardContainer<TObject extends EntityObject>({
           onDrop={handleDrop}
           onDragPreview={handleDragPreview}
           dragPreview={dragPreview}
+          selectedObjectId={selectedObjectId}
+          moves={movesFrom('')}
         />
       )}
     </div>

@@ -17,6 +17,29 @@ export interface EntityArchiveApi {
   ) => Promise<Blob>
 }
 
+/**
+ * A container's name as the start of an export's file name, the same for the
+ * backup, the design and the CSV: lower-cased, spaces as hyphens, and only
+ * what a file name cannot hold taken out (path separators, the characters
+ * Windows refuses, control characters), so a name in any script keeps its
+ * letters. Empty when nothing is left, and the caller then names the file by
+ * its own word.
+ */
+export function exportName(name: string): string {
+  const cleaned = name
+    .toLowerCase()
+    .replace(/[\\/:*?"<>|\p{Cc}]/gu, '')
+    .trim()
+    .replace(/\s+/g, '-')
+  // A leading dot hides the file; Windows drops a trailing one. Sixty letters
+  // leave room for the rest of the name within the 255 bytes a file system
+  // allows, at three bytes a letter.
+  return Array.from(cleaned.replace(/^[-.]+/, ''))
+    .slice(0, 60)
+    .join('')
+    .replace(/[-.]+$/, '')
+}
+
 /** The archive, and how many attachments it lacks. */
 export interface EntityArchive {
   archive: Blob
