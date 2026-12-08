@@ -276,7 +276,6 @@ describe('a GET carried for bytes the page uses', () => {
       '/feeds/assets/../-/delete',
       '/feeds/assets/%2e%2e/-/delete',
       '/feeds/assets/..\\-\\delete',
-      '/feeds/x%2F-%2Fdelete/asset',
     ]) {
       expect(await shellGet(url, [])).toBeNull()
     }
@@ -547,6 +546,10 @@ describe('the root app’s page', () => {
     ['the page', '/'],
     ['a root path without its slash', '/assets'],
     ['an encoded backslash', '/assets/x%5C..%5Cfeeds'],
+    // Core keeps an encoded slash inside its segment, and a files route checks
+    // the decoded path it names, so neither reaches another file.
+    ['an encoded slash', '/assets/x%2F..%2F..%2Ffeeds'],
+    ['an encoded slash in the first segment', '/assets%2Ffeeds/x'],
   ])('sends %s direct', async (_name, path) => {
     const { apiClient, direct } = await boot()
     await apiClient.get(path)
@@ -559,8 +562,6 @@ describe('the root app’s page', () => {
   it.each([
     ['traversal', '/assets/../feeds/-/list'],
     ['encoded traversal', '/assets/%2e%2e/feeds/-/list'],
-    ['an encoded slash', '/assets/x%2F..%2F..%2Ffeeds'],
-    ['an encoded slash in the first segment', '/assets%2Ffeeds/x'],
     ['a double slash', '/-//feeds/-/list'],
     ['another origin', 'https://elsewhere.example/assets/index.js'],
   ])('sends %s nowhere', async (_name, path) => {

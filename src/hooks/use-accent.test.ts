@@ -113,7 +113,6 @@ describe('fetchStyle', () => {
   it('fetches nothing for an address that climbs out of its route or leaves the server', async () => {
     for (const url of [
       '/forums/abcdefghi/-/../../-/delete/asset/style',
-      '/forums/abcdefghi/-/x/..%2F..%2Fdelete/asset/style',
       'https://evil.example/forums/x/asset/style',
       '//evil.example/forums/x/asset/style',
     ]) {
@@ -121,6 +120,15 @@ describe('fetchStyle', () => {
     }
     expect(shell.asked).toHaveLength(0)
     expect(fetched).toHaveLength(0)
+  })
+
+  it('fetches a style whose id holds an encoded slash, which core keeps in its segment', async () => {
+    const url =
+      '/forums/abcdefghi/-/moderation/https%3A%2F%2Fexample.org%2Fusers%2Fu/asset/style'
+    expect(await fetchStyle(url)).toEqual({ accent: '#123456' })
+    expect(shell.asked.map((asked) => new URL(asked.url).pathname)).toEqual([
+      url,
+    ])
   })
 
   it('outside the shell sends the page session and no token', async () => {

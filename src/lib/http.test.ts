@@ -572,6 +572,11 @@ describe('a path the browser would rewrite', () => {
     ['/projects/E/-/view?app=a/../b#x/../y'],
     ['/projects/'],
     ['/projects/E/-/objects/a%5Cb/update'],
+    // Core splits the escaped path before decoding each segment, so an
+    // encoded slash stays inside its segment there.
+    ['/projects/E/-/objects/x%2Fcomments%2Fy/delete'],
+    ['/projects/E/-/objects/x%2fy/delete'],
+    ['/feeds/E/-/members/https%3A%2F%2Fexample.org%2Fusers%2Fu/asset/avatar'],
     ['/projects/E/-/objects/a b/update'],
     ['/projects/E/-/objects/café/update'],
     ['/projects/E/-/objects/a"<>`{}|/update'],
@@ -593,9 +598,6 @@ describe('a path the browser would rewrite', () => {
     ['a backslash', '/projects/E/-/objects/..\\..\\-\\access\\set'],
     ['a lone backslash', '/projects/E/-/objects/a\\b'],
     ['an empty segment', '/projects/E/-/objects//delete'],
-    // Core decodes the path before splitting it.
-    ['an encoded slash', '/projects/E/-/objects/x%2Fcomments%2Fy/delete'],
-    ['a lower-case encoded slash', '/projects/E/-/objects/x%2fy/delete'],
     ['a tab inside two dots', '/projects/E/-/objects/.\t./-/delete'],
     ['a newline', '/projects/E/-/objects/a\nb'],
     ['a relative climb', 'E/../../feeds/-/delete'],

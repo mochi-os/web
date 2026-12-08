@@ -204,11 +204,13 @@ describe('images through the shell', () => {
     const { carriedImage } = await import('./shell-image')
     expect(carriedImage('/feeds/abc/-/attachments/../../-/delete')).toBeNull()
     expect(carriedImage('/feeds/abc/-/attachments/%2e%2e/thumbnail')).toBeNull()
-    expect(carriedImage('/feeds/abc/-/attachments/x%2Fy/thumbnail')).toBeNull()
-    // CONTROL: the same address as written is carried.
+    // CONTROL: the same address as written is carried, and so is one whose id
+    // holds an encoded slash, which core keeps inside its segment.
     expect(carriedImage(THUMBNAIL)).toBe(
       `${window.location.origin}${THUMBNAIL}`
     )
+    const slashed = '/feeds/abc/-/attachments/x%2Fy/thumbnail'
+    expect(carriedImage(slashed)).toBe(`${window.location.origin}${slashed}`)
   })
 
   it('carries nothing without an asset token', async () => {

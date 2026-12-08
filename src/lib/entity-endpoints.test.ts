@@ -245,6 +245,10 @@ describe('hostile ids', () => {
     ['a fragment', 'x#y'],
     ['a backslash climb', '..\\..\\-\\access\\set?subject=a&level=design'],
     ['an encoded climb', '%2e%2e'],
+    // Core splits the escaped path before decoding each segment, so an
+    // encoded slash stays inside the id's segment.
+    ['a slash', 'a/b'],
+    ['a climb with a query', '../delete?x='],
   ])('keeps %s inside its segment', (_name, hostile) => {
     for (const [name, build] of builders) {
       const slots = build.length
@@ -278,8 +282,6 @@ describe('hostile ids', () => {
     ['two dots', '..'],
     ['a dot', '.'],
     ['empty', ''],
-    ['a slash', 'a/b'],
-    ['a climb with a query', '../delete?x='],
   ])('refuses an id that is %s', (_name, hostile) => {
     for (const [name, build] of builders) {
       const slots = build.length

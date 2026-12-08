@@ -182,11 +182,11 @@ const absolute = /^([a-z][a-z\d+\-.]*:)?\/\/[^/]*/i
 /**
  * Whether a request for url would reach a path other than the one written.
  * The URL parser removes a dot segment in any spelling (`..`, `%2e%2e`,
- * `.%2E`), reads a backslash as a slash and drops a tab or newline; an empty
- * segment inside the path names a segment the caller did not; and core
- * decodes the path before splitting it, so an encoded slash (`%2F`) is a
- * separator there. Only the path is judged; a query or fragment is left to
- * the server. Relative paths resolve against base, as fetch() resolves them
+ * `.%2E`), reads a backslash as a slash and drops a tab or newline; and an
+ * empty segment inside the path names a segment the caller did not. An
+ * encoded slash (`%2F`) stays inside its segment: core splits the escaped
+ * path before decoding each segment. Only the path is judged; a query or
+ * fragment is left to the server. Relative paths resolve against base, as fetch() resolves them
  * against the document.
  */
 export function rewritesPath(
@@ -201,7 +201,7 @@ export function rewritesPath(
   }
   const end = url.search(/[?#]/)
   let written = end === -1 ? url : url.slice(0, end)
-  if (/[\t\n\r\\]|%2f/i.test(written)) return true
+  if (/[\t\n\r\\]/.test(written)) return true
   let prefix = ''
   const authority = absolute.exec(written)
   if (authority) {
