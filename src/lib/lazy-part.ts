@@ -1,14 +1,17 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-// Code a page mounts closed and only needs once it opens: a dialog, a picker
-// inside a dialog, a menu's list. Loading it on first open, rather than with
-// the page, keeps its packages off the first load.
+// Code a page mounts closed and only needs once it opens: a dialog, or a
+// picker inside a dialog. Loading it on first open, rather than with the
+// page, keeps its packages off the first load.
 //
 // Not React.lazy: lazy() keeps a failed load for the life of the page, so a
 // dropped connection would leave the part broken until a reload. A failed load
 // here is forgotten, here and by the app's module loader, so the next open
-// asks again.
+// asks again. Only a page built for the shell's frame has that loader: one
+// built as native modules (the sign-in page, the menu) keeps a failed import
+// until a reload in Chrome, so it bundles its parts rather than loading them
+// this way.
 
 import { useEffect, useState } from 'react'
 import { prefetchAllowed } from './route-prefetch'
