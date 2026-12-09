@@ -8,7 +8,14 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { transformWithEsbuild } from 'vite'
 import { loader } from './loader.js'
-import { bundlesReact, isReact, sharedReact } from './shared-react.js'
+import {
+  bundlesFrom,
+  bundlesReact,
+  isReact,
+  sharedFor,
+  sharedPackages,
+  sharedReact,
+} from './shared-react.js'
 
 // The entry module script and the stylesheets Vite writes into the built page.
 const entryScript = /<script type="module"[^>]*\ssrc="([^"]+)"[^>]*><\/script>/
@@ -20,11 +27,11 @@ const stylesheet = /<link rel="stylesheet"[^>]*\shref="([^"]+)"[^>]*>\s*/g
  * directory and imports a list of [chunk, [dependencies]] as indices into
  * files. The page carries it, so it is kept small.
  *
- * shared, where the build left React to the shared files, is { names,
- * imports }: names each bare name's file, imports each shared file's own
- * static imports, every path in the bundle's terms. A chunk importing React is
- * then taken to import its shared file, so that file is asked for with the
- * chunk rather than once the chunk has been read.
+ * shared, where the build left React and the common packages to the shared
+ * files, is { names, imports }: names each bare name's file, imports each
+ * shared file's own static imports, every path in the bundle's terms. A chunk
+ * importing React is then taken to import its shared file, so that file is
+ * asked for with the chunk rather than once the chunk has been read.
  */
 export function manifest(bundle, entry, shared) {
   const names = shared?.names ?? {}
@@ -63,10 +70,12 @@ export function manifest(bundle, entry, shared) {
   return [files, result]
 }
 
-// Rollup's external: React, and whatever the app leaves out itself, as
-// Rollup reads an id, a pattern or a list of either, or a function.
-function externals(theirs) {
-  if (theirs === undefined || theirs === null) return isReact
+// Rollup's external: React, the packages taken from the shared files, and
+// whatever the app leaves out itself, as Rollup reads an id, a pattern or a
+// list of either, or a function.
+function externals(theirs, packages) {
+  const ours = (id) => isReact(id) || packages.has(id)
+  if (theirs === undefined || theirs === null) return ours
   const listed =
     typeof theirs === 'function'
       ? theirs
@@ -77,7 +86,7 @@ function externals(theirs) {
               item instanceof RegExp ? item.test(id) : item === id
             )
   return (id, parent, resolved) =>
-    isReact(id) || Boolean(listed(id, parent, resolved))
+    ours(id) || Boolean(listed(id, parent, resolved))
 }
 
 // Where every app looks for the shared files first: menu's own copy, which
@@ -265,12 +274,13 @@ export function woffDrop(bundle) {
  *   modules and loaded by the inline loader, which fetches it through the
  *   shell (see loader.js). The menu, which is the shell page itself, and the
  *   sign-in page, which never loads in the frame, keep native modules.
- * @param {boolean} [options.shared] Whether the build emits React as fixed
- *   files in its assets' shared/ folder (see shared-react.js). A framed app
- *   then takes React from them rather than bundling it, from menu's copy where
- *   that is the same bytes; default true, and false bundles React into the
- *   app, as before. A page that never loads in the frame only hosts them for
- *   the apps: the menu does, with true; default false.
+ * @param {boolean} [options.shared] Whether the build emits React, and the
+ *   common packages after it, as fixed files in its assets' shared/ folder
+ *   (see shared-react.js). A framed app then takes them from those files
+ *   rather than bundling them, from menu's copy where that is the same
+ *   bytes; default true, and false bundles them into the app, as before. A
+ *   page that never loads in the frame only hosts them for the apps: the menu
+ *   does, with true; default false.
  */
 export function mochiPlugin(options = {}) {
   // BUILD_LOCALES=en builds only the `en` catalog; other locales resolve to an
@@ -284,8 +294,9 @@ export function mochiPlugin(options = {}) {
   let root = ''
   let assetsDir = 'assets'
   let rooted = false // the app declares the assets folder this build writes
-  let react = null // Promise of React's shared files, or of null
+  let react = null // Promise of the shared files, React's and the packages', or of null
   let failed = false // whether that promise rejected
+  let packages = new Map() // the packages this app takes from them -> folder
 
   // The shared files in the bundle's terms: each bare name's file and each
   // file's own imports, under the assets' shared/ folder.
@@ -295,9 +306,12 @@ export function mochiPlugin(options = {}) {
     for (const [name, file] of Object.entries(built.names)) {
       names[name] = inBundle(file)
     }
+    // A package's file imports React by its bare name.
     const imports = {}
     for (const file of built.files) {
-      imports[inBundle(file.fileName)] = file.imports.map(inBundle)
+      imports[inBundle(file.fileName)] = file.imports.map(
+        (id) => names[id] ?? inBundle(id)
+      )
     }
     return { names, imports }
   }
@@ -328,11 +342,12 @@ export function mochiPlugin(options = {}) {
     // or put it in an app's list, where Rollup takes a function for an id.
     options(rollup) {
       if (!building || !shared) return null
-      return { ...rollup, external: externals(rollup.external) }
+      return { ...rollup, external: externals(rollup.external, packages) }
     },
     configResolved(config) {
       root = config.root
       assetsDir = config.build.assetsDir
+      packages = building && shared ? sharedFor(root) : new Map()
       // app.json sits in the app's directory, the web root's parent, as the
       // apps are laid out. Without one the page keeps resolving its code
       // against its own base.
@@ -353,7 +368,15 @@ export function mochiPlugin(options = {}) {
       // would otherwise fail every rebuild after it.
       if (!emitting || (react && !failed)) return
       failed = false
-      react = sharedReact(root)
+      // The packages need React's files, so they come only where React does.
+      react = sharedReact(root).then(async (own) => {
+        if (!own) return null
+        const common = await sharedPackages()
+        return {
+          files: [...own.files, ...common.files],
+          names: { ...own.names, ...common.names },
+        }
+      })
       // Awaited in generateBundle; this keeps a failure from being reported
       // as unhandled before then.
       react.catch(() => {
@@ -378,12 +401,13 @@ export function mochiPlugin(options = {}) {
         woffDrop(bundle)
         const built = react && (await react)
         if (building && shared) {
+          const folders = [...packages.values()]
           for (const item of Object.values(bundle)) {
             if (item.type !== 'chunk') continue
             // A name with no shared file would be asked for beside the chunk
             // as a file of its own, which is not there.
             for (const id of [...item.imports, ...item.dynamicImports]) {
-              if (isReact(id) && !built?.names[id]) {
+              if ((isReact(id) || packages.has(id)) && !built?.names[id]) {
                 this.error(
                   built
                     ? `${item.fileName} imports ${id}, which has no shared file`
@@ -393,8 +417,11 @@ export function mochiPlugin(options = {}) {
                 )
               }
             }
-            // A second React on the page breaks every hook.
-            const own = item.moduleIds.find(bundlesReact)
+            // A second React on the page breaks every hook, and a second
+            // router or query client is not the one the app's providers set.
+            const own = item.moduleIds.find(
+              (id) => bundlesReact(id) || bundlesFrom(id, folders)
+            )
             if (own) {
               // The file, without Rollup's marks for a module it made.
               const file = own.replace(/^\0/, '').replace(/\?.*$/, '')

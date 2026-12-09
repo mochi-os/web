@@ -14,7 +14,9 @@
 // can change with any release.
 
 import { execFileSync } from 'node:child_process'
+import { existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 
 // File name -> the specifier it stands for: every way the apps' code, and the
@@ -160,4 +162,166 @@ export function isReact(id) {
  */
 export function bundlesReact(id) {
   return /[\\/]node_modules[\\/]react(-dom)?[\\/]/.test(id)
+}
+
+// The packages after React that every framed app bundled for itself, each
+// whole in a fixed file of its own: file name -> the specifier it stands for.
+// The router, the query client, toasts, class merging and Lingui's runtime
+// are about 190 KB in every app's first load; shared, the browser keeps one
+// copy for all of them. Every app imports each by its bare name only (Lingui's
+// macros compile away), so one entry per package covers every import.
+//
+// Each holds its whole package, where an app's own build kept only what that
+// app used: the first app opened downloads about 30 KB more than it did, and
+// every app after it downloads none of it.
+export const PACKAGES = {
+  'tanstack-react-router': '@tanstack/react-router',
+  'tanstack-react-query': '@tanstack/react-query',
+  sonner: 'sonner',
+  'tailwind-merge': 'tailwind-merge',
+  'lingui-core': '@lingui/core',
+  'lingui-react': '@lingui/react',
+  'class-variance-authority': 'class-variance-authority',
+  clsx: 'clsx',
+  zustand: 'zustand',
+  'js-cookie': 'js-cookie',
+}
+
+const PACKAGE_PREFIX = 'mochi-shared-package:'
+
+// lib/web's own folder. The packages are built from the copies installed for
+// it, never from the app's, so every app and menu build the same bytes and
+// name the same files: menu does not install the router at all, and an app
+// that pins another version keeps its own (see sharedFor).
+const LIBRARY = fileURLToPath(new URL('../..', import.meta.url))
+
+/**
+ * The real folder of the package name as Node finds it from a folder, walking
+ * up through each node_modules, or null where none has it.
+ */
+export function packageFolder(from, name) {
+  for (let folder = from; ; folder = path.dirname(folder)) {
+    const candidate = path.join(folder, 'node_modules', name)
+    if (existsSync(candidate)) return realpathSync(candidate)
+    if (path.dirname(folder) === folder) return null
+  }
+}
+
+/**
+ * The packages an app built at root takes from the shared files, each name
+ * mapped to the folder its shared file is built from: each package installed
+ * for lib/web that the app either does not install itself or installs as the
+ * very same copy. A package the app holds at another version stays in the
+ * app's own bundle, as before, rather than run its code against a version it
+ * was not written for. None where React is not installed for the app, as the
+ * packages' files import React's. library is for tests.
+ */
+export function sharedFor(root, library = LIBRARY) {
+  const names = new Map()
+  if (!packageFolder(root, 'react')) return names
+  for (const specifier of Object.values(PACKAGES)) {
+    const theirs = packageFolder(library, specifier)
+    if (!theirs) continue
+    const own = packageFolder(root, specifier)
+    if (own === null || own === theirs) names.set(specifier, theirs)
+  }
+  return names
+}
+
+// One build per process: the packages do not change while it runs, and test
+// suites build many apps.
+const built = new Map()
+
+/**
+ * The packages' shared files, built from lib/web's copies, React left to
+ * React's own shared files: { files, names } as sharedReact gives them. A
+ * package lib/web does not install is left out. library is for tests.
+ */
+export function sharedPackages(library = LIBRARY) {
+  if (!built.has(library)) {
+    const result = buildPackages(library)
+    built.set(library, result)
+    result.catch(() => built.delete(library))
+  }
+  return built.get(library)
+}
+
+async function buildPackages(library) {
+  const entries = Object.entries(PACKAGES).filter(([, specifier]) =>
+    packageFolder(library, specifier)
+  )
+  const importer = path.join(library, 'package.json')
+  const result = await build({
+    root: library,
+    configFile: false,
+    logLevel: 'silent',
+    mode: 'production',
+    publicDir: false,
+    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+    plugins: [
+      {
+        name: 'mochi-shared-packages',
+        resolveId(id) {
+          return id.startsWith(PACKAGE_PREFIX) ? '\0' + id : null
+        },
+        // Every named export, and the default where the package has one
+        // (js-cookie's), which export * leaves out.
+        async load(id) {
+          if (!id.startsWith('\0' + PACKAGE_PREFIX)) return null
+          const specifier = id.slice(PACKAGE_PREFIX.length + 1)
+          const resolved = await this.resolve(specifier, importer)
+          if (!resolved) {
+            this.error(`${specifier} is not installed for lib/web`)
+          }
+          const info = await this.load(resolved)
+          const quoted = JSON.stringify(specifier)
+          return (
+            `export * from ${quoted}\n` +
+            (info.exports?.includes('default')
+              ? `export { default } from ${quoted}\n`
+              : '')
+          )
+        },
+      },
+    ],
+    build: {
+      write: false,
+      modulePreload: false,
+      reportCompressedSize: false,
+      rollupOptions: {
+        input: Object.fromEntries(
+          entries.map(([name, specifier]) => [name, PACKAGE_PREFIX + specifier])
+        ),
+        external: isReact,
+        preserveEntrySignatures: 'strict',
+        output: {
+          format: 'system',
+          entryFileNames: '[name]-[hash].js',
+          chunkFileNames: 'packages-shared-[hash].js',
+        },
+      },
+    },
+  })
+  const output = (Array.isArray(result) ? result[0] : result).output
+  const files = []
+  const named = {}
+  for (const chunk of output) {
+    if (chunk.type !== 'chunk') continue
+    files.push({
+      fileName: chunk.fileName,
+      code: chunk.code,
+      imports: chunk.imports,
+    })
+    if (chunk.isEntry) named[PACKAGES[chunk.name]] = chunk.fileName
+  }
+  return { files, names: named }
+}
+
+/**
+ * Whether a module an app's build bundled belongs to one of the folders
+ * given: a shared package the app should have left to the shared files.
+ */
+export function bundlesFrom(id, folders) {
+  const file = id.replace(/^\0/, '').replace(/\?.*$/, '')
+  return folders.some((folder) => file.startsWith(folder + path.sep))
 }

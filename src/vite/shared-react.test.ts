@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { mochiPlugin, type MochiPluginOptions } from './mochi-plugin.js'
+import { PACKAGES, sharedFor } from './shared-react.js'
 
 // lib/web's own node_modules, where React is installed.
 const MODULES = path.resolve(
@@ -398,4 +399,134 @@ describe('mochiPlugin: React as shared files', () => {
       /imports react, but React is not installed where the app is/
     )
   }, 60000)
+})
+
+// An app that uses three of the common packages: one with a default export,
+// one that calls React's hooks, one plain.
+const PACKAGES_MAIN = `import Cookies from 'js-cookie'
+import { create } from 'zustand'
+import { clsx } from 'clsx'
+window.__packages = [Cookies, create, clsx]
+`
+
+// A copy of a package at another version than lib/web's, as an app that pins
+// its own would install.
+const FOREIGN = 'mochi-foreign-clsx'
+
+describe('mochiPlugin: the common packages as shared files', () => {
+  let built = ''
+
+  beforeAll(async () => {
+    const root = app(MAIN + PACKAGES_MAIN)
+    built = await bundle(root, path.join(root, 'dist'))
+  }, 120000)
+
+  it('emits each package as a hashed System.register file, beside React', () => {
+    const names = shared(built).map(([name]) => path.posix.basename(name))
+    for (const entry of Object.keys(PACKAGES)) {
+      const named = new RegExp('^' + entry + '-[\\w-]{8}\\.js$')
+      expect(names.filter((name) => named.test(name))).toHaveLength(1)
+    }
+    for (const name of names) expect(name).toMatch(SHELL)
+  })
+
+  it('leaves the packages out of the app, and maps their names in the page', () => {
+    const page = readFileSync(path.join(built, 'index.html'), 'utf8')
+    const own = [...files(built)].filter(
+      ([name]) => name.endsWith('.js') && !name.startsWith('assets/shared/')
+    )
+    const imports = own
+      .map(([, bytes]) => /System\.register\(\[([^\]]*)\]/.exec(String(bytes)))
+      .map((match) => match?.[1] ?? '')
+      .join(',')
+    for (const [file, specifier] of [
+      ['js-cookie', 'js-cookie'],
+      ['zustand', 'zustand'],
+      ['clsx', 'clsx'],
+    ]) {
+      // THE POINT: the app imports it by name, so its code is not in the app.
+      expect(imports).toContain(JSON.stringify(specifier))
+      expect(page).toMatch(
+        new RegExp(
+          '[{,]"?' + specifier + '"?:"shared/' + file + '-[\\w-]{8}\\.js"'
+        )
+      )
+    }
+  })
+
+  it("imports React in the packages' files only by names React's files hold", () => {
+    const page = readFileSync(path.join(built, 'index.html'), 'utf8')
+    for (const [name, bytes] of shared(built)) {
+      if (/\/react[\w-]*-[\w-]{8}\.js$/.test(name)) continue
+      const imports = /System\.register\(\[([^\]]*)\]/.exec(String(bytes))![1]
+      for (const match of imports.matchAll(/["']([^"'.][^"']*)["']/g)) {
+        expect(match[1]).toMatch(/^react/)
+        expect(page).toMatch(
+          new RegExp('[{,]"?' + match[1].replace('/', '\\/') + '"?:"shared/')
+        )
+      }
+    }
+  })
+
+  it('keeps the default export of a package that has one', () => {
+    const cookie = shared(built).find(([name]) =>
+      /\/js-cookie-[\w-]{8}\.js$/.test(name)
+    )![1]
+    expect(String(cookie)).toMatch(/["']default["']/)
+  })
+
+  it('fails the build when a chunk still bundles a shared package', async () => {
+    // A path inside zustand, past the bare name the build leaves out.
+    const root = app(`import { createStore } from 'zustand/vanilla'
+window.__store = createStore
+`)
+    await expect(bundle(root, path.join(root, 'dist'))).rejects.toThrow(
+      /bundles .*zustand.*which the shared files hold/
+    )
+  }, 60000)
+
+  it('keeps a package in the app where the app installs another copy', async () => {
+    const root = temporary()
+    mkdirSync(path.join(root, 'src'))
+    writeFileSync(
+      path.join(root, 'index.html'),
+      `<!doctype html><html><head><meta charset="UTF-8" />
+<script type="module" src="/src/main.js"></script>
+</head><body></body></html>`
+    )
+    writeFileSync(
+      path.join(root, 'src/main.js'),
+      `import { clsx } from 'clsx'\nimport { create } from 'zustand'\nwindow.__c = [clsx, create]\n`
+    )
+    // Every package lib/web has, apart from its own clsx.
+    const modules = path.join(root, 'node_modules')
+    mkdirSync(modules)
+    for (const entry of readdirSync(MODULES)) {
+      if (entry === 'clsx' || entry.startsWith('.')) continue
+      symlinkSync(path.join(MODULES, entry), path.join(modules, entry), 'dir')
+    }
+    mkdirSync(path.join(modules, 'clsx'))
+    writeFileSync(
+      path.join(modules, 'clsx/package.json'),
+      '{ "name": "clsx", "version": "0.0.1", "type": "module", "main": "index.js" }'
+    )
+    writeFileSync(
+      path.join(modules, 'clsx/index.js'),
+      `export function clsx() { return ${JSON.stringify(FOREIGN)} }\n`
+    )
+    expect(sharedFor(root).has('clsx')).toBe(false)
+    expect(sharedFor(root).has('zustand')).toBe(true)
+    const out = await bundle(root, path.join(root, 'dist'))
+    const own = [...files(out)].filter(
+      ([name]) => name.endsWith('.js') && !name.startsWith('assets/shared/')
+    )
+    // THE POINT: the app runs the clsx it installed, not lib/web's.
+    expect(own.some(([, bytes]) => bytes.includes(FOREIGN))).toBe(true)
+    expect(own.some(([, bytes]) => bytes.includes('"zustand"'))).toBe(true)
+    expect(own.some(([, bytes]) => bytes.includes('"clsx"'))).toBe(false)
+  }, 60000)
+
+  it('shares none where React is not installed for the app', () => {
+    expect(sharedFor(temporary()).size).toBe(0)
+  })
 })

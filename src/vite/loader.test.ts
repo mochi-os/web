@@ -1115,6 +1115,142 @@ describe('mochiPlugin: React comes from the shared files', () => {
   })
 })
 
+// An app that takes the common packages from the shared files: a query
+// client provided in the entry and read in a dynamic chunk, a zustand store
+// read with React's hooks, and clsx.
+const PACKAGES_APP: Record<string, string> = {
+  'index.html': REACT_APP['index.html'],
+  'src/main.js': `
+import { jsx } from 'react/jsx-runtime'
+import { createRoot } from 'react-dom/client'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+
+const client = new QueryClient()
+window.__client = client
+import('./lazy.js').then(
+  ({ Lazy }) => {
+    createRoot(document.getElementById('root')).render(
+      jsx(QueryClientProvider, { client, children: jsx(Lazy, {}) })
+    )
+  },
+  (error) => { window.__result = { error: String(error) } }
+)
+`,
+  'src/lazy.js': `import { useEffect } from 'react'
+import { jsx } from 'react/jsx-runtime'
+import { useQueryClient } from '@tanstack/react-query'
+import { create } from 'zustand'
+import { clsx } from 'clsx'
+
+const useCount = create(() => ({ count: 3 }))
+export function Lazy() {
+  const client = useQueryClient()
+  const count = useCount((state) => state.count)
+  const name = clsx('a', false && 'b', 'c')
+  useEffect(() => {
+    window.__result = {
+      // THE POINT, read below: the provider's client, from the entry's copy.
+      same: client === window.__client,
+      text: name + ' ' + count,
+    }
+  }, [client, count, name])
+  return jsx('p', { children: name })
+}
+`,
+}
+
+describe('mochiPlugin: the common packages come from the shared files', () => {
+  let app = ''
+  let dist = ''
+
+  beforeAll(async () => {
+    app = mkdtempSync(path.join(tmpdir(), 'mochi-loader-packages-'))
+    for (const [name, text] of Object.entries(PACKAGES_APP)) {
+      mkdirSync(path.dirname(path.join(app, name)), { recursive: true })
+      writeFileSync(path.join(app, name), text)
+    }
+    mkdirSync(path.join(app, 'node_modules'))
+    for (const name of ['react', 'react-dom']) {
+      symlinkSync(
+        path.join(MODULES, name),
+        path.join(app, 'node_modules', name),
+        'dir'
+      )
+    }
+    dist = path.join(app, 'dist')
+    await build({
+      root: app,
+      configFile: false,
+      logLevel: 'silent',
+      base: './',
+      plugins: [mochiPlugin()],
+      build: { outDir: dist, emptyOutDir: true },
+    })
+  }, 120000)
+
+  afterAll(() => {
+    if (app) rmSync(app, { recursive: true, force: true })
+  })
+
+  type Result = { same?: boolean; text?: string; error?: string }
+  const expectOne = (result: Result) => {
+    expect(result.error).toBeUndefined()
+    expect(result.text).toBe('a c 3')
+    // THE POINT: one query client across the entry and the dynamic chunk, so
+    // one copy of the package on the page.
+    expect(result.same).toBe(true)
+  }
+
+  it("renders as a top-level page, the packages from the app's own folder", async () => {
+    const site = server(dist)
+    const dom = new JSDOM(readFileSync(path.join(dist, 'index.html'), 'utf8'), {
+      url: ORIGIN + '/app/',
+      runScripts: 'dangerously',
+      resources: site.loader,
+    })
+    try {
+      await until(() => dom.window.__result, 'the app to render')
+      expectOne(dom.window.__result as Result)
+      const asked = scripts(site.asked)
+      for (const name of ['tanstack-react-query', 'zustand', 'clsx']) {
+        expect(
+          asked.filter((url) =>
+            new RegExp('/app/assets/shared/' + name + '-[\\w-]{8}\\.js$').test(
+              url
+            )
+          )
+        ).toHaveLength(1)
+      }
+    } finally {
+      dom.window.close()
+    }
+  })
+
+  it("renders in a frame from menu's copy, never asking for the app's own", async () => {
+    const shell = framed(
+      'mochi:bridge',
+      'script',
+      false,
+      false,
+      dist,
+      'carried'
+    )
+    try {
+      await until(() => shell.frame()?.__result, 'the app to render')
+      expectOne(shell.frame().__result as Result)
+      const menu = shell.carried.filter((url) => url.includes(MENU_SHARED))
+      for (const name of ['tanstack-react-query', 'zustand', 'clsx']) {
+        expect(menu.some((url) => url.includes('/' + name + '-'))).toBe(true)
+      }
+      expect(
+        shell.asks.filter((url) => url.includes('/app/assets/shared/'))
+      ).toEqual([])
+    } finally {
+      shell.dom.window.close()
+    }
+  })
+})
+
 describe('mochiPlugin: pages that never load in the frame keep native modules', () => {
   it('leaves the module entry alone', async () => {
     const native = path.join(root, 'native')

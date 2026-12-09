@@ -13,11 +13,13 @@ export interface MochiPluginOptions {
    */
   frame?: boolean
   /**
-   * Whether the build emits React as fixed System.register files in its
-   * assets' shared/ folder. A framed app then takes React from them rather
-   * than bundling it, from menu's copy where that is the same bytes (default:
-   * true; false bundles React into the app, as before). A page that never
-   * loads in the frame only hosts them for the apps (default: false).
+   * Whether the build emits React, and the common packages after it (the
+   * router, the query client, toasts, class merging, Lingui), as fixed
+   * System.register files in its assets' shared/ folder. A framed app then
+   * takes them from those files rather than bundling them, from menu's copy
+   * where that is the same bytes (default: true; false bundles them into the
+   * app, as before). A page that never loads in the frame only hosts them
+   * for the apps (default: false).
    */
   shared?: boolean
 }
