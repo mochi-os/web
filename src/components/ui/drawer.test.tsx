@@ -4,8 +4,9 @@
 // The mobile half of a responsive dialog: a drawer closes on a pointer-down
 // outside itself, and the error toast beside a failed submit is outside.
 
+import { createRef } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ThemeProvider } from '../../context/theme-provider'
 import { toast } from '../../lib/toast-utils'
 import {
@@ -82,6 +83,50 @@ describe('DrawerContent beside a toast', () => {
 // inset. Padding moved back onto the children covers the first body block and
 // nothing after it, and a width a caller meant for the desktop dialog pins a
 // narrow sheet to the left edge between 640 and 767px.
+// The drawer rises above a phone's on-screen keyboard, which it learns of
+// from the visual viewport shrinking. A caller's ref on the drawer must not
+// take the node from that lift.
+describe('DrawerContent above the keyboard', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function keyboard() {
+    const viewport = Object.assign(new EventTarget(), {
+      height: window.innerHeight,
+      offsetTop: 0,
+    })
+    vi.stubGlobal('visualViewport', viewport)
+    return (height: number) =>
+      act(() => {
+        viewport.height = window.innerHeight - height
+        viewport.dispatchEvent(new Event('resize'))
+      })
+  }
+
+  it('rises by the keyboard height with a ref of the caller on it', async () => {
+    const show = keyboard()
+    const given = createRef<HTMLDivElement>()
+    render(
+      <Drawer open>
+        <DrawerContent ref={given}>
+          <DrawerTitle>Edit</DrawerTitle>
+        </DrawerContent>
+      </Drawer>
+    )
+    await settle()
+    // CONTROL: the caller's ref has the drawer.
+    expect(given.current).toBe(
+      document.querySelector('[data-slot=drawer-content]')
+    )
+
+    show(300)
+
+    // THE POINT: the drawer rose above the keyboard all the same.
+    expect(given.current?.style.bottom).toBe('300px')
+  })
+})
+
 describe('DrawerContent layout', () => {
   it('owns the side inset and ignores caller widths', async () => {
     render(

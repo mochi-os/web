@@ -6,8 +6,14 @@
 // allowed.
 
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { act, renderHook, waitFor } from '@testing-library/react'
-import { lazyPart, preloadWhenIdle, useLazyPart } from './lazy-part'
+import { useRef } from 'react'
+import { act, render, renderHook, waitFor } from '@testing-library/react'
+import {
+  lazyPart,
+  preloadWhenIdle,
+  useFocusOnArrival,
+  useLazyPart,
+} from './lazy-part'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -76,6 +82,98 @@ describe('useLazyPart', () => {
     rerender({ wanted: false })
     rerender({ wanted: true })
     await waitFor(() => expect(result.current).toEqual({ value: 4 }))
+  })
+})
+
+// A dialog open while its part loads holds only its close button, which it
+// focused; the part arriving takes the focus to its first control.
+describe('useFocusOnArrival', () => {
+  function Dialog({
+    part,
+    closeFirst = false,
+    obstacles = false,
+  }: {
+    part: boolean
+    /** The close button takes the focus as the dialog mounts */
+    closeFirst?: boolean
+    /** Controls ahead of the part's field that cannot take the focus */
+    obstacles?: boolean
+  }) {
+    const content = useRef<HTMLDivElement>(null)
+    useFocusOnArrival(content, part || null)
+    return (
+      <div ref={content} tabIndex={-1}>
+        {part && obstacles && (
+          <>
+            <div aria-hidden='true'>
+              <button>Hidden</button>
+            </div>
+            <button
+              ref={(button) => {
+                if (button) button.focus = () => {}
+              }}
+            >
+              Refusing
+            </button>
+          </>
+        )}
+        {part && <input aria-label='Body' />}
+        <button autoFocus={closeFirst}>Close</button>
+      </div>
+    )
+  }
+
+  it('moves the focus from the close button to the part as it arrives', () => {
+    const { rerender, getByRole, getByLabelText } = render(
+      <Dialog part={false} />
+    )
+    getByRole('button', { name: 'Close' }).focus()
+    rerender(<Dialog part />)
+    expect(document.activeElement).toBe(getByLabelText('Body'))
+  })
+
+  it('passes over controls that cannot take the focus', () => {
+    const { rerender, getByRole, getByLabelText } = render(
+      <Dialog part={false} obstacles />
+    )
+    getByRole('button', { name: 'Close' }).focus()
+    rerender(<Dialog part obstacles />)
+    expect(document.activeElement).toBe(getByLabelText('Body'))
+  })
+
+  it('leaves the focus alone where the part was there as the dialog opened', () => {
+    const { getByRole } = render(<Dialog part closeFirst />)
+    expect(document.activeElement).toBe(getByRole('button', { name: 'Close' }))
+  })
+
+  it('leaves a focus outside the dialog alone', () => {
+    const outside = document.createElement('button')
+    document.body.append(outside)
+    outside.focus()
+    try {
+      const { rerender } = render(<Dialog part={false} />)
+      rerender(<Dialog part />)
+      expect(document.activeElement).toBe(outside)
+    } finally {
+      outside.remove()
+    }
+  })
+
+  it('leaves a field of the dialog that has the focus alone', () => {
+    function Titled({ part }: { part: boolean }) {
+      const content = useRef<HTMLDivElement>(null)
+      useFocusOnArrival(content, part || null)
+      return (
+        <div ref={content}>
+          <input aria-label='Title' />
+          {part && <input aria-label='Body' />}
+        </div>
+      )
+    }
+    const { rerender, getByLabelText } = render(<Titled part={false} />)
+    getByLabelText('Title').focus()
+    rerender(<Titled part />)
+    expect(document.activeElement).toBe(getByLabelText('Title'))
   })
 })
 

@@ -58,10 +58,27 @@ function DrawerContent({
   className,
   children,
   onPointerDownOutside,
+  ref: given,
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Content>) {
   const ref =
     React.useRef<React.ComponentRef<typeof DrawerPrimitive.Content>>(null)
+  // A caller's ref (a prop since React 19) must not take this one's place:
+  // the keyboard lift below needs the node too, so both are given it.
+  const refs = React.useCallback(
+    (node: React.ComponentRef<typeof DrawerPrimitive.Content> | null) => {
+      ref.current = node
+      const cleanup = typeof given === 'function' ? given(node) : undefined
+      if (given && typeof given !== 'function') given.current = node
+      return () => {
+        ref.current = null
+        if (typeof cleanup === 'function') cleanup()
+        else if (typeof given === 'function') given(null)
+        else if (given) given.current = null
+      }
+    },
+    [given]
+  )
 
   React.useEffect(() => {
     const vv = window.visualViewport
@@ -90,7 +107,7 @@ function DrawerContent({
     <DrawerPortal data-slot='drawer-portal'>
       <DrawerOverlay />
       <DrawerPrimitive.Content
-        ref={ref}
+        ref={refs}
         data-slot='drawer-content'
         className={cn(
           // One level with every other modal surface (--z-modal): a confirm
