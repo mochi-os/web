@@ -3,7 +3,7 @@
 
 // The five render slots are stubbed. What belongs to this page is which slot it
 // chooses and what it hands it; what the board and tree do is the apps' tests.
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
 import {
   act,
@@ -705,6 +705,20 @@ describe('EntityObjectsPage', () => {
   })
 
   describe('collapsed board columns', () => {
+    // The page as core serves it: storage outside the shell keys on the app id
+    // the page names, and keeps nothing without one.
+    beforeEach(() => {
+      const meta = document.createElement('meta')
+      meta.name = 'mochi:app:identifier'
+      meta.content = '1tests'
+      document.head.append(meta)
+    })
+    afterEach(() => {
+      document.head
+        .querySelector('meta[name="mochi:app:identifier"]')
+        ?.remove()
+    })
+
     // The board is a stub that shows what it was told is collapsed and
     // collapses "todo" when asked.
     const boardSlot = {

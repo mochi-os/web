@@ -197,10 +197,11 @@ describe('shell-storage getItem', () => {
   })
 })
 
-// The direct (not-in-shell) path on a page from a core that names no app id:
-// keys go under the app's path, `app:<path>:`, so two top-window apps never
-// collide on a bare key.
-describe('storage keys are namespaced by app outside the shell', () => {
+// The direct (not-in-shell) path on a page that names no app id. Every app on
+// this library requires a core that names it, so such a page was served
+// outside core's page path, and any key it chose would be shared with whatever
+// else lands there: it keeps nothing, and reads nothing.
+describe('storage keeps nothing outside the shell without an app id', () => {
   beforeEach(() => {
     // Undo the outer stub: parent IS window here, so isInShell() is false and
     // these calls take the direct localStorage path rather than postMessage.
@@ -211,48 +212,29 @@ describe('storage keys are namespaced by app outside the shell', () => {
       },
     })
     localStorage.clear()
+    document.head.innerHTML = '<meta name="mochi:app" content="feeds">'
+    window.history.replaceState(null, '', '/feeds/')
   })
   afterEach(() => {
     localStorage.clear()
+    document.head.innerHTML = ''
     window.history.replaceState(null, '', '/')
   })
 
-  function atPath(path: string) {
-    window.history.replaceState(null, '', path)
-  }
-
-  it('writes under the app path where the page names no id', async () => {
+  it('writes no key, under the path or anywhere else', async () => {
     const { getItem, setItem } = await import('./shell-storage')
-    atPath('/feeds/')
     setItem('sidebar', 'open')
+    expect(localStorage.length).toBe(0)
+    expect(await getItem('sidebar')).toBeNull()
+  })
+
+  it('neither reads nor removes what the path holds', async () => {
+    const { getItem, removeItem } = await import('./shell-storage')
+    localStorage.setItem('app:feeds:sidebar', 'open')
+    expect(await getItem('sidebar')).toBeNull()
+    removeItem('sidebar')
+    // Left for a page that names the id to move.
     expect(localStorage.getItem('app:feeds:sidebar')).toBe('open')
-    expect(localStorage.getItem('sidebar')).toBeNull()
-    expect(await getItem('sidebar')).toBe('open')
-  })
-
-  it('keeps two apps apart on the same key', async () => {
-    const { getItem, setItem } = await import('./shell-storage')
-    atPath('/feeds/')
-    setItem('view', 'grid')
-    atPath('/forums/')
-    setItem('view', 'list')
-
-    expect(await getItem('view')).toBe('list')
-    atPath('/feeds/')
-    expect(await getItem('view')).toBe('grid')
-    // Before this both wrote the bare key 'view' and the second clobbered the
-    // first - the collision the namespace exists to prevent.
-    expect(localStorage.getItem('view')).toBeNull()
-  })
-
-  it('removes the namespaced key, not a bare one', async () => {
-    const { getItem, setItem, removeItem } = await import('./shell-storage')
-    atPath('/wikis/')
-    setItem('draft', 'x')
-    expect(localStorage.getItem('app:wikis:draft')).toBe('x')
-    removeItem('draft')
-    expect(localStorage.getItem('app:wikis:draft')).toBeNull()
-    expect(await getItem('draft')).toBeNull()
   })
 })
 
@@ -275,13 +257,39 @@ describe('storage keys follow the app id core names outside the shell', () => {
     window.history.replaceState(null, '', '/')
   })
 
-  // A page as core serves it for the feeds app, reached at address.
-  function served(address: string) {
+  // A page as core serves it for app, whose id is identifier, reached at
+  // address: the feeds app unless named.
+  function served(address: string, app = 'feeds', identifier = '1feeds') {
     window.history.replaceState(null, '', address)
     document.head.innerHTML =
-      '<meta name="mochi:app" content="feeds">' +
-      '<meta name="mochi:app:identifier" content="1feeds">'
+      `<meta name="mochi:app" content="${app}">` +
+      `<meta name="mochi:app:identifier" content="${identifier}">`
   }
+
+  it('keeps two apps apart on the same key', async () => {
+    const { getItem, setItem } = await import('./shell-storage')
+    served('/feeds/')
+    setItem('view', 'grid')
+    served('/forums/', 'forums', '1forums')
+    setItem('view', 'list')
+
+    expect(await getItem('view')).toBe('list')
+    served('/feeds/')
+    expect(await getItem('view')).toBe('grid')
+    expect(localStorage.getItem('view')).toBeNull()
+  })
+
+  it('removes the namespaced key, not a bare one', async () => {
+    const { getItem, setItem, removeItem } = await import('./shell-storage')
+    served('/wikis/', 'wikis', '1wikis')
+    localStorage.setItem('draft', 'bare')
+    setItem('draft', 'x')
+    expect(localStorage.getItem('app:1wikis:draft')).toBe('x')
+    removeItem('draft')
+    expect(localStorage.getItem('app:1wikis:draft')).toBeNull()
+    expect(localStorage.getItem('draft')).toBe('bare')
+    expect(await getItem('draft')).toBeNull()
+  })
 
   it('writes under the app id, as the shell does, whatever the address', async () => {
     const { getItem, setItem } = await import('./shell-storage')

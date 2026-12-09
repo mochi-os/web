@@ -13,14 +13,16 @@ import { getAppIdentifier, getAppPath } from './app-path'
 // outside the shell takes (an anonymous visit, the login app). The shell keys
 // an app's values on its id, `app:<id>:` (shell.js storagePrefix), and so does
 // this path, with the id core names in the page, so a value written in one is
-// seen by the other whatever address the app was reached by. A page from a
-// core that names no id keys on the app's path, `app:<path>:`. Not applied in
-// the shell, or it prefixes twice.
-function prefix(): string {
-  const path = `app:${getAppPath().replace(/^\//, '')}:`
+// seen by the other whatever address the app was reached by. Every app built
+// on this library requires a core that names the id, so a page without one
+// was served outside core's page path (a frame core serves bare, opened
+// unsandboxed): it keeps nothing, as any key it chose would be shared with
+// whatever else lands there. Not applied in the shell, or it prefixes twice.
+function prefix(): string | null {
   const identifier = getAppIdentifier()
-  if (!identifier) return path
+  if (!identifier) return null
   const own = `app:${identifier}:`
+  const path = `app:${getAppPath().replace(/^\//, '')}:`
   if (own !== path) move(path, own)
   return own
 }
@@ -93,7 +95,8 @@ export async function readItem(
 ): Promise<string | null | undefined> {
   if (!isInShell()) {
     try {
-      return localStorage.getItem(prefix() + key)
+      const own = prefix()
+      return own === null ? null : localStorage.getItem(own + key)
     } catch {
       return null
     }
@@ -117,7 +120,8 @@ export async function readItem(
 export function setItem(key: string, value: string): void {
   if (!isInShell()) {
     try {
-      localStorage.setItem(prefix() + key, value)
+      const own = prefix()
+      if (own !== null) localStorage.setItem(own + key, value)
     } catch {
       // Ignore storage errors
     }
@@ -130,7 +134,8 @@ export function setItem(key: string, value: string): void {
 export function removeItem(key: string): void {
   if (!isInShell()) {
     try {
-      localStorage.removeItem(prefix() + key)
+      const own = prefix()
+      if (own !== null) localStorage.removeItem(own + key)
     } catch {
       // Ignore storage errors
     }

@@ -1,7 +1,7 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { createEvent } from '@testing-library/react'
 import { getItem, removeItem, setItem } from '../../lib/shell-storage'
 import {
@@ -57,7 +57,18 @@ describe('EntityTreeView', () => {
   // Two parents with a child each, the second stored open, in a container no
   // other test uses.
   const stored = 'tests:opened:tree:expanded'
-  afterEach(() => removeItem(stored))
+  // The page as core serves it: storage outside the shell keys on the app id
+  // the page names, and keeps nothing without one.
+  beforeEach(() => {
+    const meta = document.createElement('meta')
+    meta.name = 'mochi:app:identifier'
+    meta.content = '1tests'
+    document.head.append(meta)
+  })
+  afterEach(() => {
+    removeItem(stored)
+    document.head.querySelector('meta[name="mochi:app:identifier"]')?.remove()
+  })
   const family = () => [
     createMockEntityObject({ id: 'p1', rank: 'A', values: { title: 'Parent one' } }),
     createMockEntityObject({ id: 'k1', parent: 'p1', rank: 'B', values: { title: 'Child one' } }),
