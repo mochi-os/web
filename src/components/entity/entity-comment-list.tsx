@@ -167,8 +167,10 @@ export function EntityCommentList({
         queryKey: ['object', containerId, objectId],
       })
     },
-    onError: (err) => {
-      toast.error(attachmentError(err, t`Failed to post comment`))
+    onError: (err, sent) => {
+      toast.error(
+        attachmentError(err, t`Failed to post comment`, sent.files?.length ?? 0)
+      )
     },
   })
 

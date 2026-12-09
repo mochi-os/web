@@ -13,6 +13,7 @@ import {
   HttpError,
   isHttpError,
   rewritesPath,
+  Unanswered,
 } from './http'
 import { createHttpClient } from './http-client'
 
@@ -180,18 +181,42 @@ describe('the response', () => {
   })
 })
 
-// A write that holds its dialog open until it settles must settle: a
+// An upload that holds its dialog open until it settles must settle: a
 // connection lost without word would otherwise hold it for as long as the
-// system takes to give up on the socket.
+// system takes to give up on the socket. The limit is the upload's alone: once
+// the body is sent the server finishes its work whatever becomes of the
+// connection, so cutting the wait for its answer would report as failed a
+// request that succeeded, and a retry would do it twice.
 describe('an idle limit', () => {
-  it('fails a request nothing is heard of as a dropped connection', async () => {
-    vi.useFakeTimers()
-    fakeNetwork(() => new Promise(() => {}))
-    const failed = createHttpClient()
-      .post('/x', {}, { idle: 1000 })
+  function upload(idle: number, signal?: AbortSignal) {
+    let answer: (reply: { body: unknown }) => void = () => {}
+    const network = fakeNetwork(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        })
+    )
+    const sent = createHttpClient()
+      .post('/x', new FormData(), {
+        idle,
+        signal,
+        onUploadProgress: () => {},
+      })
       .catch((e: unknown) => e)
+    return {
+      sent,
+      progress: (loaded: number) =>
+        network.xhrs[0].progress('upload', loaded, 4),
+      answer: () => answer({ body: { ok: true } }),
+    }
+  }
+
+  it('fails an upload that stops moving as a dropped connection', async () => {
+    vi.useFakeTimers()
+    const { sent, progress } = upload(1000)
+    progress(1)
     await vi.advanceTimersByTimeAsync(1000)
-    const error = (await failed) as HttpError
+    const error = (await sent) as HttpError
     expect(error).toBeInstanceOf(HttpError)
     // As a dropped connection: the person is told to check it.
     expect(error.code).toBe('ERR_NETWORK')
@@ -200,6 +225,69 @@ describe('an idle limit', () => {
 
   it('waits on an upload still moving, however long it takes', async () => {
     vi.useFakeTimers()
+    const { sent, progress, answer } = upload(1000)
+    for (let loaded = 1; loaded < 4; loaded++) {
+      await vi.advanceTimersByTimeAsync(800)
+      progress(loaded)
+    }
+    await vi.advanceTimersByTimeAsync(800)
+    answer()
+    // 3.2 seconds in all, never a second without progress.
+    expect(await sent).toMatchObject({ data: { ok: true } })
+  })
+
+  it('waits for the answer however long it takes once the body is sent', async () => {
+    vi.useFakeTimers()
+    const { sent, progress, answer } = upload(1000)
+    progress(4)
+    // The server's work: a minute, where the limit is a second.
+    await vi.advanceTimersByTimeAsync(60_000)
+    answer()
+    expect(await sent).toMatchObject({ data: { ok: true } })
+  })
+
+  it('sets no limit on a request with no upload to watch', async () => {
+    vi.useFakeTimers()
+    let answer: (reply: { body: unknown }) => void = () => {}
+    fakeNetwork(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        })
+    )
+    const sent = createHttpClient().post('/x', {}, { idle: 1000 })
+    await vi.advanceTimersByTimeAsync(60_000)
+    answer({ body: { ok: true } })
+    expect((await sent).data).toEqual({ ok: true })
+  })
+
+  it("leaves a caller's own cancel a cancel", async () => {
+    const controller = new AbortController()
+    const { sent } = upload(60_000, controller.signal)
+    controller.abort()
+    expect(((await sent) as HttpError).code).toBe('ERR_CANCELED')
+  })
+})
+
+// A request safe to send again (a create carrying the id its sender minted)
+// may also bound the wait for its answer: the work may be done and only the
+// answer lost, and sending it again finds the work done.
+describe('an answer limit', () => {
+  it('fails a request with no answer in time as a dropped connection', async () => {
+    vi.useFakeTimers()
+    fakeNetwork(() => new Promise(() => {}))
+    const failed = createHttpClient()
+      .post('/x', {}, { answer: 1000 })
+      .catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(1000)
+    const error = (await failed) as HttpError
+    expect(error.code).toBe('ERR_NETWORK')
+    // Said as no answer, not as anything about what was sent.
+    expect(error.cause).toBeInstanceOf(Unanswered)
+  })
+
+  it('counts from the end of the upload, not its start', async () => {
+    vi.useFakeTimers()
     let answer: (reply: { body: unknown }) => void = () => {}
     const { xhrs } = fakeNetwork(
       () =>
@@ -207,28 +295,38 @@ describe('an idle limit', () => {
           answer = resolve
         })
     )
-    const sent = createHttpClient().post('/x', new FormData(), {
-      idle: 1000,
-      onUploadProgress: () => {},
-    })
-    for (let loaded = 1; loaded <= 4; loaded++) {
+    const sent = createHttpClient()
+      .post('/x', new FormData(), {
+        idle: 1000,
+        answer: 1000,
+        onUploadProgress: () => {},
+      })
+      .catch((e: unknown) => e)
+    for (const loaded of [1, 2, 3]) {
       await vi.advanceTimersByTimeAsync(800)
       xhrs[0].progress('upload', loaded, 4)
     }
     await vi.advanceTimersByTimeAsync(800)
+    xhrs[0].progress('upload', 4, 4)
+    // 3.2 seconds of upload, then most of the answer's second.
+    await vi.advanceTimersByTimeAsync(900)
     answer({ body: { ok: true } })
-    // 4 seconds in all, never a second without progress.
-    expect((await sent).data).toEqual({ ok: true })
+    expect(await sent).toMatchObject({ data: { ok: true } })
   })
 
-  it("leaves a caller's own cancel a cancel", async () => {
-    fakeNetwork(() => new Promise(() => {}))
-    const controller = new AbortController()
-    const cancelled = createHttpClient()
-      .post('/x', {}, { idle: 60_000, signal: controller.signal })
+  it('fails an answer that does not come within its limit of the upload ending', async () => {
+    vi.useFakeTimers()
+    const { xhrs } = fakeNetwork(() => new Promise(() => {}))
+    const failed = createHttpClient()
+      .post('/x', new FormData(), {
+        idle: 1000,
+        answer: 1000,
+        onUploadProgress: () => {},
+      })
       .catch((e: unknown) => e)
-    controller.abort()
-    expect(((await cancelled) as HttpError).code).toBe('ERR_CANCELED')
+    xhrs[0].progress('upload', 4, 4)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(((await failed) as HttpError).code).toBe('ERR_NETWORK')
   })
 })
 

@@ -11,10 +11,12 @@ import {
   buildFullPath,
   httpErrors,
   mergeHeaders,
+  Unanswered,
   prepareBody,
   rewritesPath,
   type HttpRequestConfig,
   type HttpResponse,
+  type TransferProgress,
 } from './http'
 import { Refusal } from './request-path'
 import { shellAdapter } from './shell-fetch'
@@ -38,49 +40,74 @@ function checkPath(config: HttpRequestConfig) {
 }
 
 /**
- * Sends the request, failing it as a dropped connection once config.idle has
- * passed with nothing heard of it. Each report of progress starts the wait
- * again. The request is ended through its signal, which every way of sending
- * (fetch, XMLHttpRequest, the shell's carrier) already honours.
+ * Sends the request, failing it as a dropped connection when config.idle
+ * passes with no progress on its upload, or config.answer passes after the
+ * body was sent with no answer. Each upload report starts the idle wait
+ * again, and the one that says the whole body has been handed to the
+ * connection ends it: what follows is the server's work, timed only by
+ * answer, which a caller sets only where sending the request again finds the
+ * work done rather than doing it twice. The request is ended through its
+ * signal, which every way of sending (fetch, XMLHttpRequest, the shell's
+ * carrier) already honours.
  */
 async function watched(config: HttpRequestConfig): Promise<HttpResponse> {
-  const idle = config.idle
-  if (!idle) return shellAdapter(config)
+  const { idle, answer } = config
+  const listener = config.onUploadProgress
+  if (!(idle && listener) && !answer) return shellAdapter(config)
   const controller = new AbortController()
   const given = config.signal
   const cancel = () => controller.abort()
   if (given?.aborted) controller.abort()
   else given?.addEventListener('abort', cancel)
-  let stalled = false
+  let stalled: Error | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
-  const wait = () => {
+  const limit = (milliseconds: number, why: Error) => {
     clearTimeout(timer)
     timer = setTimeout(() => {
-      stalled = true
+      stalled = why
       controller.abort()
-    }, idle)
+    }, milliseconds)
   }
-  const heard = <E>(listener?: (event: E) => void) =>
-    listener &&
-    ((event: E) => {
-      wait()
-      listener(event)
-    })
-  wait()
+  const upload = () =>
+    idle &&
+    limit(
+      idle,
+      // For developers: normalizeError shows the connection message.
+      new Error(`The upload made no progress for ${idle}ms`)
+    )
+  const reply = () => {
+    clearTimeout(timer)
+    if (answer)
+      limit(
+        answer,
+        // eslint-disable-next-line lingui/no-unlocalized-strings -- for developers; normalizeError shows the connection message
+        new Unanswered(`No answer came within ${answer}ms`)
+      )
+  }
+  // A request with no upload to watch is sent at once.
+  let sent = !listener
+  const sending = (event: TransferProgress) => {
+    if (!sent) {
+      // Sent, or of a size never known, so that it never will be: either
+      // way what follows is the server's work.
+      if (event.total === undefined || event.loaded >= event.total) {
+        sent = true
+        reply()
+      } else upload()
+    }
+    listener?.(event)
+  }
+  if (sent) reply()
+  else upload()
   try {
     return await shellAdapter({
       ...config,
       signal: controller.signal,
-      onUploadProgress: heard(config.onUploadProgress),
-      onDownloadProgress: heard(config.onDownloadProgress),
+      onUploadProgress: listener && sending,
     })
   } catch (error) {
     if (!stalled) throw error
-    throw httpErrors.network(
-      config,
-      // For developers: normalizeError shows the connection message.
-      new Error(`Nothing heard of the request for ${idle}ms`)
-    )
+    throw httpErrors.network(config, stalled)
   } finally {
     clearTimeout(timer)
     given?.removeEventListener('abort', cancel)

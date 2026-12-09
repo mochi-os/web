@@ -153,6 +153,9 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
   // Whether the attempt under way has copied its attachments, so a retry
   // after a later step failed does not copy them twice.
   const copiedRef = useRef(false)
+  // How many files the step that failed was sending: the files go only in the
+  // last step, so a failure before it is not theirs.
+  const sendingRef = useRef(0)
   useEffect(() => {
     if (!open) {
       createdRef.current = null
@@ -370,6 +373,7 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
 
   const createMutation = useMutation({
     mutationFn: async () => {
+      sendingRef.current = 0
       // Find the title field from the class
       const selectedCls = design.classes.find((c) => c.id === selectedClass)
       const titleFieldId = selectedCls?.title
@@ -411,6 +415,7 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
 
       // Upload any attached files
       if (pendingFiles.length > 0) {
+        sendingRef.current = pendingFiles.length
         await upload(
           (onProgress) =>
             uploadAttachments(recordId, objectId, pendingFiles, onProgress),
@@ -463,7 +468,9 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
     onError: (err: Error) => {
       // The server's own message where it sent one; an oversized attachment
       // says so; anything else our own words, not the client's English.
-      setError(attachmentError(err, t`Failed to create item`))
+      setError(
+        attachmentError(err, t`Failed to create item`, sendingRef.current)
+      )
     },
   })
 

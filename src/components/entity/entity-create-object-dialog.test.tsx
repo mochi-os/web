@@ -18,6 +18,7 @@ import {
 import { EntityCreateObjectDialog } from './entity-create-object-dialog'
 import type { EntityObject } from '../../types/entity-object'
 import { httpErrors } from '../../lib/http'
+import { connectionErrorMessage } from '../../lib/error-normalizer'
 
 function show(over: Record<string, unknown> = {}) {
   const createObject = vi.fn(async (..._args: unknown[]) => ({
@@ -115,14 +116,47 @@ describe('EntityCreateObjectDialog', () => {
 
   // A body the server cuts off mid-transfer reaches the browser as a network
   // failure; the comparison with the client's English "Network Error" never
-  // matched once that text was translated.
-  it('says the files may be too large when the send fails in the network', async () => {
+  // matched once that text was translated. Only files can be too large: an
+  // item sent with none is told about the connection.
+  it('says the files may be too large when their upload fails in the network', async () => {
+    show({
+      uploadAttachments: vi.fn(async () => {
+        throw httpErrors.network({ url: '/upload' })
+      }),
+    })
+    const picker = document.querySelector<HTMLInputElement>('input[type=file]')!
+    fireEvent.change(picker, {
+      target: { files: [new File(['a'], 'a.txt', { type: 'text/plain' })] },
+    })
+    const create = await screen.findByRole('button', { name: 'Create' })
+    fireEvent.submit(create.closest('form') as HTMLFormElement)
+    expect(
+      await screen.findByText(/The files may be too large/)
+    ).toBeInTheDocument()
+  })
+
+  // The files go only in the last step: a failure before it is not theirs.
+  it('tells of the connection when the item, not its files, failed in the network', async () => {
+    const { createObject } = show()
+    createObject.mockRejectedValueOnce(httpErrors.network({ url: '/create' }))
+    const picker = document.querySelector<HTMLInputElement>('input[type=file]')!
+    fireEvent.change(picker, {
+      target: { files: [new File(['a'], 'a.txt', { type: 'text/plain' })] },
+    })
+    const create = await screen.findByRole('button', { name: 'Create' })
+    fireEvent.submit(create.closest('form') as HTMLFormElement)
+    expect(
+      await screen.findByText(connectionErrorMessage())
+    ).toBeInTheDocument()
+  })
+
+  it('tells an item sent without files lost on the network to check the connection', async () => {
     const { createObject } = show()
     createObject.mockRejectedValueOnce(httpErrors.network({ url: '/create' }))
     const create = await screen.findByRole('button', { name: 'Create' })
     fireEvent.submit(create.closest('form') as HTMLFormElement)
     expect(
-      await screen.findByText(/The files may be too large/)
+      await screen.findByText(connectionErrorMessage())
     ).toBeInTheDocument()
   })
 

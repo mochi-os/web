@@ -40,11 +40,24 @@ export interface HttpRequestConfig<TBody = unknown> {
   /** Milliseconds; 0 or absent waits for ever. */
   timeout?: number
   /**
-   * Milliseconds the request may go with nothing heard of it before it fails
-   * as a dropped connection. Progress either way starts the wait again, so an
-   * upload still moving is never cut off. 0 or absent waits for ever.
+   * Milliseconds the request's upload may go without progress before it
+   * fails as a dropped connection; 0 or absent waits for ever. The limit
+   * covers the upload alone, so it needs onUploadProgress and a body of known
+   * size. Once the browser has handed the whole body to the connection, the
+   * answer is waited for however long it takes: the server may by then be
+   * doing the work, which it finishes whatever becomes of the connection, so
+   * a request failed after that point may well have succeeded. A connection
+   * lost after it still waits on the system to give up, unless answer is set.
    */
   idle?: number
+  /**
+   * Milliseconds to wait for the answer once the body has been sent (at once
+   * for a request with no upload to watch) before the request fails as a
+   * dropped connection; 0 or absent waits for ever. Only for a request safe
+   * to send again: the server may have done the work and only its answer
+   * been lost, so sending it again must find the work done, not do it twice.
+   */
+  answer?: number
   signal?: AbortSignal
   responseType?: HttpResponseType
   /** Sends cookies to other origins too. Same-origin requests always send them. */
@@ -124,11 +137,20 @@ export class HttpError<T = unknown> extends Error {
 }
 
 /**
- * The idle limit of a write that holds its dialog open until it settles: a
- * connection lost without word (a phone moving between networks) would
- * otherwise hold the dialog for as long as the system takes to give up on it.
+ * How long a write that holds its dialog open until it settles may wait on a
+ * connection that has gone silent (a phone moving between networks), which
+ * would otherwise hold the dialog for as long as the system takes to give up
+ * on it: as idle for an upload, or as timeout for a write whose work on the
+ * server is local and quick.
  */
 export const STALL = 60_000
+
+/**
+ * Why a request with an answer limit failed when its body had gone in full and
+ * no answer came: the cause of the network error it fails with. Nothing about
+ * what was sent, its size included, can have been the reason.
+ */
+export class Unanswered extends Error {}
 
 export function isHttpError(error: unknown): error is HttpError {
   return error instanceof HttpError
