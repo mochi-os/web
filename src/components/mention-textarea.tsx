@@ -11,11 +11,14 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { isComposing } from '../lib/composing'
 import { cn } from '../lib/utils'
 import { computeMentionDropdownPosition } from './mention-dropdown-position'
 import {
   getMentionQuery,
   mentionQueryPattern,
+  mentionToken,
+  mentionTokens,
   shouldSyncMentionQueryFromValue,
 } from './mention-query'
 
@@ -43,18 +46,20 @@ interface MentionTextareaProps extends Omit<
 
 /** Convert @[name] tokens to styled React nodes. Use for plain-text comment bodies. */
 export function renderMentions(content: string): ReactNode {
-  return content.split(/(@\[[^\]]+\])/g).map((part, i) =>
-    part.startsWith('@[') ? (
-      <span key={i} className='text-primary font-medium'>
-        @{part.slice(2, -1)}
+  const nodes: ReactNode[] = []
+  let last = 0
+  for (const token of mentionTokens(content)) {
+    if (token.index > last) nodes.push(content.slice(last, token.index))
+    nodes.push(
+      <span key={token.index} className='text-primary font-medium'>
+        @{token.name}
       </span>
-    ) : (
-      part
     )
-  )
+    last = token.index + token.length
+  }
+  if (last < content.length) nodes.push(content.slice(last))
+  return nodes
 }
-
-const mentionTokenPattern = /@\[([^\]]+)\]/g
 
 /**
  * Convert @[name] tokens in sanitized HTML to styled spans. Run AFTER
@@ -78,15 +83,16 @@ export const highlightMentions = (html: string): string => {
     const text = node.nodeValue ?? ''
     const fragment = document.createDocumentFragment()
     let last = 0
-    for (const match of text.matchAll(mentionTokenPattern)) {
-      const index = match.index ?? 0
-      if (index > last)
-        fragment.appendChild(document.createTextNode(text.slice(last, index)))
+    for (const token of mentionTokens(text)) {
+      if (token.index > last)
+        fragment.appendChild(
+          document.createTextNode(text.slice(last, token.index))
+        )
       const span = document.createElement('span')
       span.className = 'text-primary font-medium'
-      span.textContent = `@${match[1]}`
+      span.textContent = `@${token.name}`
       fragment.appendChild(span)
-      last = index + match[0].length
+      last = token.index + token.length
     }
     if (last < text.length)
       fragment.appendChild(document.createTextNode(text.slice(last)))
@@ -100,7 +106,9 @@ export {
   extractMentionDisplayNames,
   getMentionQuery,
   mentionDisplayTokenPattern,
+  mentionIds,
   mentionQueryPattern,
+  mentionToken,
   resolveMentionsFromBody,
   unresolvedMentionDisplayNames,
   type MentionResolvePerson,
@@ -156,14 +164,22 @@ export const MentionTextarea = forwardRef<
       setAsyncResults([])
       return
     }
+    // A search the query has moved past is dropped when it answers, so a slow
+    // earlier reply cannot replace the list for the current query.
+    let cancelled = false
     const timer = setTimeout(() => {
       onSearchPeople(mentionQuery)
         .then((results) => {
-          setAsyncResults(Array.isArray(results) ? results : [])
+          if (!cancelled) setAsyncResults(Array.isArray(results) ? results : [])
         })
-        .catch(() => setAsyncResults([]))
+        .catch(() => {
+          if (!cancelled) setAsyncResults([])
+        })
     }, 150)
-    return () => clearTimeout(timer)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
   }, [mentionQuery, onSearchPeople])
 
   const filtered =
@@ -287,6 +303,10 @@ export const MentionTextarea = forwardRef<
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // A key an input method is composing with is the input method's: its
+    // Enter confirms a candidate, and neither picks a mention nor reaches the
+    // composer, which would send the message half-written.
+    if (isComposing(e)) return
     if (isOpen) {
       if (e.key === 'ArrowDown') {
         e.preventDefault()
@@ -318,9 +338,14 @@ export const MentionTextarea = forwardRef<
     const textarea = textareaRef.current
     if (!textarea) return
     const cursor = textarea.selectionStart ?? value.length
-    const before = value
-      .slice(0, cursor)
-      .replace(mentionQueryPattern, `$1@[${person.name}] `)
+    // Spliced in, not put through a replacement pattern, so a name holding
+    // `$&`, `$1` or `` $` `` is inserted as the name, not expanded; and
+    // escaped, so a `]` in it does not end the token.
+    const head = value.slice(0, cursor)
+    const query = head.match(mentionQueryPattern)
+    const before = query
+      ? `${head.slice(0, (query.index ?? 0) + query[1].length)}${mentionToken(person.name)} `
+      : head
     const next = before + value.slice(cursor)
     // Mark local write before parent setState so the value-sync effect skips
     // and does not re-open the dropdown from a stale selectionStart.
@@ -371,7 +396,7 @@ export const MentionTextarea = forwardRef<
               width: dropdownPos.width,
               maxHeight: dropdownPos.maxHeight,
               overflowY: 'auto',
-              zIndex: 9999,
+              zIndex: 'var(--z-popover)',
             }}
             className='bg-popover rounded-md border shadow-md'
           >

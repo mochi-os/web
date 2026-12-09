@@ -1,9 +1,10 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-// The lightbox loads the images beside the one shown ahead of time, except in
-// the shell's frame: its opaque origin caches nothing, and each address there
-// carries the asset token.
+// The lightbox loads the images beside the one shown ahead of time. In the
+// shell's frame a plain load is useless - its opaque origin caches nothing,
+// and each address there carries the asset token - so it asks the shell for
+// them, into the entries the viewer will show them from.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from '@testing-library/react'
@@ -12,9 +13,25 @@ import { i18n } from '@lingui/core'
 import { ImageLightbox, type LightboxMedia } from './image-lightbox'
 
 let framed = false
+// Whether the shell carries this app's requests (an older one does not).
+let carries = false
 vi.mock('../../lib/shell-bridge', async (original) => ({
   ...(await original<typeof import('../../lib/shell-bridge')>()),
   isInShell: () => framed,
+  getShellInitData: () =>
+    framed && carries
+      ? { token: 't', asset: 'asset-token', fetch: true, inShell: true }
+      : null,
+  isOwnResource: () => true,
+}))
+
+const carried = vi.hoisted(() => ({ urls: [] as string[] }))
+vi.mock('../../lib/shell-fetch', async (original) => ({
+  ...(await original<typeof import('../../lib/shell-fetch')>()),
+  shellGet: async (url: string) => {
+    carried.urls.push(url)
+    return null
+  },
 }))
 
 vi.mock('../../lib/shell-storage', () => ({
@@ -60,6 +77,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   framed = false
+  carries = false
+  carried.urls = []
 })
 
 function show() {
@@ -82,9 +101,31 @@ describe('lightbox preloading', () => {
     expect(preloaded.sort()).toEqual([media[0].url, media[2].url])
   })
 
-  it("loads none ahead of time in the shell's frame", () => {
+  it("loads none itself in the shell's frame", () => {
     framed = true
     show()
+    expect(preloaded).toEqual([])
+  })
+
+  it("asks the shell for the neighbouring images in the shell's frame", async () => {
+    framed = true
+    carries = true
+    show()
+    await Promise.resolve()
+    const asked = (id: string) => {
+      const url = new URL(
+        media[0].url.replace('/a?', `/${id}?`),
+        document.baseURI
+      )
+      url.searchParams.delete('token')
+      return url.href
+    }
+    // The picture shown is fetched by the viewer itself; its neighbours too.
+    expect([...new Set(carried.urls)].sort()).toEqual([
+      asked('a'),
+      asked('b'),
+      asked('c'),
+    ])
     expect(preloaded).toEqual([])
   })
 })

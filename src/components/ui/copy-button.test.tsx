@@ -2,13 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, vi } from 'vitest'
-import {
-  act,
-  render,
-  screen,
-  fireEvent,
-  waitFor,
-} from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { i18n } from '@lingui/core'
 import { I18nProvider } from '@lingui/react'
 import { CopyButton } from './copy-button'
@@ -72,6 +66,23 @@ describe('CopyButton', () => {
       await act(async () => vi.advanceTimersByTime(1500))
       expect(screen.queryByTestId('own-icon')).toBeNull()
       await act(async () => vi.advanceTimersByTime(1000))
+      expect(screen.getByTestId('own-icon')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps a second copy of the same value its own two seconds too', async () => {
+    vi.useFakeTimers()
+    try {
+      renderButton()
+      await act(async () => fireEvent.click(screen.getByRole('button')))
+      await act(async () => vi.advanceTimersByTime(1500))
+      await act(async () => fireEvent.click(screen.getByRole('button')))
+      // Two and a half seconds after the first copy, one after the second
+      await act(async () => vi.advanceTimersByTime(1000))
+      expect(screen.queryByTestId('own-icon')).toBeNull()
+      await act(async () => vi.advanceTimersByTime(1500))
       expect(screen.getByTestId('own-icon')).toBeInTheDocument()
     } finally {
       vi.useRealTimers()

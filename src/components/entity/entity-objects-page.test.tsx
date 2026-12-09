@@ -24,6 +24,7 @@ import {
   EntityObjectsPage,
   type EntityObjectsBoardSlotProps,
   type EntityObjectsTreeSlotProps,
+  type EntityObjectsViewOptionsSlotProps,
   type EntityObjectsPageApi,
   type EntityObjectsPageLabels,
   type EntityObjectsPageContainer,
@@ -209,6 +210,181 @@ describe('EntityObjectsPage', () => {
     error.mockRestore()
   })
 
+  // j/k stepped an index through the list as the server sent it, drawn
+  // nowhere, and Enter opened whatever item that index named.
+  it('steps j/k through the items in the order the view draws them, and draws the selection', async () => {
+    const seen: (string | null | undefined)[] = []
+    renderPage(
+      {
+        renderBoard: (slot) => {
+          seen.push(slot.selectedObjectId)
+          return (
+            <div>
+              {['obj-3', 'obj-1', 'obj-2'].map((id) => (
+                <div key={id} data-card-id={id} data-card-focus='' tabIndex={-1}>
+                  {id}
+                </div>
+              ))}
+            </div>
+          )
+        },
+      },
+      createMockEntityObjects(3)
+    )
+    await screen.findByText('obj-3')
+    fireEvent.keyDown(document.body, { key: 'j' })
+    expect(document.activeElement?.textContent).toBe('obj-3')
+    fireEvent.keyDown(document.activeElement as Element, { key: 'j' })
+    expect(document.activeElement?.textContent).toBe('obj-1')
+    expect(seen.at(-1)).toBe('obj-1')
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Enter' })
+    expect(await screen.findByTestId('detail-panel')).toHaveTextContent('obj-1')
+  })
+
+  // The board is handed only what the search lets through; the counts that
+  // decide whether a column may be deleted are over every object.
+  it("counts each column's value over every object, whatever the search hides", async () => {
+    const counts: (Record<string, number> | undefined)[] = []
+    renderPage(
+      {
+        design: createMockEntityDesign({
+          views: [
+            createMockEntityView({ id: 'board', viewtype: 'board', columns: 'status' }),
+          ],
+        }),
+        renderBoard: (slot: EntityObjectsBoardSlotProps<EntityObject>) => {
+          counts.push(slot.columnCounts)
+          return <div>{slot.objects.length} drawn</div>
+        },
+        renderViewOptionsBar: (bar: EntityObjectsViewOptionsSlotProps) => (
+          <input
+            aria-label='search'
+            value={bar.filters.search}
+            onChange={(e) =>
+              bar.onFilterChange({ ...bar.filters, search: e.target.value })
+            }
+          />
+        ),
+      } as never,
+      createMockEntityObjects(4)
+    )
+    await screen.findByText('4 drawn')
+    fireEvent.change(screen.getAllByLabelText('search')[0], {
+      target: { value: 'nothing matches this' },
+    })
+    await screen.findByText('0 drawn')
+    expect(counts.at(-1)).toEqual({ todo: 2, in_progress: 1, done: 1 })
+  })
+
+  // The search tested the stored values: an option's id, a person's entity
+  // id, a checklist's JSON. A name found nothing, "done" found every item
+  // with a checklist, and the readable id was no value at all.
+  it('searches what the items show, not what is stored for them', async () => {
+    const shown = (slot: { objects: EntityObject[] }) => (
+      <div data-testid='shown'>
+        {slot.objects.map((obj) => obj.id).join(',') || 'none'}
+      </div>
+    )
+    const objects = [
+      createMockEntityObject({
+        id: 'o1',
+        readable: 'PROJ-14',
+        values: { title: 'Ship', status: 'in_progress' },
+      }),
+      createMockEntityObject({
+        id: 'o2',
+        values: {
+          title: 'Write',
+          steps: JSON.stringify([{ id: 's', text: 'Draft', done: true }]),
+        },
+      }),
+    ]
+    const design = createMockEntityDesign({
+      fields: {
+        task: [
+          createMockEntityField({ id: 'title', name: 'Title' }),
+          createMockEntityField({ id: 'status', name: 'Status', fieldtype: 'enumerated' }),
+          createMockEntityField({ id: 'steps', name: 'Steps', fieldtype: 'checklist' }),
+        ],
+      },
+    })
+    renderPage(
+      {
+        design,
+        renderBoard: shown,
+        renderViewOptionsBar: (bar: EntityObjectsViewOptionsSlotProps) => (
+          <input
+            aria-label='search'
+            value={bar.filters.search}
+            onChange={(e) =>
+              bar.onFilterChange({ ...bar.filters, search: e.target.value })
+            }
+          />
+        ),
+      } as never,
+      objects
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('shown')).toHaveTextContent('o1,o2')
+    )
+    const search = async (text: string) => {
+      fireEvent.change(screen.getAllByLabelText('search')[0], {
+        target: { value: text },
+      })
+      await act(async () => {})
+      return screen.getByTestId('shown').textContent
+    }
+    expect(await search('progress')).toBe('o1')
+    expect(await search('proj-14')).toBe('o1')
+    expect(await search('draft')).toBe('o2')
+    expect(await search('done')).toBe('none')
+    expect(await search('in_progress')).toBe('none')
+  })
+
+  // A person a value names who is not a member (picked from the directory,
+  // departed, or anyone on a replica) is named by the item list, beside its
+  // objects; the members list alone left them unnamed for ever.
+  it('names people from the item list as well as the members', async () => {
+    const api = makeApi(createMockEntityObjects(1))
+    ;(api.listObjects as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: { objects: createMockEntityObjects(1), people: { p9: 'Ada' } },
+    })
+    ;(api.listPeople as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: { people: [{ id: 'reader', name: 'Reader' }] },
+    })
+    renderPage({
+      api,
+      renderBoard: (slot) => (
+        <div>{Object.values(slot.peopleMap ?? {}).sort().join(',')}</div>
+      ),
+    })
+    expect(await screen.findByText('Ada,Reader')).toBeInTheDocument()
+  })
+
+  // The optimistic move walked every object's parents for the moved one,
+  // and two objects naming each other as parent kept it walking for ever.
+  it('moves a card beside objects whose parents form a cycle', async () => {
+    const objects = [
+      createMockEntityObject({ id: 'a', parent: 'b', values: { status: 'todo' } }),
+      createMockEntityObject({ id: 'b', parent: 'a', values: { status: 'todo' } }),
+      createMockEntityObject({ id: 'c', values: { status: 'todo' } }),
+    ]
+    const api = makeApi(objects)
+    renderPage(
+      {
+        api,
+        renderBoard: (slot) => (
+          <button onClick={() => slot.onMoveObject?.('c', 'done', {})}>
+            move
+          </button>
+        ),
+      },
+      objects
+    )
+    fireEvent.click(await screen.findByText('move'))
+    await waitFor(() => expect(api.moveObject).toHaveBeenCalled())
+  })
+
   it('reports a move the server refused, after rolling it back', async () => {
     const error = vi.spyOn(toast, 'error').mockImplementation(() => 'toast')
     const api = makeApi(createMockEntityObjects(2))
@@ -389,6 +565,34 @@ describe('EntityObjectsPage', () => {
     expect(await screen.findByText('Export CSV')).toBeInTheDocument()
   })
 
+  // Excel opens a .csv without a byte order mark in the system's legacy code
+  // page, and every name outside ASCII arrives as mojibake.
+  it('writes the CSV with a byte order mark, under the name the backup takes', async () => {
+    const save = navigation.save.mockClear()
+    renderPage({
+      container: { ...container, name: 'Café Müller' },
+      csvExport: {
+        menuAction: 'Export CSV',
+        noObjects: 'nothing to export',
+        idColumn: 'ID',
+        classColumn: 'Class',
+        parentColumn: 'Parent',
+      },
+    } as never)
+    await openPageMenu()
+    fireEvent.click(await screen.findByText('Export CSV'))
+    await waitFor(() => expect(save).toHaveBeenCalled())
+    const [blob, name] = save.mock.calls.at(-1)!
+    const buffer = await new Promise<ArrayBuffer>((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result as ArrayBuffer)
+      reader.readAsArrayBuffer(blob)
+    })
+    const bytes = new Uint8Array(buffer)
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
+    expect(name).toBe('café-müller.csv')
+  })
+
   describe('data export', () => {
     function exporting(rounds: Array<{ remaining: number; failed?: number }>) {
       const api = makeApi(createMockEntityObjects(3))
@@ -412,6 +616,23 @@ describe('EntityObjectsPage', () => {
       await run(exporting([{ remaining: 1, failed: 3 }, { remaining: 0, failed: 2 }]))
       await waitFor(() => expect(warning).toHaveBeenCalledWith('exportMissing:2'))
       expect(success).not.toHaveBeenCalled()
+    })
+
+    // The name kept a-z and 0-9 alone: a Cyrillic or Chinese name left
+    // "-crm-<date>.zip", an accented one lost its accented letters.
+    it("keeps the container's letters in the backup's file name", async () => {
+      const api = exporting([{ remaining: 0 }])
+      renderPage({
+        api,
+        container: { ...container, name: 'Кафе Müller: 2026/1' },
+      } as never)
+      await openPageMenu()
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'exportData' }))
+      await waitFor(() => expect(navigation.save).toHaveBeenCalled())
+      const today = new Date().toISOString().split('T')[0]
+      expect(navigation.save.mock.calls.at(-1)?.[1]).toBe(
+        `кафе-müller-20261-crm-${today}.zip`
+      )
     })
 
     it('reports a whole backup as downloaded', async () => {

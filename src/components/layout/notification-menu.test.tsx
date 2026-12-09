@@ -5,7 +5,7 @@
 // these drive the actual click rather than asserting on the source.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 import { I18nProvider } from '@lingui/react'
 import { i18n } from '@lingui/core'
 import type { Notification } from './notification-menu'
@@ -192,6 +192,25 @@ describe('MochiMenu notification affordance', () => {
     expect(
       screen.getByLabelText('Open menu (1 unread notification)')
     ).toBeInTheDocument()
+  })
+
+  // A menu's arrow keys reach only menu items and it swallows Tab, so a panel
+  // of a link and buttons shown as a menu reached nothing by keyboard.
+  it('opens a panel whose controls the keyboard reaches, not an empty menu', async () => {
+    await renderMenu({})
+    fireEvent.click(screen.getByLabelText('Open menu'))
+    const panel = await screen.findByRole('dialog', { name: 'Menu' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    const settings = within(panel).getByRole('link', { name: 'Settings' })
+    expect(within(panel).getByRole('button', { name: 'Sign out' })).toBeTruthy()
+    settings.focus()
+    const tab = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      bubbles: true,
+      cancelable: true,
+    })
+    settings.dispatchEvent(tab)
+    expect(tab.defaultPrevented).toBe(false)
   })
 
   it('offers no notification affordance when no source is supplied', async () => {

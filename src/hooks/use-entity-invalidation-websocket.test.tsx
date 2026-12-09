@@ -145,21 +145,35 @@ describe('useEntityInvalidationWebsocket', () => {
     expect(unsubscribe).toHaveBeenCalledTimes(1)
   })
 
-  // A new token is a new socket: the old one authenticated as whoever was
-  // signed in before, so it has to be torn down rather than reused.
-  it('reopens the socket when the token changes under it', () => {
-    const client = new QueryClient()
-    const { rerender } = setup(
-      {
-        fingerprint: 'abc',
-        eventTypes: ['object.created'],
-        queryKey: ['objects'],
-      },
-      client
-    )
+  // The shell refreshes the token every ten minutes: closing the socket on
+  // each lost whatever was sent in the gap.
+  it('keeps the socket through a token refresh', () => {
+    const { rerender } = setup({
+      fingerprint: 'abc',
+      eventTypes: ['object.created'],
+      queryKey: ['objects'],
+    })
     expect(subscribe).toHaveBeenCalledTimes(1)
 
     useAuthStore.setState({ token: 'token-2' })
+    rerender()
+
+    expect(unsubscribe).not.toHaveBeenCalled()
+    expect(subscribe).toHaveBeenCalledTimes(1)
+  })
+
+  // Another account is a new socket: the old one authenticated as whoever
+  // was signed in before, so it has to be torn down rather than reused.
+  it('reopens the socket when the account changes under it', () => {
+    useAuthStore.setState({ identity: 'person-1' })
+    const { rerender } = setup({
+      fingerprint: 'abc',
+      eventTypes: ['object.created'],
+      queryKey: ['objects'],
+    })
+    expect(subscribe).toHaveBeenCalledTimes(1)
+
+    useAuthStore.setState({ identity: 'person-2', token: 'token-2' })
     rerender()
 
     expect(unsubscribe).toHaveBeenCalledTimes(1)

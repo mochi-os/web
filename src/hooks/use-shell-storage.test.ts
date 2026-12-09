@@ -392,9 +392,12 @@ describe('useShellStorage', () => {
     })
 
     it('applies the change once under StrictMode, both reads having timed out', async () => {
-      const { result } = renderHook(() => useShellStorage<string[]>('key', []), {
-        reactStrictMode: true,
-      })
+      const { result } = renderHook(
+        () => useShellStorage<string[]>('key', []),
+        {
+          reactStrictMode: true,
+        }
+      )
       act(() => result.current[1](add('new')))
       const first = reads()
       expect(first).toBeGreaterThan(1)

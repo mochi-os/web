@@ -30,6 +30,11 @@ describe('TreeTableHeader', () => {
     expect(cells[1]).toHaveClass('start-10')
     expect(cells[2]).not.toHaveClass('start-0')
     expect(cells[2]).not.toHaveClass('start-10')
+    // The rule under each pinned cell: --border is a whole colour, so
+    // hsl(var(--border)) was no colour and the shadow was dropped.
+    for (const cell of cells) {
+      expect(cell).toHaveClass('shadow-[inset_0_-1px_0_0_var(--border)]')
+    }
   })
 
   // A fixed-layout table ignores min-width on its cells, so the table itself

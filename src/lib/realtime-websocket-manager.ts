@@ -613,10 +613,17 @@ export class ChatWebsocketManager {
       if (!this.hasListeners(entry)) {
         return
       }
-      if (!entry.socket || entry.pendingReconnect) {
+      if (!entry.socket) {
         entry.pendingReconnect = false
         entry.retries = 0
         void this.ensureSocket(entry)
+      } else if (entry.pendingReconnect) {
+        // A socket that sat through the outage may be dead without having
+        // heard so, and what was sent meanwhile is lost: a fresh one is known
+        // to be live, and its 'ready' tells subscribers to fetch again.
+        entry.pendingReconnect = false
+        entry.retries = 0
+        this.closeSocket(entry, 'force')
       }
     })
   }
@@ -626,6 +633,10 @@ export class ChatWebsocketManager {
     this.connections.forEach((entry) => {
       this.clearReconnectTimer(entry)
       entry.pendingReconnect = true
+      // An open socket can outlive a short drop (a Wi-Fi handover, a lid
+      // closed and opened) and goes on carrying messages; its own close says
+      // when it has not.
+      if (entry.socket && entry.status === 'ready') return
       this.updateStatus(entry, 'error', 'offline')
     })
   }

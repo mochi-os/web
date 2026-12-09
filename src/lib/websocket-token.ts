@@ -17,7 +17,9 @@ function bare(token?: string | null): string {
 
 // websocketProtocols is what to pass as the WebSocket constructor's second
 // argument: the token as a subprotocol, or nothing without one.
-export function websocketProtocols(token?: string | null): string[] | undefined {
+export function websocketProtocols(
+  token?: string | null
+): string[] | undefined {
   const value = bare(token)
   if (!value) return undefined
   return [PREFIX + value]

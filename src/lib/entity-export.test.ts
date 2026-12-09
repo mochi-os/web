@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, vi } from 'vitest'
-import { exportEntityArchive, type EntityArchiveApi } from './entity-export'
+import {
+  exportEntityArchive,
+  exportName,
+  type EntityArchiveApi,
+} from './entity-export'
 
 const archive = new Blob(['zip'])
 
@@ -38,5 +42,16 @@ describe('exportEntityArchive', () => {
   it('counts none missing when the server does not say', async () => {
     const client = api([{ remaining: 0 }])
     expect((await exportEntityArchive(client, 'c1')).missing).toBe(0)
+  })
+})
+
+describe('exportName', () => {
+  it('keeps letters in every script and takes out what a file name cannot hold', () => {
+    expect(exportName('Café Müller')).toBe('café-müller')
+    expect(exportName('客户 名单')).toBe('客户-名单')
+    expect(exportName('a/b\\c:d*e?f"g<h>i|j\u0007k')).toBe('abcdefghijk')
+    expect(exportName('  .hidden. ')).toBe('hidden')
+    expect(exportName('///')).toBe('')
+    expect(Array.from(exportName('й'.repeat(200)))).toHaveLength(60)
   })
 })

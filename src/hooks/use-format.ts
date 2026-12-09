@@ -6,6 +6,7 @@ import { i18n } from '@lingui/core'
 import { useLocale } from '../context/locale-provider'
 import {
   formatDate,
+  formatDay,
   formatTime,
   formatDateTime,
   formatUserTimestamp,
@@ -41,6 +42,8 @@ export function useFormat() {
     () => ({
       formatDate: (date: Date) =>
         formatDate(date, locale.dateFormat, locale.timezone),
+      // A calendar day held as YYYY-MM-DD, with no instant and so no zone.
+      formatDay: (day: string) => formatDay(day, locale.dateFormat),
       formatTime: (date: Date) =>
         formatTime(date, locale.timeFormat, locale.timezone),
       formatDateTime: (date: Date) =>

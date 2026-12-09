@@ -1,9 +1,9 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-// Code a page mounts closed and only needs once it opens: a dialog, the
-// command palette, a picker inside a dialog. Loading it on first open, rather
-// than with the page, keeps its packages off the first load.
+// Code a page mounts closed and only needs once it opens: a dialog, a picker
+// inside a dialog, a menu's list. Loading it on first open, rather than with
+// the page, keeps its packages off the first load.
 //
 // Not React.lazy: lazy() keeps a failed load for the life of the page, so a
 // dropped connection would leave the part broken until a reload. A failed load

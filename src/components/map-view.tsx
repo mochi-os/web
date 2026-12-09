@@ -3,7 +3,6 @@
 
 // Map display component using Leaflet
 
-import { t } from '@lingui/core/macro'
 import {
   createContext,
   useContext,
@@ -244,8 +243,6 @@ export interface MapViewProps {
   category?: string
   /** Origin point for two-point display (e.g., current location for travelling) */
   origin?: { lat: number; lon: number; name?: string }
-  /** Show user's current location as origin (uses geolocation API) */
-  showCurrentLocation?: boolean
   /** Aspect ratio as "width/height", e.g. "2/1" for 2:1. Defaults to "2/1" */
   aspectRatio?: string
   interactive?: boolean
@@ -300,7 +297,6 @@ export function MapView({
   zoom,
   category,
   origin,
-  showCurrentLocation = false,
   aspectRatio = '2/1',
   interactive = false,
   lazy = false,
@@ -330,38 +326,11 @@ export function MapView({
     observer.observe(container)
     return () => observer.disconnect()
   }, [near])
-  const [currentLocation, setCurrentLocation] = useState<{
-    lat: number
-    lon: number
-  } | null>(null)
 
-  // Get current location if requested
-  useEffect(() => {
-    if (showCurrentLocation && navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          setCurrentLocation({
-            lat: position.coords.latitude,
-            lon: position.coords.longitude,
-          })
-        },
-        () => {
-          // Geolocation failed or denied - silently ignore
-        },
-        { timeout: 5000, maximumAge: 60000 }
-      )
-    }
-  }, [showCurrentLocation])
-
-  // Determine the origin point (explicit origin or current location)
-  // Use primitive values for stable dependencies
-  const originLat =
-    origin?.lat ?? (showCurrentLocation ? currentLocation?.lat : undefined)
-  const originLon =
-    origin?.lon ?? (showCurrentLocation ? currentLocation?.lon : undefined)
-  const originName =
-    origin?.name ??
-    (showCurrentLocation && currentLocation ? t`Current location` : undefined)
+  // The origin point, as primitive values for stable dependencies
+  const originLat = origin?.lat
+  const originLon = origin?.lon
+  const originName = origin?.name
   const hasOrigin = originLat != null && originLon != null
 
   // Calculate effective zoom

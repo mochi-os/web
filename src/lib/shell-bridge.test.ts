@@ -1,7 +1,14 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+
+// The menu app's shell.js, beside lib/web in the umbrella (vitest runs with
+// lib/web as the working directory). lib/web's own CI checks lib/web out
+// alone, where it does not exist, so the case reading it is skipped there.
+const SHELL = resolve(process.cwd(), '../../apps/menu/web/public/shell.js')
 
 // We must make isInShell() return true by simulating a sandboxed iframe.
 // In jsdom, window.parent === window by default, so we override it.
@@ -314,24 +321,21 @@ describe('theme value rules', () => {
   // The trusted shell root is installed from the server's own resolution of the
   // preference, never from an app's posted values - a shell that installed them
   // could paint the permission dialog's text in its background colour.
-  it('leaves the trusted shell root to the server instead of copying these rules', async () => {
-    const { readFileSync } = await import('node:fs')
-    const { resolve } = await import('node:path')
-    // vitest runs with lib/web as the working directory.
-    const shell = readFileSync(
-      resolve(process.cwd(), '../../apps/menu/web/public/shell.js'),
-      'utf8'
-    )
+  it.skipIf(!existsSync(SHELL))(
+    'leaves the trusted shell root to the server instead of copying these rules (needs the umbrella checkout)',
+    () => {
+      const shell = readFileSync(SHELL, 'utf8')
 
-    // The root is installed from the server's declarations, re-read whenever an
-    // app reports that the preference changed.
-    expect(shell).toContain('function applyThemeDeclarations')
-    expect(shell).toContain('function refreshTheme')
-    expect(shell).toContain('refreshTheme();')
-    // And never from the reporting app's own values.
-    expect(shell).not.toContain('applyThemeVars(data.colorTheme)')
-    expect(shell).not.toContain('theme.overrides')
-  })
+      // The root is installed from the server's declarations, re-read whenever
+      // an app reports that the preference changed.
+      expect(shell).toContain('function applyThemeDeclarations')
+      expect(shell).toContain('function refreshTheme')
+      expect(shell).toContain('refreshTheme();')
+      // And never from the reporting app's own values.
+      expect(shell).not.toContain('applyThemeVars(data.colorTheme)')
+      expect(shell).not.toContain('theme.overrides')
+    }
+  )
 })
 
 describe('authenticatedUrl', () => {
@@ -450,6 +454,37 @@ describe('authenticatedUrl', () => {
     expect(authenticatedUrl('/-/attachments/1')).toBe(
       '/-/attachments/1?token=test-token'
     )
+  })
+
+  // A host can carry several routes: example.org/ for one entity and
+  // example.org/shop for another app. The page's own are under the path its
+  // route matched, which core names in the mochi:domain meta.
+  it('on a route beside others on its host, only that route qualifies', async () => {
+    const route = document.createElement('meta')
+    route.name = 'mochi:domain'
+    route.content = '/shop'
+    document.head.append(route)
+    try {
+      window.history.replaceState(null, '', '/shop/')
+      const { authenticatedUrl } = await loadInShell('test-token', {
+        domain: { fingerprint: '9AbCdEfGh' },
+      })
+      expect(authenticatedUrl('/shop/-/attachments/1')).toBe(
+        '/shop/-/attachments/1?token=test-token'
+      )
+      expect(authenticatedUrl('/-/attachments/1')).toBe('/-/attachments/1')
+      expect(authenticatedUrl('/blog/-/x')).toBe('/blog/-/x')
+    } finally {
+      route.remove()
+    }
+  })
+
+  it("never adds the token to core's own routes on a whole-domain route", async () => {
+    window.history.replaceState(null, '', '/')
+    const { authenticatedUrl } = await loadInShell('test-token', {
+      domain: { fingerprint: '9AbCdEfGh' },
+    })
+    expect(authenticatedUrl('/_/identity')).toBe('/_/identity')
   })
 
   it('does not add the token to a protocol-relative URL', async () => {

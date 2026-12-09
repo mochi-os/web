@@ -1,9 +1,7 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-import { useLayout } from '../../context/layout-provider'
 import { useLingui } from '@lingui/react/macro'
-import { useScreenSize } from '../../hooks/use-screen-size'
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import {
@@ -78,14 +76,10 @@ export function AppSidebar({
   hideMenu,
 }: AppSidebarProps) {
   const { t } = useLingui()
-  const { collapsible } = useLayout()
-  const { isTablet } = useScreenSize()
   const { isMobile, state, setOpenMobile } = useSidebar()
-  // On tablet, always use icon-rail collapse regardless of user layout preference
-  const effectiveCollapsible = isTablet ? 'icon' : collapsible
 
   return (
-    <Sidebar collapsible={effectiveCollapsible} variant='sidebar'>
+    <Sidebar collapsible='icon' variant='sidebar'>
       {isMobile ? (
         hideMenu ? null : (
           <SidebarHeader>

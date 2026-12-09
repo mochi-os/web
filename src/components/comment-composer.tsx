@@ -10,6 +10,7 @@ import {
   type AttachmentComposerProps,
   type ComposerFileState,
 } from './attachment-composer'
+import { mentionIds } from './mention-query'
 import { MentionTextarea, type MentionUser } from './mention-textarea'
 import { Button } from './ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
@@ -343,10 +344,16 @@ export interface CommentBoxProps {
   value: string
   onValueChange: (value: string) => void
   /**
-   * Sends the draft with whatever files are staged. Reject to keep the box
-   * open in its failed state - draft and files intact - with Retry offered.
+   * Sends the draft with whatever files are staged, and the ids of the people
+   * picked from the mention list whose token it still holds (mentionIds), to
+   * send as the post's `mentions`. Reject to keep the box open in its failed
+   * state - draft and files intact - with Retry offered.
    */
-  onSubmit: (body: string, files?: File[]) => void | Promise<void>
+  onSubmit: (
+    body: string,
+    files: File[] | undefined,
+    mentions: string[]
+  ) => void | Promise<void>
   /**
    * Given, the box carries Cancel and closes on Escape through this; the caller
    * owns any discard guard. Neither fires while a send is in flight.
@@ -360,6 +367,15 @@ export interface CommentBoxProps {
   /** Mention sources, as `MentionTextarea` takes them. */
   people?: MentionUser[]
   onSearchPeople?: (query: string) => Promise<MentionUser[]>
+  /**
+   * The people picked from the mention list for this draft. A caller that
+   * keeps the draft when the box closes keeps these beside it, so a reopened
+   * draft still sends its mentions; left out, the box holds them itself and
+   * they go when it closes.
+   */
+  picked?: MentionUser[]
+  /** Reports the picks as they change: a person picked, none after a send. */
+  onPickedChange?: (picked: MentionUser[]) => void
   /** Reports the staged file count, so a guard outside can ask before discarding. */
   onFilesChange?: (count: number) => void
   rows?: number
@@ -386,6 +402,8 @@ export function CommentBox({
   progress,
   people,
   onSearchPeople,
+  picked: heldPicked,
+  onPickedChange,
   onFilesChange,
   rows = 2,
   autoFocus,
@@ -393,6 +411,17 @@ export function CommentBox({
   textareaClassName,
 }: CommentBoxProps) {
   const [files, setFiles] = useState<File[]>([])
+  // The people picked from the mention list while writing this draft: the
+  // caller's when it holds them, the box's own otherwise.
+  const [ownPicked, setOwnPicked] = useState<MentionUser[]>([])
+  const picked = heldPicked ?? ownPicked
+  const setPicked = useCallback(
+    (next: MentionUser[]) => {
+      if (heldPicked === undefined) setOwnPicked(next)
+      onPickedChange?.(next)
+    },
+    [heldPicked, onPickedChange]
+  )
   const [submitting, setSubmitting] = useState(false)
   const [failed, setFailed] = useState(false)
   const previewUrls = useImageObjectUrls(files)
@@ -428,15 +457,28 @@ export function CommentBox({
     setSubmitting(true)
     setFailed(false)
     try {
-      await onSubmit(body, files.length > 0 ? files : undefined)
+      await onSubmit(
+        body,
+        files.length > 0 ? files : undefined,
+        mentionIds(body, picked)
+      )
       setFiles([])
+      setPicked([])
     } catch {
       // The caller reported the failure; the draft and files stay for Retry.
       setFailed(true)
     } finally {
       setSubmitting(false)
     }
-  }, [value, files, submitting, onSubmit])
+  }, [value, files, picked, setPicked, submitting, onSubmit])
+
+  const pick = useCallback(
+    (person: MentionUser) => {
+      if (picked.some((other) => other.id === person.id)) return
+      setPicked([...picked, person])
+    },
+    [picked, setPicked]
+  )
 
   const close = useCallback(() => {
     if (!submitting) onClose?.()
@@ -460,8 +502,13 @@ export function CommentBox({
       className={cn('space-y-2', isDragActive && dropActiveClass, className)}
       // Close on Escape from anywhere in the box: after picking a file, focus
       // sits on a button, so the textarea's Escape never fires.
+      // The key goes no further, so a container that closes on Escape, such
+      // as the image lightbox's comments panel, leaves it to the box.
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && onClose) close()
+        if (event.key === 'Escape' && onClose) {
+          event.stopPropagation()
+          close()
+        }
       }}
       {...dropzoneProps}
     >
@@ -472,6 +519,7 @@ export function CommentBox({
         maxLength={maxLength}
         people={people}
         onSearchPeople={onSearchPeople}
+        onMentionSelect={pick}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
             event.preventDefault()

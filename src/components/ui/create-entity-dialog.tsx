@@ -38,26 +38,29 @@ export interface CreateEntityToggle {
   defaultValue?: boolean
 }
 
-export interface CreateEntityDialogProps {
+// Every text that names the kind of thing created comes whole from the app's
+// own catalogue: a sentence built here around the app's noun cannot inflect it
+// ("Create {noun}" wants the accusative in Russian, "{noun} name" a genitive
+// or a compound elsewhere).
+export type CreateEntityDialogProps = {
   // Dialog control
   open?: boolean
   onOpenChange?: (open: boolean) => void
   // Trigger button
   triggerIcon?: LucideIcon
+  /** The trigger's label; defaults to `submitLabel`. */
   triggerLabel?: string
   hideTrigger?: boolean
   // Dialog content
   icon?: LucideIcon
   title: string
-  /** The noun as it reads mid-sentence ("wiki"); it is never re-cased here. */
-  entityLabel: string
+  /** The name field's label; defaults to "Name". */
+  nameLabel?: string
   /** The longest name, in characters, the app accepts, where it is below core's 1000. */
   maximum?: number
   // Optional fields
   showDescription?: boolean
   descriptionLabel?: string
-  showPrivacyToggle?: boolean
-  privacyLabel?: string
   /** Offers a colour, as a calendar needs one at creation. */
   showColour?: boolean
   /** The colour the picker opens on; defaults to one of the presets. */
@@ -66,8 +69,16 @@ export interface CreateEntityDialogProps {
   // Submission
   onSubmit: (values: CreateEntityValues) => void | Promise<void>
   isPending?: boolean
-  submitLabel?: string
-}
+  /** The create button's label, whole: "Create wiki". */
+  submitLabel: string
+} & (
+  | { showPrivacyToggle?: false; privacyLabel?: never }
+  | {
+      showPrivacyToggle: true
+      /** The switch's label, whole: "Allow anyone to search for wiki". */
+      privacyLabel: string
+    }
+)
 
 export interface CreateEntityValues {
   name: string
@@ -89,11 +100,6 @@ type FormPackages = typeof FormModule
 // press asks again.
 const form = lazyPart<FormPackages>(() => import('./create-entity-dialog-form'))
 
-// The button's label, written once so every app's catalog finds it once
-function createLabel(entityLabel: string): string {
-  return t`Create ${entityLabel}`
-}
-
 // Pointing at or focusing the dialog's own button fetches ahead where
 // route-prefetch would fetch a page's code ahead, and nowhere else.
 function preloadOnIntent() {
@@ -109,7 +115,7 @@ export function CreateEntityDialog(props: CreateEntityDialogProps) {
     hideTrigger,
     icon: Icon,
     title,
-    entityLabel,
+    submitLabel,
   } = props
   const [internalOpen, setInternalOpen] = useState(false)
   const isOpen = open ?? internalOpen
@@ -149,7 +155,7 @@ export function CreateEntityDialog(props: CreateEntityDialogProps) {
             ) : (
               <Plus className='size-4' />
             )}
-            {triggerLabel ?? createLabel(entityLabel)}
+            {triggerLabel ?? submitLabel}
           </Button>
         </ResponsiveDialogTrigger>
       )}
@@ -182,12 +188,12 @@ function CreateEntityForm({
   open,
   packages,
   close,
-  entityLabel,
+  nameLabel = t`Name`,
   maximum,
   showDescription,
   descriptionLabel = t`Description`,
   showPrivacyToggle,
-  privacyLabel = t`Allow anyone to search for ${entityLabel}`,
+  privacyLabel,
   showColour,
   defaultColour = PRESET_COLOURS[8],
   extraToggles = [],
@@ -276,8 +282,6 @@ function CreateEntityForm({
     close()
   }
 
-  const defaultSubmitLabel = createLabel(entityLabel)
-
   return (
     <Form {...form}>
       <form className='space-y-4' onSubmit={form.handleSubmit(handleSubmit)}>
@@ -286,9 +290,7 @@ function CreateEntityForm({
           name='name'
           render={({ field }) => (
             <FormItem>
-              <FormLabel>
-                <Trans>{entityLabel} name</Trans>
-              </FormLabel>
+              <FormLabel>{nameLabel}</FormLabel>
               <FormControl>
                 <Input disabled={isPending} maxLength={maximum} {...field} />
               </FormControl>
@@ -381,7 +383,7 @@ function CreateEntityForm({
             loading={isPending}
             icon={<Plus className='size-4' />}
           >
-            {submitLabel ?? defaultSubmitLabel}
+            {submitLabel}
           </Button>
         </ResponsiveDialogFooter>
       </form>

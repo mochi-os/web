@@ -9,6 +9,7 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import { Plural, Trans } from '@lingui/react/macro'
 import { t } from '@lingui/core/macro'
 import { cn } from '../../lib/utils'
+import { isUnder } from '../../lib/entity-tree'
 import { ConfirmDialog } from '../confirm-dialog'
 import {
   ResponsiveDialog,
@@ -79,7 +80,6 @@ export interface EntityBoardColumnProps<TObject extends EntityObject> {
   options: Record<string, EntityFieldOption[]>
   objectMap: Record<string, TObject>
   allFields?: Record<string, EntityField[]>
-  allObjects?: TObject[]
   statusField?: string
   rowField?: string
   borderField?: string
@@ -108,6 +108,19 @@ export interface EntityBoardColumnProps<TObject extends EntityObject> {
   /** Collapsing is offered only when this and the labels are both passed. */
   onToggleCollapsed?: () => void
   collapseLabels?: EntityBoardCollapseLabels
+  /** The object the page's j/k keys have selected. */
+  selectedObjectId?: string | null
+  /**
+   * How many of the container's objects hold this column's value, whatever
+   * is filtered out or drawn inside a parent elsewhere. Delete is offered
+   * only while none does.
+   */
+  held?: number
+  /**
+   * The other columns a card here may move to from its menu, with no drag:
+   * the keyboard's way, and a touch screen's.
+   */
+  moves?: { id: string; name: string }[]
 }
 
 /** Accessible names for the collapse control, from each app's own catalog. */
@@ -127,7 +140,6 @@ export function EntityBoardColumn<TObject extends EntityObject>({
   options,
   objectMap,
   allFields,
-  allObjects,
   statusField,
   rowField,
   borderField,
@@ -153,6 +165,9 @@ export function EntityBoardColumn<TObject extends EntityObject>({
   collapsedRows,
   onToggleCollapsed,
   collapseLabels,
+  selectedObjectId,
+  moves,
+  held,
 }: EntityBoardColumnProps<TObject>) {
   const [showRenameDialog, setShowRenameDialog] = useState(false)
   const [newName, setNewName] = useState(name)
@@ -164,6 +179,12 @@ export function EntityBoardColumn<TObject extends EntityObject>({
   const totalCount = rows
     ? rows.reduce((sum, r) => sum + r.objects.length, 0)
     : objects.length
+  // Whether the column's value is held by no object at all, which is what
+  // deleting the column asks: the cards drawn here leave out every object
+  // the search, the Watched filter or the view's classes hide, and children
+  // drawn inside parents in other columns. The page's count where it gives
+  // one, else the cards drawn.
+  const unused = (held ?? totalCount) === 0
 
   // Drag state managed via refs + direct DOM manipulation to avoid re-renders
   const columnRef = useRef<HTMLDivElement>(null)
@@ -308,14 +329,8 @@ export function EntityBoardColumn<TObject extends EntityObject>({
         if (!draggedClass || !hr) return true
         return hr[draggedClass]?.includes(parentClass) ?? true
       }
-      const isAncestor = (objId: string, ancestorId: string) => {
-        let cur = om[objId]?.parent
-        while (cur) {
-          if (cur === ancestorId) return true
-          cur = om[cur]?.parent || ''
-        }
-        return false
-      }
+      const isAncestor = (objId: string, ancestorId: string) =>
+        isUnder((id) => om[id]?.parent, objId, ancestorId)
       // Whether a card may take the dragged object as its child
       const accepts = (cardId: string) => {
         const card = om[cardId]
@@ -545,9 +560,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
         object={object}
         fields={fields}
         options={options}
-        objectMap={objectMap}
         allFields={allFields}
-        allObjects={allObjects}
         statusField={statusField}
         rowField={rowField}
         borderField={borderField}
@@ -560,10 +573,14 @@ export function EntityBoardColumn<TObject extends EntityObject>({
         }
         children={childrenByParent?.[object.id] || []}
         childrenByParent={childrenByParent}
-        hierarchy={hierarchy}
         onChildClick={onCardClick}
         onChildDoubleClick={onCardDoubleClick}
         dragPreview={dragPreview}
+        selectedObjectId={selectedObjectId}
+        moves={onDrop && !preview ? moves : undefined}
+        // Into the other column as a drop at its end would put it, keeping
+        // its swimlane.
+        onMove={(columnId) => onDrop?.(object.id, columnId, { place: {} })}
       />
     </div>
   )
@@ -721,7 +738,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
             (preview ||
               onCreateClick ||
               onRenameColumn ||
-              (totalCount === 0 && onDeleteColumn)) && (
+              (unused && onDeleteColumn)) && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
@@ -757,7 +774,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
                       <Trans>Rename</Trans>
                     </DropdownMenuItem>
                   )}
-                  {totalCount === 0 && (onDeleteColumn || preview) && (
+                  {unused && (onDeleteColumn || preview) && (
                     <DropdownMenuItem
                       onClick={
                         preview ? undefined : () => setShowDeleteDialog(true)
@@ -845,7 +862,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
         destructive
         isLoading={isDeleting}
         handleConfirm={async () => {
-          if (totalCount > 0) {
+          if (!unused) {
             setShowDeleteDialog(false)
             return
           }

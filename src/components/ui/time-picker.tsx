@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLingui } from '@lingui/react/macro'
 import { ChevronDown, Clock } from 'lucide-react'
 import { cn } from '../../lib/utils'
+import { isComposing } from '../../lib/composing'
 import { dayPeriods, formatClock, parseClock } from '../../lib/locale-format'
 import { useLocale } from '../../context/locale-provider'
 import { Button } from './button'
@@ -138,7 +139,7 @@ export function TimePicker({
         }}
         onBlur={settle}
         onKeyDown={(key) => {
-          if (key.key === 'Enter') settle()
+          if (key.key === 'Enter' && !isComposing(key)) settle()
         }}
         onChange={(input) => setText(input.target.value)}
       />

@@ -33,6 +33,7 @@ import { GeneralError } from '../../features/errors/general-error'
 import { usePageTitle } from '../../hooks/use-page-title'
 import { getErrorMessage } from '../../lib/handle-server-error'
 import { shellSaveBlob } from '../../lib/shell-bridge'
+import { exportName } from '../../lib/entity-export'
 import { toast } from '../../lib/toast-utils'
 
 /** What the import dialog hands back, whichever half of it produced it. */
@@ -156,7 +157,9 @@ export function EntityDesignPage<
       const blob = new Blob([json], { type: 'application/json' })
       // A bare anchor-click save silently no-ops in the shell's sandboxed
       // iframe; shellSaveBlob hands the blob to the parent shell to save.
-      const filename = `${container.name.toLowerCase().replace(/\s+/g, '-')}-design.json`
+      const filename =
+        [exportName(container.name), 'design'].filter(Boolean).join('-') +
+        '.json'
       if (await shellSaveBlob(blob, filename)) {
         toast.success(labels.downloaded(filename))
       } else {

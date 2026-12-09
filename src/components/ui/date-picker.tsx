@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLingui } from '@lingui/react/macro'
 import { CalendarDays } from 'lucide-react'
 import { cn } from '../../lib/utils'
+import { isComposing } from '../../lib/composing'
 import { parseDate } from '../../lib/locale-format'
 import { useFormat } from '../../hooks/use-format'
 import { useLocale } from '../../context/locale-provider'
@@ -120,7 +121,7 @@ export function DatePicker({
         }}
         onBlur={settle}
         onKeyDown={(key) => {
-          if (key.key === 'Enter') settle()
+          if (key.key === 'Enter' && !isComposing(key)) settle()
         }}
         onChange={(input) => change(input.target.value)}
       />

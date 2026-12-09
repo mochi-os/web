@@ -96,9 +96,17 @@ function trimSlash(path: string): string {
   return path.replace(/\/+$/, '') || '/'
 }
 
-// The browser address of the page in view, from the router: WebKit leaves the
-// shell frame's own address behind as the app navigates.
-function pageAddress(router: AnyRouter): URL {
+// The browser address of the page in view, from the router where there is one:
+// WebKit refuses a shell frame's history changes and leaves the frame's own
+// address at the page it was loaded at, so window.location can name a page the
+// app has since left.
+export function pageAddress(
+  router?: {
+    state: { location: { publicHref: string } }
+    history: { createHref: (href: string) => string }
+  } | null
+): URL {
+  if (!router) return new URL(window.location.href)
   return new URL(
     router.history.createHref(router.state.location.publicHref),
     window.location.href

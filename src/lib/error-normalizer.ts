@@ -3,6 +3,7 @@
 
 import { i18n } from '@lingui/core'
 import { msg } from '@lingui/core/macro'
+import { HttpError } from './http'
 import { Refusal } from './request-path'
 
 type JsonRecord = Record<string, unknown>
@@ -111,6 +112,15 @@ function extractErrorFromPayloadWithSource(payload: unknown): {
 }
 
 /**
+ * The text a response body gives for its failure, read as normalizeError reads
+ * it: the localized message before the code. Undefined for a body without one
+ * (an HTML page from a proxy, an empty answer).
+ */
+export function extractMessage(payload: unknown): string | undefined {
+  return extractErrorFromPayloadWithSource(payload).message
+}
+
+/**
  * Detect an HTML document served where data was expected: a path with no
  * matching action falls through to the SPA catch-all, which answers 200 with
  * index.html. The caller builds the message - this file is imported without
@@ -169,6 +179,13 @@ function transportFailure(error: unknown): boolean {
   return own === 'network error' || own === 'failed to fetch'
 }
 
+// The request client's own message ("Request failed with status code 502",
+// "timeout of 30000ms exceeded") is English for developers: the response body
+// says what failed, and without one the caller's fallback does.
+function clientMessage(error: unknown): boolean {
+  return error instanceof HttpError && !transportFailure(error)
+}
+
 export function normalizeError(
   error: unknown,
   fallback?: string
@@ -185,6 +202,15 @@ export function normalizeError(
       message: asNonEmptyString(fallback) ?? genericErrorMessage(),
       source: 'fallback',
     }
+  }
+
+  // requestHelpers wraps a failed request in an ApiError whose message was
+  // made without the caller's words: read the request's own failure with them.
+  if (isRecord(error) && error.cause instanceof HttpError) {
+    return normalizeError(
+      error.cause,
+      asNonEmptyString(fallback) ?? asNonEmptyString(error.message)
+    )
   }
 
   if (typeof error === 'string') {
@@ -240,7 +266,7 @@ export function normalizeError(
 
     // A transport failure's own message is the client's or the browser's
     // English, said below in the user's language instead.
-    if (!message && !transportFailure(error)) {
+    if (!message && !transportFailure(error) && !clientMessage(error)) {
       const extracted = extractErrorFromPayloadWithSource(error)
       if (extracted.message) {
         message = extracted.message
@@ -252,7 +278,7 @@ export function normalizeError(
 
   if (!message && error instanceof Error) {
     const errorMessage = asNonEmptyString(error.message)
-    if (errorMessage) {
+    if (errorMessage && !clientMessage(error)) {
       if (transportFailure(error)) {
         if (translatable()) {
           message = connectionErrorMessage()

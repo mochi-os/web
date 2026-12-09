@@ -21,7 +21,12 @@ import {
 import { EntityAvatar } from '../entity-avatar'
 import { useFormat } from '../../hooks/use-format'
 import { entityAddress, entityAssets } from '../../lib/entity-endpoints'
-import { MentionTextarea, renderMentions } from '../mention-textarea'
+import { mentionIds } from '../mention-query'
+import {
+  MentionTextarea,
+  renderMentions,
+  type MentionUser,
+} from '../mention-textarea'
 import { ENTITY_LIMIT } from '../../lib/entity-api'
 import { textUnchanged } from '../../lib/change-detection'
 import { CommentBox, useDiscardGuard } from '../comment-composer'
@@ -47,10 +52,19 @@ export interface EntityCommentThreadProps {
   /** Reports how many files this comment has staged while it is the one being
    * replied to, so the list can warn before a switch throws them away. */
   onReplyFilesChange?: (count: number) => void
-  onSubmitReply: (commentId: string, files?: File[]) => void | Promise<void>
+  /** `mentions`: the ids the reply mentions, as CommentBox gives them. */
+  onSubmitReply: (
+    commentId: string,
+    files: File[] | undefined,
+    mentions: string[]
+  ) => void | Promise<void>
   /** Byte progress of the reply upload, when the caller tracks it */
   uploadProgress?: Upload | null
-  onEdit: (commentId: string, content: string) => void
+  /**
+   * `mentions`: the ids of the people picked from the mention list while
+   * editing whose token the text still holds (mentionIds).
+   */
+  onEdit: (commentId: string, content: string, mentions: string[]) => void
   onDelete: (commentId: string) => void
   people?: Person[]
   depth?: number
@@ -83,6 +97,13 @@ export function EntityCommentThread({
   const [collapsed, setCollapsed] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editBody, setEditBody] = useState('')
+  // The people picked from the mention list during this edit.
+  const [editPicked, setEditPicked] = useState<MentionUser[]>([])
+  const startEdit = () => {
+    setEditing(true)
+    setEditBody(comment.content)
+    setEditPicked([])
+  }
   const [deleting, setDeleting] = useState(false)
   // The reply box owns its files and reports their count; the guard here and
   // the one in the list (which arbitrates switching between reply boxes) read
@@ -96,10 +117,10 @@ export function EntityCommentThread({
   // Rejects on failure so the box keeps its files for Retry; the mutation
   // already reported it.
   const handleSubmitReply = useCallback(
-    async (_body: string, files?: File[]) => {
+    async (_body: string, files: File[] | undefined, mentions: string[]) => {
       setIsSubmittingReply(true)
       try {
-        await onSubmitReply(comment.id, files)
+        await onSubmitReply(comment.id, files, mentions)
       } finally {
         setIsSubmittingReply(false)
       }
@@ -140,6 +161,9 @@ export function EntityCommentThread({
   const totalDescendants = getTotalDescendants(comment)
 
   const timestamp = formatTimestamp(comment.created)
+  // A comment the server could not name its author for reads as unknown, as
+  // the activity list does; the author's entity id is no name.
+  const author = comment.name || t`Unknown`
 
   const assets =
     avatars?.get(comment.author) ??
@@ -150,7 +174,7 @@ export function EntityCommentThread({
       src={assetUrl('avatar')}
       styleUrl={assetUrl('style')}
       seed={comment.author}
-      name={comment.name || comment.author}
+      name={comment.name || undefined}
       size='xs'
       className='z-10'
     />
@@ -158,9 +182,7 @@ export function EntityCommentThread({
 
   const collapsedContent = (
     <div className='flex h-5 items-center gap-2 py-0.5 text-xs select-none'>
-      <span className='text-muted-foreground font-medium'>
-        {comment.name || comment.author}
-      </span>
+      <span className='text-muted-foreground font-medium'>{author}</span>
       <span className='text-muted-foreground'>&middot;</span>
       <span className='text-muted-foreground'>{timestamp}</span>
       <button
@@ -191,9 +213,7 @@ export function EntityCommentThread({
           data-comment-header=''
           className='flex h-5 items-center gap-2 text-xs'
         >
-          <span className='text-foreground font-medium'>
-            {comment.name || comment.author}
-          </span>
+          <span className='text-foreground font-medium'>{author}</span>
           <span className='text-muted-foreground'>&middot;</span>
           <span className='text-muted-foreground'>{timestamp}</span>
           {comment.edited > 0 && (
@@ -221,12 +241,7 @@ export function EntityCommentThread({
                     <Trans>Reply</Trans>
                   </DropdownMenuItem>
                   {canEdit && (
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setEditing(true)
-                        setEditBody(comment.content)
-                      }}
-                    >
+                    <DropdownMenuItem onClick={startEdit}>
                       <Pencil className='me-2 size-4' />
                       <Trans>Edit</Trans>
                     </DropdownMenuItem>
@@ -256,6 +271,13 @@ export function EntityCommentThread({
               rows={3}
               autoFocus
               people={people}
+              onMentionSelect={(person) =>
+                setEditPicked((previous) =>
+                  previous.some((other) => other.id === person.id)
+                    ? previous
+                    : [...previous, person]
+                )
+              }
             />
             <div className='flex justify-end gap-2'>
               <Button
@@ -279,7 +301,7 @@ export function EntityCommentThread({
                     setEditing(false)
                     return
                   }
-                  onEdit(comment.id, trimmed)
+                  onEdit(comment.id, trimmed, mentionIds(trimmed, editPicked))
                   setEditing(false)
                 }}
               >
@@ -318,10 +340,7 @@ export function EntityCommentThread({
                 <button
                   type='button'
                   className='text-muted-foreground hover:bg-hover hover:text-foreground inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs transition-colors'
-                  onClick={() => {
-                    setEditing(true)
-                    setEditBody(comment.content)
-                  }}
+                  onClick={startEdit}
                 >
                   <Pencil className='size-3' />
                   <span>
@@ -358,7 +377,7 @@ export function EntityCommentThread({
           onFilesChange={handleReplyFilesChange}
           people={people}
           progress={uploadProgress}
-          placeholder={t`Reply to ${comment.name || comment.author}`}
+          placeholder={comment.name ? t`Reply to ${comment.name}` : t`Reply`}
           autoFocus
         />
       )}

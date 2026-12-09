@@ -70,18 +70,50 @@ function unquote(path: string): string {
   return new TextDecoder().decode(new Uint8Array(bytes))
 }
 
+// A C-quoted path at the start of the text, quotes and escapes included.
+const QUOTED = /^"(?:[^"\\]|\\.)*"/
+
+// The two paths the "diff --git" line names, each bare or C-quoted with its
+// prefix inside the quotes (`"a/x\ny" "b/x\ny"`). A bare pair is split at the
+// first " b/", which a path holding " b/" defeats; the ---/+++ lines are read
+// first for that reason.
+function headerPair(line: string): { oldPath: string; newPath: string } {
+  let first: string
+  let rest: string
+  const quoted = QUOTED.exec(line)
+  if (quoted) {
+    first = unquote(quoted[0])
+    rest = line.slice(quoted[0].length).replace(/^ /, '')
+  } else {
+    const split = line.search(/ "b\/| b\//)
+    if (split === -1) return { oldPath: '', newPath: '' }
+    first = line.slice(0, split)
+    rest = line.slice(split + 1)
+  }
+  const second = QUOTED.exec(rest)
+  const last = second ? unquote(second[0]) : rest
+  const oldPath = first.startsWith('a/') ? first.slice(2) : ''
+  const newPath = last.startsWith('b/') ? last.slice(2) : ''
+  return { oldPath, newPath: newPath || oldPath }
+}
+
+// The lines of a file section before its first hunk: its header. Only these
+// say what happened to the file; a changed line may say anything.
+function sectionHead(lines: string[]): string[] {
+  const hunk = lines.findIndex((l) => l.startsWith('@@'))
+  return lines.slice(0, hunk === -1 ? lines.length : hunk)
+}
+
 // The old and new paths of one file section. The "--- a/x" / "+++ b/y" lines
 // carry them unambiguously, where the header line does not: a path holding
 // " b/" splits the header at the wrong point. A pure rename has no ---/+++
-// lines and names them as "rename from" / "rename to"; the header regex is the
-// last resort. Only lines before the first hunk are read - a removed line that
-// itself begins "-- " would otherwise look like a "---" marker.
+// lines and names them as "rename from" / "rename to"; the header line is the
+// last resort. Only the head is read - a removed line that itself begins "-- "
+// would otherwise look like a "---" marker.
 function headerPaths(
   headerLine: string,
-  lines: string[]
+  head: string[]
 ): { oldPath: string; newPath: string } {
-  const hunk = lines.findIndex((l) => l.startsWith('@@'))
-  const head = lines.slice(0, hunk === -1 ? lines.length : hunk)
   const marker = (line: string, prefix: string) => {
     const value = unquote(line.trim())
     return value.startsWith(prefix) ? value.slice(prefix.length) : value
@@ -103,9 +135,7 @@ function headerPaths(
       newPath: unquote(renameTo.slice(10).trim()),
     }
   }
-  const match = headerLine.match(/^"?a\/(.+?)"? "?b\/(.+?)"?$/)
-  const oldPath = match?.[1] || ''
-  return { oldPath, newPath: match?.[2] || oldPath }
+  return headerPair(headerLine)
 }
 
 // Parse raw unified diff text into structured file sections
@@ -133,17 +163,18 @@ export function parseDiff(raw: string): ParsedDiff {
   for (const section of fileSections) {
     const lines = section.split('\n')
     const headerLine = lines[0] || ''
+    const head = sectionHead(lines)
 
-    const { oldPath, newPath } = headerPaths(headerLine, lines)
+    const { oldPath, newPath } = headerPaths(headerLine, head)
 
-    // Determine status from diff headers
+    // The status from the header's own lines: a changed line, or the
+    // function text git puts on a hunk's @@ line, may hold the same words.
     let status: DiffFile['status'] = 'modified'
-    const headerText = lines.slice(0, 6).join('\n')
-    if (headerText.includes('new file mode')) {
+    if (head.some((l) => l.startsWith('new file mode'))) {
       status = 'added'
-    } else if (headerText.includes('deleted file mode')) {
+    } else if (head.some((l) => l.startsWith('deleted file mode'))) {
       status = 'deleted'
-    } else if (headerText.includes('rename from')) {
+    } else if (head.some((l) => l.startsWith('rename from'))) {
       status = 'renamed'
     }
 

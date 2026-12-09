@@ -81,16 +81,3 @@ export function useUnsetPreferences(endpoint: string) {
     },
   })
 }
-
-export function useResetPreferences(endpoint: string) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async () => {
-      const response = await apiClient.post(endpoint, undefined, NO_TOAST)
-      return response.data
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['user', 'preferences'] })
-    },
-  })
-}

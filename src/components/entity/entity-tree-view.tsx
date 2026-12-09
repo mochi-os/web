@@ -27,6 +27,7 @@ import { treeTableMinWidth } from '../tree-table-width'
 import { useShellStorage } from '../../hooks/use-shell-storage'
 import { useProgressive } from '../../hooks/use-progressive'
 import { sortEntityObjects, compareEntityObjects } from '../../lib/entity-sort'
+import { entityDrawnParents, isUnder } from '../../lib/entity-tree'
 import { entityListPlace } from './entity-board-drop'
 import type {
   EntityDesign,
@@ -50,8 +51,11 @@ export interface EntityTreeViewProps<TObject extends EntityObject> {
    */
   prefix?: string
   objects: TObject[]
-  peopleMap: Record<string, string>
+  /** Names by entity id; empty while loading, absent where none will come. */
+  peopleMap?: Record<string, string>
   viewFields?: string
+  /** The list's own columns to draw, as EntityView.show: 'class', 'id'. */
+  viewShow?: string
   viewClasses?: string[]
   /** Enumerated field to group list rows into sections (e.g. status). */
   statusField?: string
@@ -66,11 +70,16 @@ export interface EntityTreeViewProps<TObject extends EntityObject> {
    * top level, and none when the rows drawn there have more than one parent.
    */
   onReorder?: (objectId: string, place: EntityPlace, scope?: string) => void
-  /** Move object to the end of another status section. */
+  /**
+   * Move an object into another section, giving it that section's value of
+   * `statusFieldId`: at `place` among the rows holding it, or where the
+   * server puts it with none (a drop on the section's heading, its menu).
+   */
   onMoveObject?: (
     objectId: string,
     statusFieldId: string,
-    newStatus: string
+    newStatus: string,
+    place?: EntityPlace
   ) => void
   selectedObjectId?: string | null
   onCreateClick?: () => void
@@ -89,17 +98,13 @@ function buildTree<TObject extends EntityObject>(
   objects: TObject[],
   sort?: EntitySortState | null
 ): EntityTreeNode<TObject>[] {
-  const objectMap = new Map<string, TObject>()
   const childrenMap = new Map<string, TObject[]>()
 
-  // Index all objects
+  // Group by parent, promoting to root an object whose parent is not in the
+  // set, or whose parents lead back to it
+  const drawn = entityDrawnParents(objects)
   for (const obj of objects) {
-    objectMap.set(obj.id, obj)
-  }
-
-  // Group by parent, promoting to root if parent is not in the set
-  for (const obj of objects) {
-    const parentId = obj.parent && objectMap.has(obj.parent) ? obj.parent : ''
+    const parentId = drawn.get(obj.id) ?? ''
     if (!childrenMap.has(parentId)) {
       childrenMap.set(parentId, [])
     }
@@ -217,17 +222,31 @@ function mergeGroupOptions(
   return [...seen.values()].sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0))
 }
 
-function optionLabelForObject(
+// The option of an object's own class that its value names.
+function optionForObject(
   obj: EntityObject,
   groupField: string,
   design: EntityDesign
-): { name: string; colour?: string } {
+): EntityFieldOption | undefined {
   const value = obj.values[groupField]
-  if (!value) return { name: '' }
-  const opt = design.options[obj.class]?.[groupField]?.find(
-    (o) => o.id === value
-  )
-  return opt ? { name: opt.name, colour: opt.colour } : { name: value }
+  if (!value) return undefined
+  return design.options[obj.class]?.[groupField]?.find((o) => o.id === value)
+}
+
+// The value a row is grouped by: its own where an option names it, and none
+// where no option does (one since deleted, or not yet loaded). The board files
+// such a row under "[not set]" and its cell draws it empty, so it is drawn in
+// that section too, never in one headed by the stored id.
+function groupValue(
+  obj: EntityObject,
+  groupField: string,
+  groupOptions: EntityFieldOption[],
+  design: EntityDesign
+): string {
+  const value = obj.values[groupField] || ''
+  if (!value) return ''
+  if (groupOptions.some((o) => o.id === value)) return value
+  return optionForObject(obj, groupField, design) ? value : ''
 }
 
 function buildStatusGroups<TObject extends EntityObject>(
@@ -244,7 +263,8 @@ function buildStatusGroups<TObject extends EntityObject>(
   buckets.set(UNGROUPED_STATUS, [])
 
   for (const obj of objects) {
-    const value = obj.values[groupField] || UNGROUPED_STATUS
+    const value =
+      groupValue(obj, groupField, groupOptions, design) || UNGROUPED_STATUS
     if (!buckets.has(value)) buckets.set(value, [])
     buckets.get(value)!.push(obj)
   }
@@ -261,25 +281,26 @@ function buildStatusGroups<TObject extends EntityObject>(
 
   const unassigned = buckets.get(UNGROUPED_STATUS) || []
   if (unassigned.length > 0) {
-    const sample = optionLabelForObject(unassigned[0], groupField, design)
     groups.push({
       id: UNGROUPED_STATUS,
-      name: sample.name || noStatusLabel,
-      colour: sample.colour,
+      name: noStatusLabel,
       objects: unassigned,
     })
   }
 
-  // Values outside the known option set
+  // Values an option of the row's own class names, outside the options of
+  // the classes grouped: every row here has one (groupValue).
   for (const [id, objs] of buckets) {
     if (id === UNGROUPED_STATUS || groupOptions.some((o) => o.id === id))
       continue
     if (objs.length === 0) continue
-    const sample = optionLabelForObject(objs[0], groupField, design)
+    const option = objs
+      .map((obj) => optionForObject(obj, groupField, design))
+      .find((found) => found !== undefined)
     groups.push({
       id,
-      name: sample.name || id,
-      colour: sample.colour,
+      name: option?.name ?? noStatusLabel,
+      colour: option?.colour,
       objects: objs,
     })
   }
@@ -301,6 +322,7 @@ export function EntityTreeView<TObject extends EntityObject>({
   objects,
   peopleMap,
   viewFields,
+  viewShow,
   viewClasses,
   statusField,
   borderField,
@@ -359,10 +381,13 @@ export function EntityTreeView<TObject extends EntityObject>({
     () => viewFields?.split(',').filter(Boolean) || [],
     [viewFields]
   )
-  const showClass = viewFieldsList.includes('class')
+  // The list's own columns, stored apart from the fields: a field whose id is
+  // "class" or "id" is a field, never a switch for these.
+  const showList = viewShow?.split(',') ?? []
+  const showClass = showList.includes('class')
   // No prefix means the app does not issue readable ids, so there is nothing
-  // to put in the column even when a view lists it.
-  const showId = prefix !== undefined && viewFieldsList.includes('id')
+  // to put in the column even when a view asks for it.
+  const showId = prefix !== undefined && showList.includes('id')
   const visibleFields = useMemo(() => {
     const fieldMap = new Map(fields.map((f) => [f.id, f]))
     return viewFieldsList
@@ -422,12 +447,13 @@ export function EntityTreeView<TObject extends EntityObject>({
 
   // The section a row is drawn in while the list is grouped, one for each
   // value of the field and one for none; the same for every row when it is
-  // not. A row is reordered only beside another of its own section: beside
-  // one in another, the drop would show it there while it keeps its value.
+  // not. A row dropped beside a row of another section moves there: it takes
+  // that section's value, placed where the line showed it.
   const grouped = statusGroups.length > 0
   const sectionOf = useCallback(
-    (object: EntityObject) => (grouped ? object.values[groupField] || '' : ''),
-    [grouped, groupField]
+    (object: EntityObject) =>
+      grouped ? groupValue(object, groupField, groupOptions, design) : '',
+    [grouped, groupField, groupOptions, design]
   )
 
   const tableColSpan =
@@ -465,6 +491,15 @@ export function EntityTreeView<TObject extends EntityObject>({
 
       const parent = objectMap[parentId]
       if (!parent) return false
+
+      // Never onto itself or a row beneath it, which would make the row its
+      // own ancestor: the server refuses that move.
+      if (
+        parentId === childId ||
+        isUnder((id) => objectMap[id]?.parent, parentId, childId)
+      ) {
+        return false
+      }
 
       // Check if parent's class is allowed
       return allowedParents.includes(parent.class)
@@ -561,11 +596,10 @@ export function EntityTreeView<TObject extends EntityObject>({
       const draggedObj = objectMap[dragged]
       if (!draggedObj) return
       const statusValue = sectionId === UNGROUPED_STATUS ? '' : sectionId
-      const currentStatus = draggedObj.values[groupField] || ''
-      if (currentStatus === statusValue) return
+      if (sectionOf(draggedObj) === statusValue) return
       onMoveObject(dragged, groupField, statusValue)
     },
-    [onMoveObject, groupField, objectMap]
+    [onMoveObject, groupField, objectMap, sectionOf]
   )
 
   const handleDragStart = useCallback((objectId: string) => {
@@ -595,9 +629,11 @@ export function EntityTreeView<TObject extends EntityObject>({
         const draggedObj = objectMap[draggedId]
         const targetObj = objectMap[objectId]
         if (!draggedObj || !targetObj) return
-        // Only allow reordering within same parent level and section
-        if (draggedObj.parent !== targetObj.parent) return
-        if (sectionOf(draggedObj) !== sectionOf(targetObj)) return
+        // Beside a row of its own section only among its parent's children;
+        // beside one of another section, a move there, where one is offered.
+        if (sectionOf(draggedObj) !== sectionOf(targetObj)) {
+          if (!onMoveObject || !groupField) return
+        } else if (draggedObj.parent !== targetObj.parent) return
       }
 
       dragTargetRef.current.overId = objectId
@@ -607,7 +643,15 @@ export function EntityTreeView<TObject extends EntityObject>({
       setDragOverId(objectId)
       setDropPosition(position)
     },
-    [draggedId, isReparentAllowed, canReorder, objectMap, sectionOf]
+    [
+      draggedId,
+      isReparentAllowed,
+      canReorder,
+      objectMap,
+      sectionOf,
+      onMoveObject,
+      groupField,
+    ]
   )
 
   const handleSectionDragOver = useCallback(
@@ -748,6 +792,27 @@ export function EntityTreeView<TObject extends EntityObject>({
         if (
           targetObj &&
           draggedObj &&
+          onMoveObject &&
+          groupField &&
+          sectionOf(targetObj) !== sectionOf(draggedObj)
+        ) {
+          // Into the other section, between the rows the line was drawn
+          // between: the section's value, and the place among the rows
+          // holding it, which is where the server takes the neighbours from.
+          const section = sectionOf(targetObj)
+          const rows = sortEntityObjects(
+            objects.filter((object) => sectionOf(object) === section),
+            sort
+          ).map((object) => object.id)
+          onMoveObject(
+            dragged,
+            groupField,
+            section,
+            entityListPlace(rows, dragged, over, position, sort)
+          )
+        } else if (
+          targetObj &&
+          draggedObj &&
           targetObj.parent === draggedObj.parent &&
           sectionOf(targetObj) === sectionOf(draggedObj)
         ) {
@@ -783,6 +848,7 @@ export function EntityTreeView<TObject extends EntityObject>({
     onReparent,
     onReorder,
     onMoveObject,
+    groupField,
     moveToSection,
     isReparentAllowed,
     canReorder,
@@ -808,6 +874,7 @@ export function EntityTreeView<TObject extends EntityObject>({
     handleDragStart,
     handleDragOver,
     handleDragEnd,
+    moveToSection,
     objectMap,
   })
   useLayoutEffect(() => {
@@ -817,6 +884,7 @@ export function EntityTreeView<TObject extends EntityObject>({
       handleDragStart,
       handleDragOver,
       handleDragEnd,
+      moveToSection,
       objectMap,
     }
   })
@@ -838,6 +906,21 @@ export function EntityTreeView<TObject extends EntityObject>({
     []
   )
   const rowDragEnd = useCallback(() => latest.current.handleDragEnd(), [])
+  const rowMove = useCallback(
+    (objectId: string, sectionId: string) =>
+      latest.current.moveToSection(objectId, sectionId),
+    []
+  )
+
+  // The sections a row may be moved to from its menu, with no drag: the
+  // keyboard's way, and a touch screen's. Each row leaves out its own.
+  const sectionMoves = useMemo(
+    () =>
+      grouped && onMoveObject
+        ? statusGroups.map((group) => ({ id: group.id, name: group.name }))
+        : undefined,
+    [grouped, onMoveObject, statusGroups]
+  )
 
   // The rows in drawing order: each open section's in turn, or the tree's.
   // They are drawn a hundred at first and the rest as the browser is idle
@@ -863,9 +946,10 @@ export function EntityTreeView<TObject extends EntityObject>({
       const canReorderHere =
         canReorder &&
         draggedObj &&
-        draggedObj.parent === node.object.parent &&
-        sectionOf(draggedObj) === sectionOf(node.object) &&
-        draggedId !== node.object.id
+        draggedId !== node.object.id &&
+        (sectionOf(draggedObj) === sectionOf(node.object)
+          ? draggedObj.parent === node.object.parent
+          : !!onMoveObject && !!groupField)
 
       return (
         <TreeRow
@@ -915,6 +999,11 @@ export function EntityTreeView<TObject extends EntityObject>({
           onDragStart={preview ? ignore : rowDragStart}
           onDragOver={preview ? ignore : rowDragOver}
           onDragEnd={preview ? ignore : rowDragEnd}
+          moves={preview ? undefined : sectionMoves}
+          section={
+            grouped ? sectionOf(node.object) || UNGROUPED_STATUS : undefined
+          }
+          onMove={rowMove}
         />
       )
     })
@@ -970,6 +1059,8 @@ export function EntityTreeView<TObject extends EntityObject>({
           fields={rowFields}
           showClass={showClass}
           showId={showId}
+          classLabel={t`Class`}
+          idLabel={t`ID`}
           titleFieldId={headerTitleFieldId}
         />
         <tbody>

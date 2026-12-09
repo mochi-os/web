@@ -9,6 +9,14 @@ import { useEffect, useCallback } from 'react'
 const ACTIVATES_ON_ENTER =
   "button, a[href], select, summary, [role='button'], [role='link'], [role='menuitem'], [role='option'], [role='tab'], [role='switch'], [role='checkbox']"
 
+// What owns the keyboard while focus is inside it: a dialog or panel, a menu,
+// a select's list or its trigger. Radix selects and menus take letters and
+// digits for type-ahead without claiming the key, so a page shortcut would
+// fire as well: "c" in a select of the item panel closed the panel and
+// opened the new-item form.
+const OWNS_KEYS =
+  "[role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox'], [role='combobox']"
+
 interface KeyboardShortcutsOptions {
   onCreateNew?: () => void
   onFocusSearch?: () => void
@@ -56,8 +64,10 @@ export function useKeyboardShortcuts({
       // Ctrl/Cmd+K is taken in the capture phase by handleCtrlK below, which
       // stops propagation, so it never reaches this handler.
 
-      // Don't handle other shortcuts in inputs
+      // Don't handle other shortcuts in inputs, nor where a dialog, a menu or
+      // a select has the keys
       if (isInput) return
+      if (target.closest?.(OWNS_KEYS)) return
 
       // A key a focused control has already handled, an arrow moving through
       // an open select's options, is not also a shortcut.

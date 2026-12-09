@@ -56,6 +56,7 @@ import {
   entityAttachmentsQuery,
   entityCommentsQuery,
   entityObjectsQuery,
+  entityPeopleNames,
   entityPeopleQuery,
 } from './entity-queries'
 import {
@@ -324,6 +325,12 @@ export function EntityObjectDetailPanel<
     entityObjectsQuery(api.listObjects, containerId)
   )
   const objectsData = objectListData?.objects
+  // Everyone a person field may name: the members, and the names the item
+  // list carries for anyone else.
+  const names = useMemo(
+    () => entityPeopleNames(peopleData, objectListData),
+    [peopleData, objectListData]
+  )
 
   // Edits show in the panel and on the list behind it at once, and go back if
   // refused. Each patches only what its onSuccess refetches.
@@ -784,24 +791,20 @@ export function EntityObjectDetailPanel<
                 className='max-w-2xl space-y-6'
               >
                 {titleField && (
-                  <div className='grid grid-cols-[120px_1fr] gap-4 items-start'>
-                    <label className='text-sm font-medium text-muted-foreground pt-2'>
-                      {titleField.name}
-                    </label>
-                    <EntityFieldEditor
-                      field={titleField}
-                      value={data.values[titleField.id] || ''}
-                      options={classOptions[titleField.id] || []}
-                      onChange={(value) =>
-                        handleFieldChange(titleField.id, value)
-                      }
-                      readOnly={!canWrite(access)}
-                      hideLabel
-                      localPeople={peopleData}
-                      searchUsers={searchUsers}
-                      personAsset={personAsset}
-                    />
-                  </div>
+                  <EntityFieldEditor
+                    field={titleField}
+                    value={data.values[titleField.id] || ''}
+                    options={classOptions[titleField.id] || []}
+                    onChange={(value) =>
+                      handleFieldChange(titleField.id, value)
+                    }
+                    readOnly={!canWrite(access)}
+                    layout='row'
+                    names={names}
+                    localPeople={peopleData}
+                    searchUsers={searchUsers}
+                    personAsset={personAsset}
+                  />
                 )}
 
                 {(validParentOptions.length > 0 || currentParent) && (
@@ -854,25 +857,19 @@ export function EntityObjectDetailPanel<
                 {classFields
                   .filter((f) => f.id !== cls?.title)
                   .map((field) => (
-                    <div
+                    <EntityFieldEditor
                       key={field.id}
-                      className='grid grid-cols-[120px_1fr] gap-4 items-start'
-                    >
-                      <label className='text-sm font-medium text-muted-foreground pt-2'>
-                        {field.name}
-                      </label>
-                      <EntityFieldEditor
-                        field={field}
-                        value={data.values[field.id] || ''}
-                        options={classOptions[field.id] || []}
-                        onChange={(value) => handleFieldChange(field.id, value)}
-                        readOnly={!canWrite(access)}
-                        hideLabel
-                        localPeople={peopleData}
-                        searchUsers={searchUsers}
-                        personAsset={personAsset}
-                      />
-                    </div>
+                      field={field}
+                      value={data.values[field.id] || ''}
+                      options={classOptions[field.id] || []}
+                      onChange={(value) => handleFieldChange(field.id, value)}
+                      readOnly={!canWrite(access)}
+                      layout='row'
+                      names={names}
+                      localPeople={peopleData}
+                      searchUsers={searchUsers}
+                      personAsset={personAsset}
+                    />
                   ))}
 
                 <EntityObjectAttachments

@@ -31,7 +31,7 @@ function dialog(open: boolean, onOpenChange: (open: boolean) => void) {
         open={open}
         onOpenChange={onOpenChange}
         title='Create wiki'
-        entityLabel='wiki'
+        submitLabel='Create wiki'
         onSubmit={vi.fn()}
         hideTrigger
       />

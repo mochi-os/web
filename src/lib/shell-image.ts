@@ -112,6 +112,25 @@ function release(url: string, entry: Entry) {
   }, LINGER)
 }
 
+/**
+ * Fetches an image ahead of an element that may show it soon, such as the
+ * neighbours of the picture a viewer shows. Through the shell it takes the
+ * entry the element's useAssetImage will use, held for the linger; a page
+ * loading its images itself warms the browser's cache with a plain load. In
+ * the shell's frame an image the shell does not carry is left alone: the
+ * frame's opaque origin keeps nothing a load would fetch.
+ */
+export function preloadAssetImage(src: string): void {
+  const url = carriedImage(src)
+  if (url) {
+    release(url, acquire(url))
+    return
+  }
+  if (isInShell() || typeof Image === 'undefined') return
+  const element = new Image()
+  element.src = src
+}
+
 export type AssetImageState = {
   /** What the <img> shows: undefined while the shell fetches it. */
   src: string | undefined

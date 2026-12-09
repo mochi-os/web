@@ -35,6 +35,19 @@ afterEach(() => {
   window.history.replaceState({}, '', '/')
 })
 
+// Without a picture the avatar draws initials: whole characters, so a name
+// that starts outside the basic plane never shows half of a surrogate pair.
+describe('EntityAvatar initials', () => {
+  it('draws whole first characters and passes over a leading emoji', () => {
+    const { rerender } = render(wrap(<EntityAvatar name='𠮷野 太郎' />))
+    expect(screen.getByRole('img')).toHaveTextContent(/^𠮷太$/)
+    rerender(wrap(<EntityAvatar name='🌸 Sakura' />))
+    expect(screen.getByRole('img')).toHaveTextContent(/^S$/)
+    rerender(wrap(<EntityAvatar name={'ann　lee'} />))
+    expect(screen.getByRole('img')).toHaveTextContent(/^AL$/)
+  })
+})
+
 // The accent ring is fetched from a style URL on the CALLING app. There is
 // deliberately no fallback to /<fingerprint>/-/style on the people app: from
 // the shell's sandboxed iframe that cross-app request carries no cookies and

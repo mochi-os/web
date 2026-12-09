@@ -57,6 +57,78 @@ describe('EntityBoardContainer', () => {
     expect(screen.queryByText('No status')).toBeNull()
   })
 
+  // The page draws only what its search and filters let through, and nests
+  // children inside parents: a column drawing no card offered Delete while
+  // objects still held its value, and the server took the option from under
+  // them.
+  it('offers to delete a column only while no object holds its value', async () => {
+    const board = (counts: Record<string, number>) => (
+      <EntityBoardContainer
+        design={createMockEntityDesign()}
+        containerId='c1'
+        fallbackTitle={(object) => object.id}
+        objects={[
+          createMockEntityObject({ id: 'a', values: { title: 'A', status: 'todo' } }),
+        ]}
+        statusField='status'
+        onDeleteColumn={vi.fn(async () => {})}
+        columnCounts={counts}
+      />
+    )
+    // The Done column's own menu, found from its name up to the column.
+    const menu = async () => {
+      let column: HTMLElement | null = await screen.findByText('Done')
+      while (column && !column.className.includes('w-72')) {
+        column = column.parentElement
+      }
+      return column?.querySelector(
+        'button[data-column-menu]'
+      ) as HTMLElement | null
+    }
+    const { rerender } = render(board({ todo: 1, done: 2 }))
+    // The Done column draws no card, but two objects hold its value.
+    expect(await menu()).toBeNull()
+    rerender(board({ todo: 1 }))
+    const trigger = await menu()
+    expect(trigger).not.toBeNull()
+    fireEvent.pointerDown(
+      trigger as HTMLElement,
+      new MouseEvent('pointerdown', { bubbles: true, button: 0 })
+    )
+    expect(
+      await screen.findByRole('menuitem', { name: 'Delete' })
+    ).toBeInTheDocument()
+  })
+
+  // Two objects that name each other as parent (an import or a sync can
+  // deliver them) were each "nested", neither drawn, and everything under
+  // them vanished; a drag over the board walked their parents for ever.
+  it('draws objects whose parents form a cycle, and what sits under them', async () => {
+    const objects = [
+      createMockEntityObject({ id: 'a', parent: 'b', values: { title: 'Alpha', status: 'todo' } }),
+      createMockEntityObject({ id: 'b', parent: 'a', values: { title: 'Beta', status: 'todo' } }),
+      createMockEntityObject({ id: 'c', parent: 'a', values: { title: 'Gamma', status: 'todo' } }),
+    ]
+    render(
+      <EntityBoardContainer
+        design={createMockEntityDesign()}
+        containerId='c1'
+        fallbackTitle={(object) => object.id}
+        objects={objects}
+        statusField='status'
+      />
+    )
+    const drawn = (id: string) =>
+      document.querySelector(`[data-card-id="${id}"]`) as HTMLElement | null
+    await screen.findByText('To Do')
+    expect(drawn('a')).toBeTruthy()
+    expect(drawn('b')).toBeTruthy()
+    expect(drawn('c')).toBeTruthy()
+    const card = drawn('a') as HTMLElement
+    place(card, 0, 40)
+    dragAt('dragOver', card, 20, 'b', 'task')
+  })
+
   it('names that column "[not set]" in swimlanes too', async () => {
     const objects = [
       createMockEntityObject({

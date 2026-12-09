@@ -16,6 +16,7 @@ import {
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { ENTITY_LIMIT } from '../../lib/entity-api'
+import { isComposing } from '../../lib/composing'
 import { Label } from '../ui/label'
 import {
   DropdownMenu,
@@ -77,10 +78,19 @@ export function EntityOptionDialog({
     }
   }, [open, option])
 
+  // While Add is out: a second click or Enter would add a second option.
+  const [pending, setPending] = useState(false)
+
   const handleAdd = async () => {
-    if (name.trim() && onAdd) {
+    if (pending || !name.trim() || !onAdd) return
+    setPending(true)
+    try {
       await onAdd(name.trim(), colour)
       onOpenChange(false)
+    } catch {
+      // The caller has said what failed; the form stays for another try.
+    } finally {
+      setPending(false)
     }
   }
 
@@ -136,7 +146,7 @@ export function EntityOptionDialog({
               maxLength={ENTITY_LIMIT.name}
               autoFocus
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && name.trim()) {
+                if (e.key === 'Enter' && !isComposing(e) && name.trim()) {
                   e.preventDefault()
                   if (isEdit) {
                     handleSave()
@@ -196,8 +206,9 @@ export function EntityOptionDialog({
                 type='button'
                 onClick={() => void handleAdd()}
                 disabled={!name.trim()}
+                loading={pending}
+                icon={<Plus className='size-4' />}
               >
-                <Plus className='size-4' />
                 <Trans>Add option</Trans>
               </Button>
             </>

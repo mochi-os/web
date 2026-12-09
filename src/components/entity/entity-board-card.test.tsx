@@ -6,6 +6,7 @@ import { i18n } from '@lingui/core'
 import {
   render,
   screen,
+  fireEvent,
   createMockEntityField,
   createMockEntityObject,
 } from './entity-test-utils'
@@ -42,6 +43,71 @@ describe('EntityBoardCard', () => {
     expect(screen.queryByText(person)).toBeNull()
     rerender(card({ reader: 'Reader', [person]: 'Ada' }))
     expect(screen.getByText('Ada')).toBeInTheDocument()
+  })
+
+  // The design preview passes no names at all: its cards drew a pulsing
+  // skeleton for as long as the editor was open.
+  it('reads a person as unknown where no names will ever come', () => {
+    const person = 'p'.repeat(50)
+    const { container } = render(
+      <EntityBoardCard
+        object={createMockEntityObject({
+          values: { title: 'Deal', reviewer: person },
+        })}
+        fields={[
+          createMockEntityField({ id: 'title', name: 'Title', card: 1 }),
+          createMockEntityField({
+            id: 'reviewer',
+            name: 'Reviewer',
+            fieldtype: 'user',
+            card: 1,
+          }),
+        ]}
+        options={{}}
+        fallbackTitle={() => 'Untitled'}
+      />
+    )
+    expect(screen.getByText('Unknown')).toBeInTheDocument()
+    expect(container.querySelector('[data-slot="skeleton"]')).toBeNull()
+  })
+
+  // A date field holds a calendar day: read as midnight on the device and
+  // written in the user's zone it showed the day before; a value that is no
+  // day threw in render and replaced the whole board.
+  it('shows a date field as its stored day, and text that is no day as it is', () => {
+    const zone = process.env.TZ
+    process.env.TZ = 'Asia/Tokyo'
+    try {
+      render(
+        <EntityBoardCard
+          object={createMockEntityObject({
+            values: { title: 'Deal', due: '2026-11-17', broken: 'soon' },
+          })}
+          fields={[
+            createMockEntityField({ id: 'title', name: 'Title', card: 1 }),
+            createMockEntityField({
+              id: 'due',
+              name: 'Due',
+              fieldtype: 'date',
+              card: 1,
+            }),
+            createMockEntityField({
+              id: 'broken',
+              name: 'Broken',
+              fieldtype: 'date',
+              card: 1,
+            }),
+          ]}
+          options={{}}
+          fallbackTitle={() => 'Untitled'}
+        />
+      )
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+    expect(screen.getByText('2026-11-17')).toBeInTheDocument()
+    expect(screen.getByText('soon')).toBeInTheDocument()
   })
 
   it('formats a number field for the locale', () => {
@@ -132,5 +198,63 @@ describe('EntityBoardCard', () => {
     )
     expect(screen.getByText('PLURAL(1)')).toBeInTheDocument()
     spy.mockRestore()
+  })
+
+  // A card was a div with a click handler: Tab never stopped on it, a screen
+  // reader heard no control, and only a drag moved it to another column.
+  it('is a control named by its title, opened by Enter, and moved from its menu', async () => {
+    const onClick = vi.fn()
+    const onMove = vi.fn()
+    render(
+      <EntityBoardCard
+        object={createMockEntityObject({ values: { title: 'Deal' } })}
+        fields={[
+          createMockEntityField({ id: 'title', name: 'Title', card: 1 }),
+        ]}
+        options={{}}
+        fallbackTitle={() => 'Deal'}
+        onClick={onClick}
+        moves={[
+          { id: 'won', name: 'Won' },
+          { id: '', name: '[not set]' },
+        ]}
+        onMove={onMove}
+      />
+    )
+    const card = screen.getByRole('button', { name: 'Deal' })
+    expect(card).toHaveAttribute('tabindex', '0')
+    fireEvent.keyDown(card, { key: 'Enter' })
+    fireEvent.keyDown(card, { key: ' ' })
+    expect(onClick).toHaveBeenCalledTimes(2)
+
+    fireEvent.pointerDown(
+      screen.getByRole('button', { name: 'More actions' }),
+      new MouseEvent('pointerdown', { bubbles: true, button: 0 })
+    )
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Won' }))
+    expect(onMove).toHaveBeenCalledWith('won')
+    expect(onClick).toHaveBeenCalledTimes(2)
+  })
+
+  // A count that recursed through children named in a cycle overflowed the
+  // stack and froze the tab.
+  it('counts each nested child once where their parents form a cycle', () => {
+    const parent = createMockEntityObject({ id: 'p' })
+    const kid = createMockEntityObject({ id: 'k', parent: 'p' })
+    const back = createMockEntityObject({ id: 'p', parent: 'k' })
+    render(
+      <EntityBoardCard
+        object={parent}
+        fields={[
+          createMockEntityField({ id: 'title', name: 'Title', card: 1 }),
+        ]}
+        options={{}}
+        fallbackTitle={() => 'Untitled'}
+        depth={3}
+        children={[kid]}
+        childrenByParent={{ p: [kid], k: [back] }}
+      />
+    )
+    expect(screen.getByText('+1 nested')).toBeInTheDocument()
   })
 })

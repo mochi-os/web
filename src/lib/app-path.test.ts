@@ -146,6 +146,33 @@ describe('entity path translation', () => {
     )
   })
 
+  it('rewrites only addresses on this site on a domain route', () => {
+    metas({ 'mochi:domain': '/' })
+    expect(normalizeEntityUrl(`/feeds/${FINGERPRINT}/-/avatar?v=2#top`)).toBe(
+      '/-/avatar?v=2#top'
+    )
+    expect(
+      normalizeEntityUrl(
+        `${window.location.origin}/feeds/${FINGERPRINT}/-/avatar?v=2`
+      )
+    ).toBe('/-/avatar?v=2')
+    for (const outside of [
+      'https://other.example/x/-/anything?y=',
+      'https://gitlab.example/uploads/-/system/user/avatar/1/a.png',
+      '//other.example/people/abc/-/avatar',
+      'data:image/png;base64,AAAA/-/AA',
+    ]) {
+      expect(normalizeEntityUrl(outside)).toBe(outside)
+    }
+    metas({ 'mochi:domain': '/feed/' })
+    expect(normalizeEntityUrl(`/feeds/${FINGERPRINT}/-/avatar`)).toBe(
+      '/feed/-/avatar'
+    )
+    expect(normalizeEntityUrl('https://other.example/x/-/y')).toBe(
+      'https://other.example/x/-/y'
+    )
+  })
+
   it('round-trips every browser path', () => {
     for (const path of ['/feed/', '/feed/' + POST, '/feed/settings']) {
       const router = entityRouterPath(path, '/feed/', FINGERPRINT)
@@ -187,6 +214,7 @@ describe('getDomainEntity', () => {
   it("takes the entity from the shell's init in the frame", () => {
     metas({})
     shell.init = {
+      inShell: true,
       token: '',
       domain: {
         method: 'entity',
@@ -201,6 +229,7 @@ describe('getDomainEntity', () => {
   it("names nothing for the shell's app route", () => {
     metas({})
     shell.init = {
+      inShell: true,
       token: '',
       domain: { method: 'app', entity: '', fingerprint: '', class: '' },
     }

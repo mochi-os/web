@@ -1,2 +1,5 @@
 # Written by pnpm in its own format; see .github/workflows/library-checks.yml.
 pnpm-lock.yaml
+# Written by claude/scripts/timezone-map.py, which owns their layout.
+src/data/timezones.json
+src/data/timezone-names.json

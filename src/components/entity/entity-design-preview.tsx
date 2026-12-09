@@ -53,7 +53,11 @@ export function EntityDesignPreview<TObject extends EntityObject>({
     if (match) setSelectedViewId(match.id)
   }, [selectedClassId, design.views])
 
-  const selectedView = design.views.find((v) => v.id === selectedViewId)
+  // The view chosen, or the first while that one is gone: deleted in the
+  // editor beside the preview, or replaced by an imported design. "No views"
+  // only where the design has none.
+  const selectedView =
+    design.views.find((v) => v.id === selectedViewId) ?? design.views[0]
 
   // Filter objects to the view's classes (or show all if view has no class filter)
   const viewClasses = useMemo(() => selectedView?.classes || [], [selectedView])
@@ -74,7 +78,7 @@ export function EntityDesignPreview<TObject extends EntityObject>({
           <ViewTabs
             variant='pill'
             views={design.views}
-            activeViewId={selectedViewId || ''}
+            activeViewId={selectedView?.id || ''}
             onViewChange={setSelectedViewId}
           />
         </div>
@@ -105,8 +109,8 @@ export function EntityDesignPreview<TObject extends EntityObject>({
               storagePrefix={storagePrefix}
               prefix={prefix}
               objects={classObjects}
-              peopleMap={{}}
               viewFields={selectedView.fields}
+              viewShow={selectedView.show}
               viewClasses={selectedView.classes}
               statusField={selectedView.columns}
               borderField={selectedView.border || undefined}

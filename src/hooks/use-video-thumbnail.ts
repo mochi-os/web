@@ -89,6 +89,11 @@ export function useVideoThumbnailCached(
     setState({ url: null, loading: true, error: false, duration: null })
 
     const video = document.createElement('video')
+    // A CORS load: inside the shell's sandboxed frame the page's origin is
+    // opaque, so a plain load of the server's own video taints the canvas and
+    // toDataURL throws. The server allows any origin, and the address carries
+    // the token, so no cookie is needed.
+    video.crossOrigin = 'anonymous'
     video.preload = 'metadata'
     video.muted = true
     video.playsInline = true
@@ -147,11 +152,8 @@ export function useVideoThumbnailCached(
     video.addEventListener('seeked', handleSeeked)
     video.addEventListener('error', handleError)
 
-    // Ensure absolute URL for video element
-    const absoluteUrl = videoUrl.startsWith('http')
-      ? videoUrl
-      : `${window.location.origin}${videoUrl.startsWith('/') ? '' : '/'}${videoUrl}`
-    video.src = absoluteUrl
+    // A relative address is the page's, as an <img> beside it reads it.
+    video.src = new URL(videoUrl, document.baseURI).href
 
     return () => {
       cancelled = true

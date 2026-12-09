@@ -7,7 +7,13 @@ import { addableProviders } from './account-add'
 import type { Provider } from './types'
 
 const provider = (type: string, capabilities: string[], flow = 'form') =>
-  ({ type, capabilities, flow, fields: [], verify: false }) as unknown as Provider
+  ({
+    type,
+    capabilities,
+    flow,
+    fields: [],
+    verify: false,
+  }) as unknown as Provider
 
 describe('addableProviders', () => {
   const providers = [

@@ -165,6 +165,7 @@ describe('TimeGrid dragging with a mouse', () => {
       key: 'e1',
       start: at('2026-09-22', 570),
       finish: at('2026-09-22', 630),
+      reading: { day: '2026-09-22', minutes: 570 },
       copy: false,
     })
     expect(ghost()).toBeNull()
@@ -185,6 +186,7 @@ describe('TimeGrid dragging with a mouse', () => {
       key: 'e1',
       start: at('2026-09-24', 540),
       finish: at('2026-09-24', 600),
+      reading: { day: '2026-09-24', minutes: 540 },
       copy: false,
     })
   })
@@ -296,6 +298,7 @@ describe('TimeGrid dragging with a finger', () => {
       key: 'e1',
       start: at('2026-09-23', 600),
       finish: at('2026-09-23', 660),
+      reading: { day: '2026-09-23', minutes: 600 },
       copy: false,
     })
   })
@@ -353,6 +356,7 @@ describe('TimeGrid dragging between the band and the grid', () => {
       key: 'e2',
       start: at('2026-09-22', 540),
       finish: at('2026-09-22', 600),
+      reading: { day: '2026-09-22', minutes: 540 },
       copy: false,
     })
   })
@@ -509,6 +513,7 @@ describe("TimeGrid moving an occurrence crossing midnight by a later day's block
       key: 'e6',
       start: at('2026-09-22', 1380),
       finish: at('2026-09-23', 180),
+      reading: { day: '2026-09-22', minutes: 1380 },
       copy: false,
     })
   })
@@ -523,6 +528,7 @@ describe("TimeGrid moving an occurrence crossing midnight by a later day's block
       key: 'e6',
       start: at('2026-09-23', 1320),
       finish: at('2026-09-24', 120),
+      reading: { day: '2026-09-23', minutes: 1320 },
       copy: false,
     })
   })
@@ -555,6 +561,7 @@ describe("TimeGrid moving an occurrence crossing midnight by a later day's block
       key: 'e6',
       start: at('2026-09-22', 1335),
       finish: at('2026-09-23', 135),
+      reading: { day: '2026-09-22', minutes: 1335 },
       copy: false,
     })
   })
@@ -572,6 +579,7 @@ describe("TimeGrid moving an occurrence crossing midnight by a later day's block
       key: 'e6',
       start: at('2026-09-22', 1305),
       finish: at('2026-09-23', 105),
+      reading: { day: '2026-09-22', minutes: 1305 },
       copy: false,
     })
   })
@@ -612,6 +620,7 @@ describe("TimeGrid moving an occurrence crossing midnight by a later day's block
         key: 'e6',
         start: at('2026-09-22', 480),
         finish: at('2026-09-23', 510),
+        reading: { day: '2026-09-22', minutes: 480 },
         copy: false,
       })
     })
@@ -683,6 +692,7 @@ describe('TimeGrid copying and dropping elsewhere', () => {
       key: 'e1',
       start: at('2026-09-22', 600),
       finish: at('2026-09-22', 660),
+      reading: { day: '2026-09-22', minutes: 600 },
       copy: true,
     })
   })
@@ -716,6 +726,49 @@ describe('TimeGrid copying and dropping elsewhere', () => {
       row.remove()
       delete (document as { elementFromPoint?: unknown }).elementFromPoint
     }
+  })
+})
+
+describe('TimeGrid dropping on a time the clocks skip', () => {
+  it('gives the reading of the row a block is dropped on, which names the instant an hour later does', () => {
+    // 09:00 in New York on 10 March 2024, when its clocks go from 02:00 to
+    // 03:00, dropped on the 02:30 row: 07:30Z, as 03:30 is.
+    const YORK = 'America/New_York'
+    const days = Array.from({ length: 7 }, (_, index) => `2024-03-1${index}`)
+    const at = (text: string) => Date.parse(text) / 1000
+    const shift: CalendarEvent = {
+      key: 'e7',
+      title: 'Shift',
+      colour: '#2563eb',
+      start: at('2024-03-10T13:00:00Z'),
+      finish: at('2024-03-10T14:00:00Z'),
+      allday: false,
+      zone: { start: YORK, finish: YORK },
+    }
+    const { onMove } = show([shift], { days, today: '2024-03-10' })
+    const column = LEFT + 50
+    fireEvent.pointerDown(block('Shift'), pointer('mouse', column, y(540)))
+    fireEvent.pointerMove(window, pointer('mouse', column, y(150)))
+    fireEvent.pointerUp(window, pointer('mouse', column, y(150)))
+    expect(onMove).toHaveBeenCalledWith({
+      key: 'e7',
+      start: at('2024-03-10T07:30:00Z'),
+      finish: at('2024-03-10T08:30:00Z'),
+      reading: { day: '2024-03-10', minutes: 150, zone: YORK },
+      copy: false,
+    })
+  })
+
+  it("names no zone for the reading of a block placed on the user's clock", () => {
+    const { onMove } = show([meeting])
+    const column = x('2026-09-22')
+    fireEvent.pointerDown(block('Standup'), pointer('mouse', column, y(540)))
+    fireEvent.pointerMove(window, pointer('mouse', column, y(600)))
+    fireEvent.pointerUp(window, pointer('mouse', column, y(600)))
+    expect(onMove.mock.lastCall?.[0].reading).toEqual({
+      day: '2026-09-22',
+      minutes: 600,
+    })
   })
 })
 
@@ -783,6 +836,7 @@ describe('TimeGrid keyboard', () => {
       key: 'e1',
       start: at('2026-09-23', 555),
       finish: at('2026-09-23', 615),
+      reading: { day: '2026-09-23', minutes: 555 },
       copy: false,
     })
     expect(ghost()).toBeNull()

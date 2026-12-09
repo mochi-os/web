@@ -18,7 +18,7 @@ import {
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { useFieldTypeLabels } from '../../hooks/use-field-type-labels'
-import { ENTITY_LIMIT } from '../../lib/entity-api'
+import { ENTITY_LIMIT, isStructuralId } from '../../lib/entity-api'
 import { Label } from '../ui/label'
 import { Switch, SwitchLabel } from '../ui/switch'
 import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/tooltip'
@@ -90,9 +90,15 @@ export function EditFieldDialog({
     }
   }
 
+  // Judged, never rewritten: the box used to strip every character outside
+  // a-z, 0-9 and _ as it was typed, so touching an id holding "-" or written
+  // in another script renamed the field on leaving.
+  const idTyped = fieldId.trim().toLowerCase()
+  const idInvalid = idTyped !== '' && !isStructuralId(idTyped)
+
   const handleIdBlur = async () => {
-    const trimmed = fieldId.trim().toLowerCase()
-    if (trimmed && trimmed !== field.id) {
+    const trimmed = idTyped
+    if (trimmed && !idInvalid && trimmed !== field.id) {
       try {
         await onUpdate({ id: trimmed } as Partial<EntityField>)
       } catch {
@@ -175,13 +181,16 @@ export function EditFieldDialog({
             <Input
               id='field-id'
               value={fieldId}
-              onChange={(e) =>
-                setFieldId(
-                  e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '')
-                )
-              }
+              onChange={(e) => setFieldId(e.target.value)}
               onBlur={handleIdBlur}
+              aria-invalid={idInvalid || undefined}
+              aria-describedby={idInvalid ? 'field-id-error' : undefined}
             />
+            {idInvalid && (
+              <p id='field-id-error' className='text-xs text-destructive'>
+                <Trans>Letters, numbers, hyphens, and underscores only</Trans>
+              </p>
+            )}
           </div>
 
           <div className='space-y-2'>

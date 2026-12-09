@@ -46,17 +46,20 @@ import { Switch } from '../ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { ConfirmDialog } from '../confirm-dialog'
 import { ShareSubmenu, type ShareLabels } from '../share-menu'
-import type { FilterState } from '../filter-bar'
 import { EntityOptionDialog } from './entity-option-dialog'
 import { KeyboardShortcutsHelp } from './keyboard-shortcuts-help'
 import type { EntityBoardContainerProps } from './entity-board-container'
 import type { EntityCreateObjectDialogProps } from './entity-create-object-dialog'
 import type { EntityTreeViewProps } from './entity-tree-view'
-import type { EntityViewOptionsBarProps } from './entity-view-options-bar'
+import type {
+  EntityViewOptionsBarProps,
+  FilterState,
+} from './entity-view-options-bar'
 import { EntityContentScroller } from './entity-content-scroller'
 import {
   entityObjectsFetches,
   entityObjectsQuery,
+  entityPeopleNames,
   entityPeopleQuery,
 } from './entity-queries'
 import { entityCascade, entityParentValues } from './entity-board-drop'
@@ -64,7 +67,9 @@ import {
   EntityDuplicateDialog,
   type EntityDuplicateDialogProps,
 } from './entity-duplicate-dialog'
+import { checklistItems } from './checklist'
 import { useEntityWebsocket } from '../../hooks/use-entity-websocket'
+import { useFormat } from '../../hooks/use-format'
 import { useKeyboardShortcuts } from '../../hooks/use-keyboard-shortcuts'
 import { usePageTitle } from '../../hooks/use-page-title'
 import { usePoll } from '../../hooks/use-poll'
@@ -74,7 +79,8 @@ import { path, tryPath } from '../../lib/request-path'
 import { arraysEqual } from '../../lib/change-detection'
 import { canCreate, canDesign, canWrite } from '../../lib/entity-access'
 import { getErrorMessage } from '../../lib/handle-server-error'
-import { exportEntityArchive } from '../../lib/entity-export'
+import { exportEntityArchive, exportName } from '../../lib/entity-export'
+import { entityParentOf, isUnder } from '../../lib/entity-tree'
 import { rankBetween, rankCompare, rankPlace } from '../../lib/rank'
 import { shellSaveBlob } from '../../lib/shell-bridge'
 import { toastAction } from '../../lib/toast-action'
@@ -170,9 +176,14 @@ export interface EntityObjectsPageApi<TObject extends EntityObject> {
   ) => Promise<{ data?: { remaining: number; failed?: number } | null }>
   exportData: (id: string) => Promise<Blob>
   unsubscribe: (id: string) => Promise<unknown>
-  listObjects: (
-    containerId: string
-  ) => Promise<{ data: { objects: TObject[]; watched?: string[] } }>
+  listObjects: (containerId: string) => Promise<{
+    data: {
+      objects: TObject[]
+      watched?: string[]
+      /** Names of the people the objects' values name, by entity id. */
+      people?: Record<string, string>
+    }
+  }>
   listPeople: (
     containerId: string
   ) => Promise<{ data: { people: { id: string; name: string }[] } }>
@@ -402,6 +413,7 @@ export function EntityObjectsPage<TObject extends EntityObject>({
   renderDetailPanel,
 }: EntityObjectsPageProps<TObject>) {
   const router = useRouter()
+  const { formatDay } = useFormat()
   const access = container.access
   const isOwner = container.owner.local
   const [unsubscribeOpen, setUnsubscribeOpen] = useState(false)
@@ -419,11 +431,10 @@ export function EntityObjectsPage<TObject extends EntityObject>({
         container.id
       )
       const today = new Date().toISOString().split('T')[0]
-      const slug = container.name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '')
-      const filename = `${slug}-${backupSlug}-${today}.zip`
+      const filename =
+        [exportName(container.name), backupSlug, today]
+          .filter(Boolean)
+          .join('-') + '.zip'
       // A bare anchor-click save silently no-ops in the shell's sandboxed
       // iframe; shellSaveBlob hands the blob to the parent shell to save.
       if (!(await shellSaveBlob(blob, filename))) {
@@ -480,7 +491,13 @@ export function EntityObjectsPage<TObject extends EntityObject>({
     `${storagePrefix}-view-options-expanded`,
     true
   )
-  const [selectedCardIndex, setSelectedCardIndex] = useState(-1)
+  // The item the j/k keys have selected while no panel is open, by id: an
+  // index into the list as the server sent it named an item the reader
+  // could not see.
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null)
+  // Holds the active view, whose items in display order are its
+  // [data-card-id] elements in document order.
+  const contentRef = useRef<HTMLDivElement>(null)
   const [addColumnDialogOpen, setAddColumnDialogOpen] = useState(false)
   const [isReorderingColumns, setIsReorderingColumns] = useState(false)
   const [pendingColumnOrder, setPendingColumnOrder] = useState<string[] | null>(
@@ -645,29 +662,57 @@ export function EntityObjectsPage<TObject extends EntityObject>({
     entityPeopleQuery(api.listPeople, containerId)
   )
 
-  // Create a map of user ID to name for quick lookups
-  const peopleMap = useMemo(() => {
-    const map: Record<string, string> = {}
-    for (const person of peopleData || []) {
-      map[person.id] = person.name
-    }
-    return map
-  }, [peopleData])
+  // The names of everyone a value names: the members, and the names the item
+  // list carries for anyone else (a server that sends them).
+  const peopleMap = useMemo(
+    () => entityPeopleNames(peopleData, listed),
+    [peopleData, listed]
+  )
 
-  // Check if an object is a descendant of a given ancestor
-  const isDescendant = (
-    obj: TObject,
-    ancestorId: string,
-    allObjects: TObject[]
-  ): boolean => {
-    let current = obj.parent
-    while (current) {
-      if (current === ancestorId) return true
-      const parent = allObjects.find((o) => o.id === current)
-      current = parent?.parent || ''
+  // An item's text as the reader sees it, lower-cased, for the search box:
+  // an option's name and a person's, not the ids stored for them; a
+  // checklist's items, not its JSON, whose keys ("done", "text") matched
+  // every item holding one; a day as stored and as written; and the
+  // readable id (PROJ-14), which is no value at all. Built once per list.
+  const searchText = useMemo(() => {
+    // By the object itself: a refetched list brings new ones.
+    const texts = new WeakMap<TObject, string>()
+    return (obj: TObject) => {
+      const known = texts.get(obj)
+      if (known !== undefined) return known
+      const fields = design.fields[obj.class] || []
+      const options = design.options[obj.class] || {}
+      const parts: string[] = [obj.readable ?? '']
+      for (const [fieldId, value] of Object.entries(obj.values)) {
+        if (typeof value !== 'string' || !value) continue
+        const field = fields.find((f) => f.id === fieldId)
+        switch (field?.fieldtype) {
+          case 'enumerated':
+            parts.push(
+              (options[fieldId] || []).find((o) => o.id === value)?.name ?? ''
+            )
+            break
+          case 'user':
+            parts.push(peopleMap[value] ?? '')
+            break
+          case 'checklist':
+            parts.push(...checklistItems(value).map((item) => item.text))
+            break
+          case 'checkbox':
+            break
+          case 'date':
+            parts.push(value, formatDay(value))
+            break
+          default:
+            parts.push(value)
+        }
+      }
+      const text = parts.join('\n').toLowerCase()
+      texts.set(obj, text)
+      return text
     }
-    return false
-  }
+  }, [design.fields, design.options, peopleMap, formatDay])
+
 
   // The moves not yet settled, in the order made. A refusal reads them at
   // once, before the next move's request is built, where `writes` holds them
@@ -861,6 +906,7 @@ export function EntityObjectsPage<TObject extends EntityObject>({
           cascaded[rf] = rowValue
         }
 
+        const parentOf = entityParentOf(objects)
         return objects.map((item) => {
           // A neighbour that shared its key takes the one it was untied to.
           const obj =
@@ -885,7 +931,7 @@ export function EntityObjectsPage<TObject extends EntityObject>({
             }
           }
           // Cascade column and row changes to descendants.
-          if (isDescendant(obj, objectId, objects)) {
+          if (isUnder(parentOf, obj.id, objectId)) {
             return entityCascade(
               design,
               entityCascade(design, obj, inherited),
@@ -935,6 +981,7 @@ export function EntityObjectsPage<TObject extends EntityObject>({
             ? objects.find((o) => o.id === parentId)
             : undefined
         const inherited = newParent ? entityParentValues(design, newParent) : {}
+        const parentOf = entityParentOf(objects)
         return objects.map((obj) => {
           if (obj.id === objectId) {
             return {
@@ -942,7 +989,7 @@ export function EntityObjectsPage<TObject extends EntityObject>({
               parent: parentId || '',
             }
           }
-          if (isDescendant(obj, objectId, objects)) {
+          if (isUnder(parentOf, obj.id, objectId)) {
             return entityCascade(design, obj, inherited)
           }
           return obj
@@ -1082,13 +1129,12 @@ export function EntityObjectsPage<TObject extends EntityObject>({
       result = result.filter((obj) => viewClasses.includes(obj.class))
     }
 
-    // Apply search filter
+    // Apply search filter: over what the cards and rows show, not the stored
+    // values (see searchText)
     if (filters.search) {
       const searchLower = filters.search.toLowerCase()
       result = result.filter((obj) =>
-        Object.values(obj.values).some(
-          (v) => typeof v === 'string' && v.toLowerCase().includes(searchLower)
-        )
+        searchText(obj).includes(searchLower)
       )
     }
 
@@ -1099,40 +1145,74 @@ export function EntityObjectsPage<TObject extends EntityObject>({
     }
 
     return result
-  }, [objectsData, watchedIds, filters, activeView?.classes])
+  }, [objectsData, watchedIds, filters, activeView?.classes, searchText])
 
   // Keyboard navigation helpers
-  const handleSelectNext = useCallback(() => {
-    if (filteredObjects.length === 0) return
-    const currentIndex = selectedObjectId
-      ? filteredObjects.findIndex((obj) => obj.id === selectedObjectId)
-      : selectedCardIndex
-    const nextIndex =
-      currentIndex + 1 >= filteredObjects.length ? 0 : currentIndex + 1
-    setSelectedCardIndex(nextIndex)
-    if (selectedObjectId) {
-      setSelectedObjectId(filteredObjects[nextIndex].id)
+  // The items in the order the active view draws them: its cards column by
+  // column, its rows top to bottom, folded ones left out. Only the view
+  // knows that order, and it marks each item drawn with data-card-id; a view
+  // that marks none is stepped through in the list's own order.
+  const displayOrder = useCallback(() => {
+    const listed = new Set(filteredObjects.map((obj) => obj.id))
+    const drawn: string[] = []
+    const seen = new Set<string>()
+    for (const element of contentRef.current?.querySelectorAll(
+      '[data-card-id]'
+    ) ?? []) {
+      const id = element.getAttribute('data-card-id') ?? ''
+      if (listed.has(id) && !seen.has(id)) {
+        seen.add(id)
+        drawn.push(id)
+      }
     }
-  }, [filteredObjects, selectedCardIndex, selectedObjectId])
+    return drawn.length > 0 ? drawn : filteredObjects.map((obj) => obj.id)
+  }, [filteredObjects])
 
-  const handleSelectPrevious = useCallback(() => {
-    if (filteredObjects.length === 0) return
-    const currentIndex = selectedObjectId
-      ? filteredObjects.findIndex((obj) => obj.id === selectedObjectId)
-      : selectedCardIndex
-    const prevIndex =
-      currentIndex <= 0 ? filteredObjects.length - 1 : currentIndex - 1
-    setSelectedCardIndex(prevIndex)
-    if (selectedObjectId) {
-      setSelectedObjectId(filteredObjects[prevIndex].id)
-    }
-  }, [filteredObjects, selectedCardIndex, selectedObjectId])
+  // Step the selection, drawn by the view, with the focus following it so
+  // Enter opens it and a screen reader says which it is. With the panel
+  // open the panel follows instead, and keeps the focus.
+  const step = useCallback(
+    (offset: 1 | -1) => {
+      const order = displayOrder()
+      if (order.length === 0) return
+      const current = order.indexOf(selectedObjectId ?? selectedCardId ?? '')
+      const next =
+        order[
+          current === -1
+            ? offset === 1
+              ? 0
+              : order.length - 1
+            : (current + offset + order.length) % order.length
+        ]
+      setSelectedCardId(next)
+      if (selectedObjectId) {
+        setSelectedObjectId(next)
+        return
+      }
+      const item = contentRef.current?.querySelector(
+        `[data-card-id="${CSS.escape(next)}"]`
+      )
+      const target = item?.matches('[data-card-focus]')
+        ? item
+        : item?.querySelector('[data-card-focus]')
+      if (target instanceof HTMLElement) {
+        target.focus()
+        target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      }
+    },
+    [displayOrder, selectedCardId, selectedObjectId]
+  )
+  const handleSelectNext = useCallback(() => step(1), [step])
+  const handleSelectPrevious = useCallback(() => step(-1), [step])
 
   const handleOpenSelected = useCallback(() => {
-    if (selectedCardIndex >= 0 && selectedCardIndex < filteredObjects.length) {
-      setSelectedObjectId(filteredObjects[selectedCardIndex].id)
+    if (
+      selectedCardId &&
+      filteredObjects.some((obj) => obj.id === selectedCardId)
+    ) {
+      setSelectedObjectId(selectedCardId)
     }
-  }, [selectedCardIndex, filteredObjects])
+  }, [selectedCardId, filteredObjects])
 
   const handleSwitchView = useCallback(
     (index: number) => {
@@ -1147,6 +1227,21 @@ export function EntityObjectsPage<TObject extends EntityObject>({
   // Get the column and row fields for the current view
   const columnField = activeView?.columns || ''
   const rowField = activeView?.rows || ''
+
+  // How many objects hold each value of the column field, over the whole
+  // list: the board draws only what the search, the Watched filter and the
+  // view let through, and nests children inside parents, so a column can
+  // draw no card while objects still hold its value. Deleting it then would
+  // leave them holding an option that no longer exists.
+  const columnCounts = useMemo(() => {
+    const counts: Record<string, number> = {}
+    if (!columnField) return counts
+    for (const obj of objectsData ?? []) {
+      const value = obj.values[columnField]
+      if (value) counts[value] = (counts[value] ?? 0) + 1
+    }
+    return counts
+  }, [objectsData, columnField])
 
   // Get default column value (first option of column field for the view's class)
   const viewClasses = activeView?.classes
@@ -1209,14 +1304,17 @@ export function EntityObjectsPage<TObject extends EntityObject>({
       // onOpenChange → onClose). Also clearing the selection from here made two
       // handlers race on one keypress and unmounted the panel mid-dismiss.
       if (selectedObjectId) return
-      setSelectedCardIndex(-1)
+      setSelectedCardId(null)
     },
+    // No flag for the page's own dialogs: the hook leaves every key a dialog,
+    // menu or select has focus in to it.
     onShowHelp: () => setShowShortcutsHelp(true),
-    enabled: !createDialogOpen,
   })
 
   const handleCardClick = (object: TObject) => {
     setSelectedObjectId(object.id)
+    // The keys go on from the item last opened.
+    setSelectedCardId(object.id)
   }
 
   const handleCreateClick = (columnValue: string, rowValue?: string) => {
@@ -1305,15 +1403,22 @@ export function EntityObjectsPage<TObject extends EntityObject>({
   // rebuilds every render while `mutate` itself stays stable.
   const { mutate: mutateMove } = moveMutation
 
-  // A row dragged to another group's heading; the group for no value clears
-  // the field, where an empty value would keep it.
+  // A row moved to another group: dropped on its heading, between its rows
+  // (at the place among them), or chosen from the row's menu. The group for
+  // no value clears the field, where an empty value would keep it.
   const handleListMoveObject = useCallback(
-    (objectId: string, statusFieldId: string, newStatus: string) => {
+    (
+      objectId: string,
+      statusFieldId: string,
+      newStatus: string,
+      place?: EntityPlace
+    ) => {
       mutateMove({
         objectId,
         field: statusFieldId,
         value: newStatus,
         clear: !newStatus,
+        place: place && { ...place },
       })
     },
     [mutateMove]
@@ -1362,10 +1467,6 @@ export function EntityObjectsPage<TObject extends EntityObject>({
     })
   }
 
-  const handleObjectCreated = () => {
-    // Object created successfully, queries will be invalidated by the mutation
-  }
-
   const handleExportCSV = useCallback(() => {
     if (!csvExport) return
     if (filteredObjects.length === 0) {
@@ -1410,8 +1511,13 @@ export function EntityObjectsPage<TObject extends EntityObject>({
     const csv = [headers.map((h) => `"${csvCell(h)}"`).join(','), ...rows].join(
       '\n'
     )
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-    const filename = `${container.name}.csv`
+    // A byte order mark first: Excel opens a .csv without one in the
+    // system's legacy code page, and every name outside ASCII arrives as
+    // mojibake. The Blob's charset does not reach a saved file.
+    const blob = new Blob([String.fromCharCode(0xfeff) + csv], {
+      type: 'text/csv;charset=utf-8;',
+    })
+    const filename = (exportName(container.name) || backupSlug) + '.csv'
     // A bare anchor-click save silently no-ops in the shell's sandboxed
     // iframe; shellSaveBlob hands the blob to the parent shell to save.
     void shellSaveBlob(blob, filename).then((ok) => {
@@ -1428,6 +1534,7 @@ export function EntityObjectsPage<TObject extends EntityObject>({
     design.options,
     design.classes,
     container.name,
+    backupSlug,
     peopleMap,
     labels,
   ])
@@ -1647,6 +1754,7 @@ export function EntityObjectsPage<TObject extends EntityObject>({
           layout={activeView?.viewtype === 'list' ? 'list' : 'board'}
           bare={!populated || objectsLoading}
         >
+          <div ref={contentRef} className='contents'>
           {!populated || objectsLoading ? (
             <LoadingContent />
           ) : activeView?.viewtype === 'list' ? (
@@ -1654,6 +1762,7 @@ export function EntityObjectsPage<TObject extends EntityObject>({
               objects: filteredObjects,
               peopleMap,
               viewFields: activeView?.fields,
+              viewShow: activeView?.show,
               viewClasses: activeView?.classes,
               statusField: activeView?.columns,
               borderField: activeView?.border,
@@ -1662,7 +1771,7 @@ export function EntityObjectsPage<TObject extends EntityObject>({
               onReparent: canWrite(access) ? handleReparent : undefined,
               onReorder: canWrite(access) ? handleReorder : undefined,
               onMoveObject: canWrite(access) ? handleListMoveObject : undefined,
-              selectedObjectId,
+              selectedObjectId: selectedObjectId ?? selectedCardId,
               onCreateClick: canCreate(access)
                 ? handleOpenCreateDialog
                 : undefined,
@@ -1735,8 +1844,11 @@ export function EntityObjectsPage<TObject extends EntityObject>({
                   }
                 })
               },
+              selectedObjectId: selectedObjectId ?? selectedCardId,
+              columnCounts,
             })
           )}
+          </div>
         </EntityContentScroller>
       </Main>
 
@@ -1761,7 +1873,6 @@ export function EntityObjectsPage<TObject extends EntityObject>({
             ? undefined
             : createChildClasses ||
               (activeView?.classes?.length ? activeView.classes : undefined),
-          onCreated: handleObjectCreated,
         })}
 
       {duplicate && canWrite(access) && (

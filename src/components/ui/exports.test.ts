@@ -11,6 +11,14 @@ import * as dialog from './dialog'
 import * as alert from './alert-dialog'
 import * as drawer from './drawer'
 import * as pill from './status-pill'
+import * as sidebar from './sidebar'
+import * as card from './card'
+import * as command from './command'
+import * as dropdown from './dropdown-menu'
+import * as form from './form'
+import * as sheet from './sheet'
+import * as table from './table'
+import * as badge from './badge'
 import * as mic from '../../lib/shell-mic-session'
 
 describe('ui primitive exports', () => {
@@ -27,9 +35,42 @@ describe('ui primitive exports', () => {
     expect(Object.keys(drawer)).not.toContain('DrawerOverlay')
     expect(Object.keys(pill)).not.toContain('statusToneClass')
     expect(Object.keys(pill)).toContain('StatusPill')
-    // Adopted by the calendars app: a summary popover is anchored to the
-    // event block that was clicked, which is not a trigger of its own.
-    expect(Object.keys(popover)).toContain('PopoverAnchor')
+  })
+
+  // Parts of copied shadcn files that no page has needed, removed rather than
+  // kept alive by their own tests.
+  it('carry none of the parts nothing uses', () => {
+    const unused: [Record<string, unknown>, string[]][] = [
+      [popover, ['PopoverAnchor']],
+      [
+        sidebar,
+        [
+          'SidebarRail',
+          'SidebarTrigger',
+          'SidebarInput',
+          'SidebarGroupAction',
+          'SidebarGroupContent',
+          'SidebarMenuBadge',
+          'SidebarMenuSkeleton',
+        ],
+      ],
+      [alert, ['AlertDialogTrigger', 'AlertDialogCancel']],
+      [card, ['CardAction']],
+      [command, ['CommandShortcut']],
+      [
+        dropdown,
+        ['DropdownMenuGroup', 'DropdownMenuPortal', 'DropdownMenuShortcut'],
+      ],
+      [form, ['FormDescription']],
+      [sheet, ['SheetTrigger', 'SheetFooter']],
+      [table, ['TableCaption', 'TableFooter']],
+      [badge, ['badgeVariants']],
+    ]
+    for (const [module, names] of unused) {
+      for (const name of names) expect(Object.keys(module)).not.toContain(name)
+    }
+    // Used by the market app's region picker.
+    expect(Object.keys(command)).toContain('CommandSeparator')
   })
 
   it('keep the mime picker inside the mic session host', () => {

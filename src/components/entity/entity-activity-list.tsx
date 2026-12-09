@@ -53,7 +53,7 @@ export function EntityActivityList({
   fields,
 }: EntityActivityListProps) {
   const { t } = useLingui()
-  const { formatTimestamp, formatDate, formatNumber } = useFormat()
+  const { formatTimestamp, formatDay, formatNumber } = useFormat()
   const {
     data,
     isLoading,
@@ -181,7 +181,7 @@ export function EntityActivityList({
     if (!stored) return null
     switch (definition(activity).type) {
       case 'date':
-        return formatDate(new Date(stored + 'T00:00:00'))
+        return formatDay(stored)
       case 'number': {
         const numeric = Number(stored)
         return Number.isFinite(numeric)
@@ -194,6 +194,10 @@ export function EntityActivityList({
         const items = checklistItems(stored)
         return `${formatNumber(items.filter((item) => item.done).length)}/${formatNumber(items.length)}`
       }
+      // The server names every option, person and object it still knows; one
+      // it does not name is gone (a deleted option, a departed member), and
+      // its stored id is no name.
+      case 'enumerated':
       case 'user':
       case 'object':
         return t`Unknown`

@@ -1,10 +1,17 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-import { useRef } from 'react'
+import { useId, useRef } from 'react'
 import { Plural, useLingui } from '@lingui/react/macro'
-import { Check, CheckSquare } from 'lucide-react'
+import { Check, CheckSquare, MoreHorizontal } from 'lucide-react'
 import { Card } from '../ui/card'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '../ui/dropdown-menu'
 import { Skeleton } from '../ui/skeleton'
 import { EntityAvatar } from '../entity-avatar'
 import { cn } from '../../lib/utils'
@@ -12,6 +19,7 @@ import { useFormat } from '../../hooks/use-format'
 import { decimalPlaces } from '../../lib/locale-format'
 import { entityAddress, entityAssets } from '../../lib/entity-endpoints'
 import { checklistItems } from './checklist'
+import { personName } from './entity-queries'
 import type {
   EntityClass,
   EntityDragPreview,
@@ -35,9 +43,7 @@ export interface EntityBoardCardProps<TObject extends EntityObject> {
    * because projects derives it from the object (PROJ-14) while crm is literal.
    */
   fallbackTitle: (object: TObject) => string
-  objectMap?: Record<string, TObject>
   allFields?: Record<string, EntityField[]>
-  allObjects?: TObject[]
   statusField?: string
   rowField?: string
   borderField?: string
@@ -49,10 +55,17 @@ export interface EntityBoardCardProps<TObject extends EntityObject> {
   children?: TObject[]
   childrenByParent?: Record<string, TObject[]>
   depth?: number
-  hierarchy?: Record<string, string[]>
   onChildClick?: (object: TObject) => void
   onChildDoubleClick?: (object: TObject) => void
   dragPreview?: EntityDragPreview | null
+  /** The object the page's j/k keys have selected, drawn with a ring. */
+  selectedObjectId?: string | null
+  /**
+   * The columns the card may move to without a drag (the keyboard, a touch
+   * screen where a drag does not start), offered in its menu.
+   */
+  moves?: { id: string; name: string }[]
+  onMove?: (columnId: string) => void
 }
 
 const MAX_NESTING_DEPTH = 3
@@ -75,9 +88,7 @@ export function EntityBoardCard<TObject extends EntityObject>({
   fields,
   options,
   fallbackTitle,
-  objectMap,
   allFields,
-  allObjects,
   statusField,
   rowField,
   borderField,
@@ -89,12 +100,16 @@ export function EntityBoardCard<TObject extends EntityObject>({
   children: childObjects,
   childrenByParent,
   depth = 0,
-  hierarchy,
   onChildClick,
   onChildDoubleClick,
   dragPreview,
+  selectedObjectId,
+  moves,
+  onMove,
 }: EntityBoardCardProps<TObject>) {
-  const { formatDate, formatNumber } = useFormat()
+  const selected = !!selectedObjectId && selectedObjectId === object.id
+  const { formatDay, formatNumber } = useFormat()
+  const titleId = useId()
   const { t } = useLingui()
   const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -130,14 +145,19 @@ export function EntityBoardCard<TObject extends EntityObject>({
     }
   }
 
-  // Count total nested children beyond depth cap
+  // Count total nested children beyond depth cap, each once: a walk that
+  // meets an object it has already counted (parents in a cycle) stops there.
   const countDeepChildren = (objId: string): number => {
-    const kids = childrenByParent?.[objId] || []
-    let count = kids.length
-    for (const kid of kids) {
-      count += countDeepChildren(kid.id)
+    const seen = new Set<string>([objId])
+    const pending = [objId]
+    while (pending.length > 0) {
+      for (const kid of childrenByParent?.[pending.pop() as string] || []) {
+        if (seen.has(kid.id)) continue
+        seen.add(kid.id)
+        pending.push(kid.id)
+      }
     }
-    return count
+    return seen.size - 1
   }
 
   // Render a field value inline on the card
@@ -190,21 +210,15 @@ export function EntityBoardCard<TObject extends EntityObject>({
       case 'date':
         return (
           <span key={field.id} className='text-[10px] text-muted-foreground'>
-            {formatDate(new Date(value + 'T00:00:00'))}
+            {formatDay(value)}
           </span>
         )
 
       case 'user': {
-        // The people list may not have loaded yet. Never fall back to the raw
-        // entity ID - show the avatar with a skeleton in place of the name
-        // until it resolves. A loaded list always holds the reader, so one
-        // that is empty is still loading; a person a loaded list lacks reads
-        // as unknown rather than loading for ever.
-        const name =
-          peopleMap?.[value] ??
-          (peopleMap && Object.keys(peopleMap).length > 0
-            ? t`Unknown`
-            : undefined)
+        // A skeleton while the names load, never the entity id; a person the
+        // names lack reads as unknown, and a card given no names at all (a
+        // design preview) will never have one.
+        const name = personName(peopleMap, value)
         const assets = containerId
           ? entityAddress(() => entityAssets.user(containerId, value))
           : undefined
@@ -293,9 +307,7 @@ export function EntityBoardCard<TObject extends EntityObject>({
           fields={childFields}
           options={childOptions}
           fallbackTitle={fallbackTitle}
-          objectMap={objectMap}
           allFields={allFields}
-          allObjects={allObjects}
           statusField={statusField}
           rowField={rowField}
           borderField={borderField}
@@ -309,10 +321,10 @@ export function EntityBoardCard<TObject extends EntityObject>({
           children={childrenByParent?.[child.id] || []}
           childrenByParent={childrenByParent}
           depth={depth + 1}
-          hierarchy={hierarchy}
           onChildClick={onChildClick}
           onChildDoubleClick={onChildDoubleClick}
           dragPreview={dragPreview}
+          selectedObjectId={selectedObjectId}
         />
       </div>
     )
@@ -347,15 +359,31 @@ export function EntityBoardCard<TObject extends EntityObject>({
   }
 
   return (
+    // A control in its own right: Tab stops on it, a screen reader hears its
+    // title, and Enter or Space opens it as a click does. The page's j/k
+    // keys move the focus here (data-card-focus).
     <Card
+      role='button'
+      tabIndex={0}
+      aria-labelledby={titleId}
+      data-card-focus=''
       className={cn(
         'group/card relative transition-[background-color,border-color,box-shadow,transform] duration-200',
         isNested
           ? 'bg-surface-1 p-1.5 md:p-1.5'
           : 'px-3 py-2.5 md:py-2.5 gap-2 hover:bg-surface-2 hover:shadow-md',
-        'cursor-pointer active:scale-[0.99]'
+        'cursor-pointer active:scale-[0.99] outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        selected && 'ring-2 ring-primary'
       )}
       style={borderColor ? { borderColor: borderColor } : undefined}
+      onKeyDown={(e) => {
+        // The card's own keys only: a nested card or the menu has its own.
+        if (e.target !== e.currentTarget) return
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onClick?.()
+        }
+      }}
       onClick={(e) => {
         e.stopPropagation()
         if (onDoubleClick) {
@@ -399,6 +427,7 @@ export function EntityBoardCard<TObject extends EntityObject>({
       {/* Header row */}
       <div className='flex items-baseline gap-1.5'>
         <div
+          id={titleId}
           className={cn(
             'font-medium leading-tight text-card-foreground flex-1 min-w-0',
             isNested ? 'text-xs' : 'text-sm'
@@ -406,6 +435,35 @@ export function EntityBoardCard<TObject extends EntityObject>({
         >
           {title}
         </div>
+        {onMove && moves && moves.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type='button'
+                aria-label={t`More actions`}
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                className='-my-1 shrink-0 self-start rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/card:opacity-100 group-focus-within/card:opacity-100 [@media(hover:none)]:opacity-100'
+              >
+                <MoreHorizontal className='size-3.5' />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align='end'
+              onClick={(e) => e.stopPropagation()}
+            >
+              <DropdownMenuLabel>{t`Move to`}</DropdownMenuLabel>
+              {moves.map((column) => (
+                <DropdownMenuItem
+                  key={column.id || '__none__'}
+                  onSelect={() => onMove(column.id)}
+                >
+                  {column.name}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </div>
 
       {/* Body fields (top-level only) */}

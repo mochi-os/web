@@ -184,18 +184,29 @@ function opening(
 type Instant = (day: string, minutes: number, zone?: string) => number
 
 /**
- * Where a moved occurrence begins: its own start, shifted by as many days
- * and minutes as the block taken has moved, whichever of its days that
- * block was. A bar lifted from the band begins where it is dropped.
+ * The clock reading a moved occurrence begins at, in its start's zone: its
+ * own start, shifted by as many days and minutes as the block taken has
+ * moved, whichever of its days that block was. A bar lifted from the band
+ * begins where it is dropped.
  */
+function movedReading(current: Move): Moment {
+  if (current.from.band) return { day: current.day, minutes: current.start }
+  const minutes = current.origin.minutes + current.start - current.from.start
+  // Whole days carried out of the minutes, which are then within the day.
+  const carry = Math.floor(minutes / 1440)
+  return {
+    day: addDays(
+      current.origin.day,
+      daysBetween(current.from.day, current.day) + carry
+    ),
+    minutes: minutes - carry * 1440,
+  }
+}
+
+/** Where a moved occurrence begins: the instant its reading names. */
 function movedStart(current: Move, timestampAt: Instant): number {
-  if (current.from.band)
-    return timestampAt(current.day, current.start, current.zone?.start)
-  return timestampAt(
-    addDays(current.origin.day, daysBetween(current.from.day, current.day)),
-    current.origin.minutes + current.start - current.from.start,
-    current.zone?.start
-  )
+  const reading = movedReading(current)
+  return timestampAt(reading.day, reading.minutes, current.zone?.start)
 }
 
 /**
@@ -600,6 +611,10 @@ export function TimeGrid({
         key,
         start,
         finish: start + current.duration,
+        reading: {
+          ...movedReading(current),
+          zone: current.zone?.start || undefined,
+        },
         copy: current.copy,
       })
       return

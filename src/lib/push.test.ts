@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { subscribe } from './push'
+import { getBrowserName, subscribe } from './push'
 
 // The server's key, and another the browser may have subscribed against.
 const SERVER = 'BAECAwQ'
@@ -67,5 +67,25 @@ describe('subscribe', () => {
     const b = browser(null)
     expect(await subscribe(SERVER)).toBe(b.fresh)
     expect(b.manager.subscribe).toHaveBeenCalledOnce()
+  })
+})
+
+// The name labels the browser's notification account in the menu.
+describe('getBrowserName', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const named = (agent: string) => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(agent)
+    return getBrowserName()
+  }
+
+  it('names Opera and Edge, whose user agents name Chrome too', () => {
+    const chrome =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36'
+    expect(named(chrome + ' OPR/115.0.0.0')).toBe('Opera')
+    expect(named(chrome + ' Edg/130.0.0.0')).toBe('Edge')
+    expect(named(chrome)).toBe('Chrome')
   })
 })

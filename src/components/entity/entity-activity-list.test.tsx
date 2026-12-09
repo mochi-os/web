@@ -182,6 +182,60 @@ describe('EntityActivityList', () => {
     expect(screen.queryByText('u1')).toBeNull()
   })
 
+  // The server names every option it still has; a deleted one's side carries
+  // only its stored id. A date is a calendar day, written with no zone; a
+  // value that is no day is shown as it is rather than thrown on.
+  it('never shows a deleted option by its id, and writes days as stored', async () => {
+    const zone = process.env.TZ
+    process.env.TZ = 'Asia/Tokyo'
+    try {
+      render(
+        <EntityActivityList
+          containerId='c1'
+          objectId='o1'
+          listActivity={vi.fn(async () => ({
+            data: {
+              activities: [
+                {
+                  id: 'a1',
+                  user: 'u1',
+                  name: 'Ada',
+                  action: 'updated',
+                  field: 'stage',
+                  oldvalue: 'opt_gone',
+                  newvalue: 'opt_won',
+                  created: 1,
+                  display: { field: 'Stage', type: 'enumerated', new: 'Won' },
+                },
+                {
+                  id: 'a2',
+                  user: 'u1',
+                  name: 'Ada',
+                  action: 'updated',
+                  field: 'due',
+                  oldvalue: 'soon',
+                  newvalue: '2026-11-17',
+                  created: 2,
+                  display: { field: 'Due', type: 'date' },
+                },
+              ],
+            },
+          }))}
+        />
+      )
+      expect(await screen.findByText('Won')).toBeInTheDocument()
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+    expect(screen.queryByText('opt_gone')).toBeNull()
+    expect(
+      screen.getByText('Unknown', { selector: '.line-through' })
+    ).toBeInTheDocument()
+    expect(screen.getByText('2026-11-17')).toBeInTheDocument()
+    expect(screen.getByText('soon')).toBeInTheDocument()
+  })
+
   it('says the load failed rather than that there is no activity', async () => {
     render(
       <EntityActivityList

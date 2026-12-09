@@ -48,7 +48,14 @@ export interface InlineEntitySearchProps<T extends InlineEntitySearchItem> {
   className?: string
 }
 
-const LINK_QUERY = /^(mochi:|https?:\/\/)/i
+/**
+ * Whether a search box holds a link to an entity - mochi://<peer>/<id> or a
+ * web URL - which the app's probe resolves, rather than words for the
+ * directory. The text is taken as already trimmed. Shared by both searches.
+ */
+export function isEntityLink(text: string): boolean {
+  return /^(mochi:|https?:\/\/)/i.test(text)
+}
 
 function hyphenate(fingerprint: string): string {
   return fingerprint.match(/.{1,3}/g)?.join('-') ?? fingerprint
@@ -97,7 +104,7 @@ export function InlineEntitySearch<T extends InlineEntitySearchItem>({
     setIsLoading(true)
     setSearchError(null)
     try {
-      if (LINK_QUERY.test(query) && probeRef.current) {
+      if (isEntityLink(query) && probeRef.current) {
         const probed = await probeRef.current(query).catch(() => [])
         if (requestSeq !== requestSeqRef.current) return
         setResults(probed)
@@ -117,8 +124,10 @@ export function InlineEntitySearch<T extends InlineEntitySearchItem>({
     }
   }, [])
 
+  // Trimmed once, here: a link pasted with a space or a line break before it
+  // is still a link, and a box of spaces searches for nothing.
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedQuery(searchQuery), 500)
+    const timer = setTimeout(() => setDebouncedQuery(searchQuery.trim()), 500)
     return () => clearTimeout(timer)
   }, [searchQuery])
 

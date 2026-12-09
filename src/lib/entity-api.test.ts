@@ -317,23 +317,6 @@ describe('createEntityApi', () => {
     })
   })
 
-  describe('setValues', () => {
-    it('should set multiple values at once', async () => {
-      const mockResponse = { data: { success: true } }
-      vi.mocked(request.post).mockResolvedValue(mockResponse)
-
-      await api.setValues('proj123', 'obj1', {
-        title: 'Updated Title',
-        priority: 'high',
-      })
-
-      expect(request.post).toHaveBeenCalledWith(
-        'proj123/-/objects/obj1/values',
-        { title: 'Updated Title', priority: 'high' }
-      )
-    })
-  })
-
   describe('setValue', () => {
     it('should set a single field value', async () => {
       const mockResponse = { data: { success: true } }
@@ -419,6 +402,30 @@ describe('createEntityApi', () => {
         expect.objectContaining({ timeout: 0, onUploadProgress: onProgress })
       )
     })
+
+    // The ids travel beside the text as a JSON array whenever the composer
+    // gave them, an empty list included: the server then matches on the ids,
+    // not on the names in the text.
+    it('sends the mentions it is given as a JSON array, an empty one too', async () => {
+      vi.mocked(request.post).mockResolvedValue({ data: { id: 'c4' } })
+      const sent = () =>
+        vi.mocked(request.post).mock.lastCall?.[1] as unknown as FormData
+
+      const args = [
+        'proj123',
+        'obj1',
+        'Hi @[Ann]',
+        undefined,
+        undefined,
+        undefined,
+      ] as const
+      await api.createComment(...args, ['p1', 'p2'])
+      expect(sent().get('mentions')).toBe('["p1","p2"]')
+      await api.createComment(...args, [])
+      expect(sent().get('mentions')).toBe('[]')
+      await api.createComment(...args)
+      expect(sent().has('mentions')).toBe(false)
+    })
   })
 
   // The commit that lifted the client's 30-second timeout applied it to three
@@ -501,6 +508,22 @@ describe('createEntityApi', () => {
         { content: 'Updated content' }
       )
     })
+
+    it('sends the mentions it is given as a JSON array, an empty one too', async () => {
+      vi.mocked(request.post).mockResolvedValue({ data: { success: true } })
+      const route = 'proj123/-/objects/obj1/comments/c1/update'
+
+      await api.updateComment('proj123', 'obj1', 'c1', 'Hi @[Ann]', ['p1'])
+      expect(request.post).toHaveBeenLastCalledWith(route, {
+        content: 'Hi @[Ann]',
+        mentions: '["p1"]',
+      })
+      await api.updateComment('proj123', 'obj1', 'c1', 'Hi', [])
+      expect(request.post).toHaveBeenLastCalledWith(route, {
+        content: 'Hi',
+        mentions: '[]',
+      })
+    })
   })
 
   describe('deleteComment', () => {
@@ -517,22 +540,6 @@ describe('createEntityApi', () => {
   })
 
   // ============= View Methods =============
-
-  describe('listViews', () => {
-    it('should fetch entity views', async () => {
-      const mockResponse = {
-        data: {
-          views: [{ id: 'v1', name: 'Board', viewtype: 'board' }],
-        },
-      }
-      vi.mocked(request.get).mockResolvedValue(mockResponse)
-
-      const result = await api.listViews('proj123')
-
-      expect(request.get).toHaveBeenCalledWith('proj123/-/views')
-      expect(result).toEqual(mockResponse)
-    })
-  })
 
   describe('createView', () => {
     it('should create a view', async () => {
@@ -585,20 +592,6 @@ describe('createEntityApi', () => {
 
   // ============= Class Methods =============
 
-  describe('listClasses', () => {
-    it('should fetch entity classes', async () => {
-      const mockResponse = {
-        data: { classes: [{ id: 'task', name: 'Task', sort: 0 }] },
-      }
-      vi.mocked(request.get).mockResolvedValue(mockResponse)
-
-      const result = await api.listClasses('proj123')
-
-      expect(request.get).toHaveBeenCalledWith('proj123/-/classes')
-      expect(result).toEqual(mockResponse)
-    })
-  })
-
   describe('createClass', () => {
     it('should create a class', async () => {
       const mockResponse = { data: { id: 'bug', name: 'Bug', sort: 1 } }
@@ -638,22 +631,6 @@ describe('createEntityApi', () => {
   })
 
   // ============= Field Methods =============
-
-  describe('listFields', () => {
-    it('should fetch fields for a class', async () => {
-      const mockResponse = {
-        data: {
-          fields: [{ id: 'title', name: 'Title', fieldtype: 'text' }],
-        },
-      }
-      vi.mocked(request.get).mockResolvedValue(mockResponse)
-
-      const result = await api.listFields('proj123', 'task')
-
-      expect(request.get).toHaveBeenCalledWith('proj123/-/classes/task/fields')
-      expect(result).toEqual(mockResponse)
-    })
-  })
 
   describe('createField', () => {
     it('should create a field', async () => {
@@ -728,24 +705,6 @@ describe('createEntityApi', () => {
   })
 
   // ============= Option Methods =============
-
-  describe('listOptions', () => {
-    it('should fetch options for a field', async () => {
-      const mockResponse = {
-        data: {
-          options: [{ id: 'high', name: 'High', colour: '#ff0000' }],
-        },
-      }
-      vi.mocked(request.get).mockResolvedValue(mockResponse)
-
-      const result = await api.listOptions('proj123', 'task', 'priority')
-
-      expect(request.get).toHaveBeenCalledWith(
-        'proj123/-/classes/task/fields/priority/options'
-      )
-      expect(result).toEqual(mockResponse)
-    })
-  })
 
   describe('createOption', () => {
     it('should create an option', async () => {
@@ -906,20 +865,6 @@ describe('createEntityApi', () => {
 
   // ============= Hierarchy Methods =============
 
-  describe('getHierarchy', () => {
-    it('should fetch hierarchy for a class', async () => {
-      const mockResponse = { data: { parents: ['epic', 'story'] } }
-      vi.mocked(request.get).mockResolvedValue(mockResponse)
-
-      const result = await api.getHierarchy('proj123', 'task')
-
-      expect(request.get).toHaveBeenCalledWith(
-        'proj123/-/classes/task/hierarchy'
-      )
-      expect(result).toEqual(mockResponse)
-    })
-  })
-
   describe('setHierarchy', () => {
     it('should set hierarchy for a class', async () => {
       const mockResponse = { data: { success: true } }
@@ -1050,14 +995,14 @@ describe('shared client surface', () => {
     expect(stale).toEqual([])
   })
 
-  // Each of the 66 methods references exactly one member of the shared table
+  // Each of the 60 methods references exactly one member of the shared table
   // and no member is referenced twice, so reaching a method is reaching its
-  // route: 51 methods reached is 51 of the 66 routes, not 66.
-  it('reaches 51 of the 66 client methods, one route each', () => {
+  // route: 45 methods reached is 45 of the 60 routes, not 60.
+  it('reaches 45 of the 60 client methods, one route each', () => {
     const surface = Object.keys(build())
-    expect(surface).toHaveLength(66)
-    expect(Object.keys(entityEndpoints)).toHaveLength(66)
+    expect(surface).toHaveLength(60)
+    expect(Object.keys(entityEndpoints)).toHaveLength(60)
     expect(reached.size).toBe(surface.length - NEVER_TESTED_ON_MAIN.length)
-    expect(reached.size).toBe(51)
+    expect(reached.size).toBe(45)
   })
 })

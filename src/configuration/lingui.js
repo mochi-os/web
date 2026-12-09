@@ -19,10 +19,12 @@ export default function configuration() {
       },
     ],
     // Kept as written, every key quoted: claude/scripts/i18n_glossary.py reads
-    // the pairs from this block.
+    // the pairs from this block, taking a list's first entry as the parent.
+    // Lingui follows only the locale's own entry, never its parent's, so a
+    // chain is spelt out in full: yue reaches zh-hant only by naming it.
     // prettier-ignore
     fallbackLocales: {
-      'yue': 'zh-hk',
+      'yue': ['zh-hk', 'zh-hant'],
       'fr-ca': 'fr',
       'zh-hk': 'zh-hant',
       'es-ar': 'es-419',

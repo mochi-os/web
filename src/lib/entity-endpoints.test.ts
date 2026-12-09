@@ -64,11 +64,6 @@ describe('entityEndpoints', () => {
     })
   })
   describe('value endpoints', () => {
-    it('should generate values set endpoint', () => {
-      expect(entityEndpoints.valuesSet('proj1', 'obj1')).toBe(
-        'proj1/-/objects/obj1/values'
-      )
-    })
     it('should generate single value set endpoint', () => {
       expect(entityEndpoints.valueSet('proj1', 'obj1', 'status')).toBe(
         'proj1/-/objects/obj1/values/status'
@@ -76,9 +71,6 @@ describe('entityEndpoints', () => {
     })
   })
   describe('view endpoints', () => {
-    it('should generate views list endpoint', () => {
-      expect(entityEndpoints.views('proj1')).toBe('proj1/-/views')
-    })
     it('should generate view create endpoint', () => {
       expect(entityEndpoints.viewCreate('proj1')).toBe('proj1/-/views/create')
     })
@@ -94,9 +86,6 @@ describe('entityEndpoints', () => {
     })
   })
   describe('class endpoints', () => {
-    it('should generate classes list endpoint', () => {
-      expect(entityEndpoints.classes('proj1')).toBe('proj1/-/classes')
-    })
     it('should generate class create endpoint', () => {
       expect(entityEndpoints.classCreate('proj1')).toBe(
         'proj1/-/classes/create'
@@ -114,11 +103,6 @@ describe('entityEndpoints', () => {
     })
   })
   describe('field endpoints', () => {
-    it('should generate fields list endpoint', () => {
-      expect(entityEndpoints.fields('proj1', 'task')).toBe(
-        'proj1/-/classes/task/fields'
-      )
-    })
     it('should generate field create endpoint', () => {
       expect(entityEndpoints.fieldCreate('proj1', 'task')).toBe(
         'proj1/-/classes/task/fields/create'
@@ -141,11 +125,6 @@ describe('entityEndpoints', () => {
     })
   })
   describe('option endpoints', () => {
-    it('should generate options list endpoint', () => {
-      expect(entityEndpoints.options('proj1', 'task', 'status')).toBe(
-        'proj1/-/classes/task/fields/status/options'
-      )
-    })
     it('should generate option create endpoint', () => {
       expect(entityEndpoints.optionCreate('proj1', 'task', 'status')).toBe(
         'proj1/-/classes/task/fields/status/options/create'
@@ -258,7 +237,7 @@ describe('hostile ids', () => {
   )
 
   it('covers every builder in the tables', () => {
-    expect(builders).toHaveLength(61)
+    expect(builders).toHaveLength(55)
   })
 
   it.each([

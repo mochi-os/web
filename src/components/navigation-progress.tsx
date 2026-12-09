@@ -17,9 +17,11 @@ export function NavigationProgress() {
     }
   }, [state.status])
 
+  // The theme's primary, which the bar uses as its background and its glow,
+  // so it follows the user's theme like the rest of the chrome.
   return (
     <LoadingBar
-      color='hsl(220, 60%, 35%)'
+      color='var(--primary)'
       ref={ref}
       shadow={true}
       height={2}

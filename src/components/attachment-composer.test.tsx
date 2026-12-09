@@ -16,6 +16,25 @@ function tileName(tile: HTMLElement) {
   return tile.querySelector('p')?.textContent
 }
 
+/**
+ * The name drawn on a tile or a document row: a row leads with its grip and
+ * position too, so the name is its title's.
+ */
+function drawnName(element: Element) {
+  return element.getAttribute('data-slot') === 'attachment'
+    ? element.querySelector('[data-slot=attachment-title]')?.textContent
+    : element.querySelector('p')?.textContent
+}
+
+/** Tiles and document rows, in the order they are drawn. */
+function drawnItems() {
+  return Array.from(
+    document.querySelectorAll(
+      '[data-slot=attachment-tile], [data-slot=attachment]'
+    )
+  )
+}
+
 function item(name: string, extra: Partial<ComposerItem> = {}): ComposerItem {
   return { key: name, name, size: 1024, type: 'image/png', ...extra }
 }
@@ -61,6 +80,84 @@ describe('AttachmentComposer', () => {
       document.querySelectorAll('[data-slot=attachment-tile]')
     ).toHaveLength(2)
     expect(screen.getByText('a.png')).toBeInTheDocument()
+  })
+
+  // A document's tile was a large square holding a generic icon; the name is
+  // what tells one document from another, and a row shows it in a line.
+  it('draws documents as rows among the tiles', () => {
+    show({
+      preview: 'tile',
+      layout: 'grid',
+      items: [item('a.png'), item('notes.md', { type: 'text/plain' })],
+    })
+    expect(
+      document.querySelectorAll('[data-slot=attachment-tile]')
+    ).toHaveLength(1)
+    const row = document.querySelector('[data-slot=attachment]')!
+    expect(row).toHaveTextContent('notes.md')
+    expect(row).toHaveTextContent('1.0 KB')
+  })
+
+  // The picture says which file it is; the name, caption and size would only
+  // push every row of photos further apart.
+  describe('previewed tiles', () => {
+    const photo = (name: string, extra: Partial<ComposerItem> = {}) =>
+      item(name, { previewUrl: `blob:${name}`, ...extra })
+
+    it('print no name or size over the picture', () => {
+      show({ preview: 'tile', items: [photo('a.png')] })
+      expect(screen.queryByText('a.png')).toBeNull()
+      expect(screen.queryByText('1.0 KB')).toBeNull()
+      expect(screen.getByAltText('a.png')).toBeInTheDocument()
+    })
+
+    it('keep the name, caption and size in the tooltip', () => {
+      show({
+        preview: 'tile',
+        items: [photo('a.png', { caption: 'The harbour' })],
+      })
+      expect(
+        document.querySelector('[data-slot=attachment-tile]')
+      ).toHaveAttribute('title', 'a.png\nThe harbour\n1.0 KB')
+    })
+
+    it('print what the caller flagged', () => {
+      show({
+        preview: 'tile',
+        items: [photo('big.png', { meta: 'Too large', state: 'error' })],
+      })
+      expect(screen.getByText('Too large')).toBeInTheDocument()
+    })
+
+    it('print the bytes of the file on the wire', () => {
+      show({
+        preview: 'tile',
+        state: 'uploading',
+        items: [
+          photo('a.png', { progress: { fraction: 0.25, state: 'uploading' } }),
+        ],
+      })
+      expect(screen.getByText('256 B of 1.0 KB')).toBeInTheDocument()
+    })
+
+    // A failed send marks every tile as failed; that is not something each
+    // photo has to say over itself.
+    it('print nothing for a failed send alone', () => {
+      show({ preview: 'tile', state: 'error', items: [photo('a.png')] })
+      expect(screen.queryByText('1.0 KB')).toBeNull()
+    })
+
+    it('mark a captioned photo whether or not it can be edited now', () => {
+      show({
+        preview: 'tile',
+        state: 'uploading',
+        onCaption: vi.fn(),
+        items: [photo('a.png', { caption: 'The harbour' }), photo('b.png')],
+      })
+      const tiles = document.querySelectorAll('[data-slot=attachment-tile]')
+      expect(tiles[0].querySelector('.lucide-captions')).not.toBeNull()
+      expect(tiles[1].querySelector('.lucide-captions')).toBeNull()
+    })
   })
 
   describe('video previews', () => {
@@ -453,6 +550,20 @@ describe('AttachmentComposer', () => {
       expect(onCaption).toHaveBeenCalledWith(0, 'Quay')
     })
 
+    it('leaves an Enter an input method is composing with to the input method', () => {
+      const onCaption = vi.fn()
+      show({ preview: 'tile', onCaption })
+
+      fireEvent.click(screen.getAllByRole('button', { name: 'Add caption' })[0])
+      const editor = screen.getByRole('textbox', { name: 'Caption' })
+      fireEvent.change(editor, { target: { value: 'みなと' } })
+      fireEvent.keyDown(editor, { key: 'Enter', isComposing: true })
+      fireEvent.keyDown(editor, { key: 'Enter', keyCode: 229 })
+      expect(onCaption).not.toHaveBeenCalled()
+      fireEvent.keyDown(editor, { key: 'Enter' })
+      expect(onCaption).toHaveBeenCalledWith(0, 'みなと')
+    })
+
     it('withdraws the caption buttons while a send is in flight', () => {
       show({ preview: 'tile', onCaption: vi.fn(), state: 'uploading' })
       expect(screen.queryByRole('button', { name: 'Add caption' })).toBeNull()
@@ -480,24 +591,22 @@ describe('AttachmentComposer', () => {
     const doc = (name: string) => item(name, { type: 'text/plain' })
     const staged = [doc('notes.md'), item('a.png'), item('b.png')]
 
-    // The tile's own text is the name paragraph. Read that rather than the
-    // tile's whole textContent: the grip chip puts the position in front of it.
-    const drawnNames = () =>
-      Array.from(document.querySelectorAll('[data-slot=attachment-tile]')).map(
-        (tile) => tile.querySelector('p')?.textContent
-      )
+    // Read the drawn name rather than the whole textContent: the grip chip
+    // puts the position in front of it.
+    const drawnNames = () => drawnItems().map(drawnName)
 
-    // jsdom does no layout, so the tiles are handed a row of rectangles in the
-    // order they are drawn, 160px apart and 100px wide.
+    // jsdom does no layout, so the tiles and rows are handed a row of
+    // rectangles in the order they are drawn, 160px apart and 100px wide.
     function layOut(names: string[]) {
       vi.spyOn(
         HTMLElement.prototype,
         'getBoundingClientRect'
       ).mockImplementation(function (this: HTMLElement) {
-        if (this.getAttribute('data-slot') !== 'attachment-tile') {
+        const kind = this.getAttribute('data-slot')
+        if (kind !== 'attachment-tile' && kind !== 'attachment') {
           return { left: 0, top: 0, right: 1000, bottom: 100 } as DOMRect
         }
-        const slot = names.findIndex((name) => tileName(this) === name)
+        const slot = names.findIndex((name) => drawnName(this) === name)
         return {
           left: slot * 160,
           top: 0,
@@ -612,6 +721,57 @@ describe('AttachmentComposer', () => {
       })
       expect(screen.getByText('Photos')).toBeInTheDocument()
       expect(screen.queryByText('Files')).not.toBeInTheDocument()
+    })
+
+    // The add tile is square like the media; after the rows it would sit on
+    // a line of its own.
+    it('closes the media block with the add slot, ahead of the rows', () => {
+      show({
+        preview: 'tile',
+        layout: 'grid',
+        groupMedia: true,
+        items: staged,
+        addSlot: <button type='button'>add</button>,
+      })
+      const following = (a: Node, b: Node) =>
+        Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+      const add = screen.getByText('add')
+      expect(following(screen.getByText('b.png'), add)).toBe(true)
+      expect(following(add, screen.getByText('notes.md'))).toBe(true)
+    })
+
+    it('rules the rows off from an add slot with no media before it', () => {
+      show({
+        preview: 'tile',
+        layout: 'grid',
+        groupMedia: true,
+        items: [doc('notes.md')],
+        addSlot: <button type='button'>add</button>,
+        blockLabels: { media: 'Photos', files: 'Files' },
+      })
+      expect(screen.getByText('Files')).toBeInTheDocument()
+      expect(screen.queryByText('Photos')).not.toBeInTheDocument()
+    })
+
+    it('moves a document row with the arrow keys, inside its block', () => {
+      const onReorder = vi.fn()
+      show({
+        preview: 'tile',
+        groupMedia: true,
+        onReorder,
+        items: [doc('notes.md'), item('a.png'), doc('spec.pdf')],
+      })
+      const row = screen
+        .getByText('notes.md')
+        .closest('[data-slot=attachment]')!
+
+      // Drawn a.png, notes.md, spec.pdf: notes.md is staged 0, spec.pdf 2.
+      fireEvent.keyDown(row, { key: 'ArrowRight' })
+      expect(onReorder).toHaveBeenCalledWith(0, 2)
+
+      onReorder.mockClear()
+      fireEvent.keyDown(row, { key: 'ArrowLeft' })
+      expect(onReorder).not.toHaveBeenCalled()
     })
 
     it('reorders by staged index, not by drawn position', () => {

@@ -9,7 +9,12 @@ import { PageHeader } from '../../components/layout/page-header'
 import { usePageTitle } from '../../hooks/use-page-title'
 import { documentQuery, type DocumentName } from './document-query'
 
-const typography = [
+// Styles for a document's rendered HTML, with no runtime dependency on
+// @tailwindcss/typography: the selectors target the tags the server's markdown
+// renderer produces, which its sanitiser keeps. Logical directions only, so a
+// right-to-left locale mirrors every one. Shared with login's document page.
+// eslint-disable-next-line react-refresh/only-export-components
+export const typography = [
   '[&_h1]:text-3xl [&_h1]:font-bold [&_h1]:mt-2 [&_h1]:mb-6',
   '[&_h2]:text-xl [&_h2]:font-semibold [&_h2]:mt-8 [&_h2]:mb-3',
   '[&_h3]:text-lg [&_h3]:font-semibold [&_h3]:mt-6 [&_h3]:mb-2',
@@ -21,7 +26,7 @@ const typography = [
   '[&_strong]:font-semibold',
   '[&_em]:italic',
   '[&_code]:bg-muted [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_code]:text-sm',
-  '[&_blockquote]:border-l-4 [&_blockquote]:border-muted [&_blockquote]:ps-4 [&_blockquote]:my-4 [&_blockquote]:text-muted-foreground',
+  '[&_blockquote]:border-s-4 [&_blockquote]:border-muted [&_blockquote]:ps-4 [&_blockquote]:my-4 [&_blockquote]:text-muted-foreground',
   '[&_hr]:my-8 [&_hr]:border-muted',
 ].join(' ')
 
