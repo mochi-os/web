@@ -19,7 +19,7 @@ export function isReact(id: string): boolean
 export function bundlesReact(id: string): boolean
 
 /** File name -> the package it holds, for the common packages. */
-export const PACKAGES: Record<string, string>
+export declare const PACKAGES: Record<string, string>
 export function packageFolder(from: string, name: string): string | null
 export function sharedFor(root: string, library?: string): Map<string, string>
 export function sharedPackages(library?: string): Promise<SharedFiles>
