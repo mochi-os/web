@@ -180,6 +180,58 @@ describe('the response', () => {
   })
 })
 
+// A write that holds its dialog open until it settles must settle: a
+// connection lost without word would otherwise hold it for as long as the
+// system takes to give up on the socket.
+describe('an idle limit', () => {
+  it('fails a request nothing is heard of as a dropped connection', async () => {
+    vi.useFakeTimers()
+    fakeNetwork(() => new Promise(() => {}))
+    const failed = createHttpClient()
+      .post('/x', {}, { idle: 1000 })
+      .catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(1000)
+    const error = (await failed) as HttpError
+    expect(error).toBeInstanceOf(HttpError)
+    // As a dropped connection: the person is told to check it.
+    expect(error.code).toBe('ERR_NETWORK')
+    expect(error.message).toBe('Network Error')
+  })
+
+  it('waits on an upload still moving, however long it takes', async () => {
+    vi.useFakeTimers()
+    let answer: (reply: { body: unknown }) => void = () => {}
+    const { xhrs } = fakeNetwork(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        })
+    )
+    const sent = createHttpClient().post('/x', new FormData(), {
+      idle: 1000,
+      onUploadProgress: () => {},
+    })
+    for (let loaded = 1; loaded <= 4; loaded++) {
+      await vi.advanceTimersByTimeAsync(800)
+      xhrs[0].progress('upload', loaded, 4)
+    }
+    await vi.advanceTimersByTimeAsync(800)
+    answer({ body: { ok: true } })
+    // 4 seconds in all, never a second without progress.
+    expect((await sent).data).toEqual({ ok: true })
+  })
+
+  it("leaves a caller's own cancel a cancel", async () => {
+    fakeNetwork(() => new Promise(() => {}))
+    const controller = new AbortController()
+    const cancelled = createHttpClient()
+      .post('/x', {}, { idle: 60_000, signal: controller.signal })
+      .catch((e: unknown) => e)
+    controller.abort()
+    expect(((await cancelled) as HttpError).code).toBe('ERR_CANCELED')
+  })
+})
+
 describe('a failure', () => {
   it('outside 2xx carries the response, with status and data repeated', async () => {
     fakeNetwork(() => ({

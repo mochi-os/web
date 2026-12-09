@@ -6,17 +6,80 @@ import { Drawer as DrawerPrimitive } from 'vaul'
 import { cn } from '../../lib/utils'
 import { insideToaster } from '../../lib/toast-utils'
 
+// The drawer and its overlay, which a close its owner refuses puts back.
+type Placed = { content: HTMLElement | null; overlay: HTMLElement | null }
+const DrawerPlaced = React.createContext<React.RefObject<Placed> | null>(null)
+
+// vaul's own transition, as its resetDrawer puts a drawer back with.
+const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)'
+const MOVE = `transform 0.5s ${EASE}`
+const FADE = `opacity 0.5s ${EASE}`
+const PLACE = 'translate3d(0, 0, 0)'
+
 function Drawer({
+  open,
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Root>) {
+  // A close the owner refuses (a draft it asks about first, a save under way)
+  // leaves the drawer open, and vaul leaves it where a drag let go of it,
+  // part way down. Once the owner has answered, a drawer still open is put
+  // back, as vaul does itself for a drag too short to close it.
+  const placed = React.useRef<Placed>({ content: null, overlay: null })
+  const opened = React.useRef(open)
+  React.useEffect(() => {
+    opened.current = open
+  })
+  const change = (next: boolean) => {
+    onOpenChange?.(next)
+    if (next) return
+    setTimeout(() => {
+      const { content, overlay } = placed.current
+      if (!opened.current || !content) return
+      content.style.transition = MOVE
+      content.style.transform = PLACE
+      if (!overlay) return
+      overlay.style.transition = FADE
+      overlay.style.opacity = '1'
+    })
+  }
   // Disable vaul's built-in input repositioning; we handle keyboard offset
   // ourselves via visualViewport in DrawerContent to avoid conflicting scrolls.
   return (
-    <DrawerPrimitive.Root
-      data-slot='drawer'
-      repositionInputs={false}
-      {...props}
-    />
+    <DrawerPlaced.Provider value={placed}>
+      <DrawerPrimitive.Root
+        data-slot='drawer'
+        repositionInputs={false}
+        open={open}
+        onOpenChange={change}
+        {...props}
+      />
+    </DrawerPlaced.Provider>
+  )
+}
+
+/**
+ * A callback ref giving the node to `own` and to the caller's ref as well: a
+ * caller's ref, a prop since React 19, would otherwise take the place of a
+ * component's own in a spread.
+ */
+function useShared<T>(
+  given: React.Ref<T> | undefined,
+  own: (node: T | null) => void
+) {
+  return React.useCallback(
+    (node: T | null) => {
+      own(node)
+      const cleanup = typeof given === 'function' ? given(node) : undefined
+      if (given && typeof given !== 'function') given.current = node
+      return () => {
+        own(null)
+        if (typeof cleanup === 'function') cleanup()
+        else if (typeof given === 'function') given(null)
+        else if (given) given.current = null
+      }
+    },
+    [given, own]
   )
 }
 
@@ -40,10 +103,20 @@ function DrawerClose({
 
 function DrawerOverlay({
   className,
+  ref: given,
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Overlay>) {
+  const placed = React.useContext(DrawerPlaced)
+  const own = React.useCallback(
+    (node: HTMLElement | null) => {
+      if (placed) placed.current.overlay = node
+    },
+    [placed]
+  )
+  const refs = useShared(given, own)
   return (
     <DrawerPrimitive.Overlay
+      ref={refs}
       data-slot='drawer-overlay'
       className={cn(
         'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-(--z-modal) bg-black/50',
@@ -63,22 +136,17 @@ function DrawerContent({
 }: React.ComponentProps<typeof DrawerPrimitive.Content>) {
   const ref =
     React.useRef<React.ComponentRef<typeof DrawerPrimitive.Content>>(null)
-  // A caller's ref (a prop since React 19) must not take this one's place:
-  // the keyboard lift below needs the node too, so both are given it.
-  const refs = React.useCallback(
+  // The keyboard lift below needs the node, and so does the root, to put
+  // the drawer back after a refused close; the caller's ref has it too.
+  const placed = React.useContext(DrawerPlaced)
+  const own = React.useCallback(
     (node: React.ComponentRef<typeof DrawerPrimitive.Content> | null) => {
       ref.current = node
-      const cleanup = typeof given === 'function' ? given(node) : undefined
-      if (given && typeof given !== 'function') given.current = node
-      return () => {
-        ref.current = null
-        if (typeof cleanup === 'function') cleanup()
-        else if (typeof given === 'function') given(null)
-        else if (given) given.current = null
-      }
+      if (placed) placed.current.content = node
     },
-    [given]
+    [placed]
   )
+  const refs = useShared(given, own)
 
   React.useEffect(() => {
     const vv = window.visualViewport

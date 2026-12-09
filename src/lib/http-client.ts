@@ -9,6 +9,7 @@
 
 import {
   buildFullPath,
+  httpErrors,
   mergeHeaders,
   prepareBody,
   rewritesPath,
@@ -33,6 +34,56 @@ function checkPath(config: HttpRequestConfig) {
       // eslint-disable-next-line lingui/no-unlocalized-strings -- for developers; normalizeError shows the caller's words
       `Request not sent: ${path} resolves to another path`
     )
+  }
+}
+
+/**
+ * Sends the request, failing it as a dropped connection once config.idle has
+ * passed with nothing heard of it. Each report of progress starts the wait
+ * again. The request is ended through its signal, which every way of sending
+ * (fetch, XMLHttpRequest, the shell's carrier) already honours.
+ */
+async function watched(config: HttpRequestConfig): Promise<HttpResponse> {
+  const idle = config.idle
+  if (!idle) return shellAdapter(config)
+  const controller = new AbortController()
+  const given = config.signal
+  const cancel = () => controller.abort()
+  if (given?.aborted) controller.abort()
+  else given?.addEventListener('abort', cancel)
+  let stalled = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const wait = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      stalled = true
+      controller.abort()
+    }, idle)
+  }
+  const heard = <E>(listener?: (event: E) => void) =>
+    listener &&
+    ((event: E) => {
+      wait()
+      listener(event)
+    })
+  wait()
+  try {
+    return await shellAdapter({
+      ...config,
+      signal: controller.signal,
+      onUploadProgress: heard(config.onUploadProgress),
+      onDownloadProgress: heard(config.onDownloadProgress),
+    })
+  } catch (error) {
+    if (!stalled) throw error
+    throw httpErrors.network(
+      config,
+      // For developers: normalizeError shows the connection message.
+      new Error(`Nothing heard of the request for ${idle}ms`)
+    )
+  } finally {
+    clearTimeout(timer)
+    given?.removeEventListener('abort', cancel)
   }
 }
 
@@ -107,7 +158,7 @@ export function createHttpClient({
     try {
       if (prepare) merged = prepare(merged)
       checkPath(merged)
-      response = await shellAdapter(prepareBody(merged))
+      response = await watched(prepareBody(merged))
     } catch (error) {
       if (handlers) return handlers.failure(error)
       throw error

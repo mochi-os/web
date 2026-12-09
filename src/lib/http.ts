@@ -39,6 +39,12 @@ export interface HttpRequestConfig<TBody = unknown> {
   headers?: HttpHeaders
   /** Milliseconds; 0 or absent waits for ever. */
   timeout?: number
+  /**
+   * Milliseconds the request may go with nothing heard of it before it fails
+   * as a dropped connection. Progress either way starts the wait again, so an
+   * upload still moving is never cut off. 0 or absent waits for ever.
+   */
+  idle?: number
   signal?: AbortSignal
   responseType?: HttpResponseType
   /** Sends cookies to other origins too. Same-origin requests always send them. */
@@ -116,6 +122,13 @@ export class HttpError<T = unknown> extends Error {
     }
   }
 }
+
+/**
+ * The idle limit of a write that holds its dialog open until it settles: a
+ * connection lost without word (a phone moving between networks) would
+ * otherwise hold the dialog for as long as the system takes to give up on it.
+ */
+export const STALL = 60_000
 
 export function isHttpError(error: unknown): error is HttpError {
   return error instanceof HttpError

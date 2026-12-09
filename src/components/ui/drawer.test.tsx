@@ -4,7 +4,7 @@
 // The mobile half of a responsive dialog: a drawer closes on a pointer-down
 // outside itself, and the error toast beside a failed submit is outside.
 
-import { createRef } from 'react'
+import { createRef, useState } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ThemeProvider } from '../../context/theme-provider'
@@ -124,6 +124,97 @@ describe('DrawerContent above the keyboard', () => {
 
     // THE POINT: the drawer rose above the keyboard all the same.
     expect(given.current?.style.bottom).toBe('300px')
+  })
+})
+
+// A close the drawer's owner refuses (a draft it asks about first, a save under
+// way) leaves the drawer open, and a drag let go of past the threshold has left
+// it part way down: it is put back. A close the owner makes is left alone.
+describe('Drawer refusing to close', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  function letGo() {
+    const content = document.querySelector<HTMLElement>(
+      '[data-slot=drawer-content]'
+    )!
+    const overlay = document.querySelector<HTMLElement>(
+      '[data-slot=drawer-overlay]'
+    )!
+    // Where a drag let go of it, the overlay faded with it.
+    content.style.transform = 'translate3d(0, 240px, 0)'
+    overlay.style.opacity = '0.4'
+    fireEvent.keyDown(content, { key: 'Escape' })
+    return { content, overlay }
+  }
+
+  it('puts the drawer back when its owner keeps it open', async () => {
+    const asked = vi.fn()
+    render(
+      <Drawer open onOpenChange={asked}>
+        <DrawerContent>
+          <DrawerTitle>Edit</DrawerTitle>
+        </DrawerContent>
+      </Drawer>
+    )
+    await settle()
+    const { content, overlay } = letGo()
+    // CONTROL: the owner was asked, and said no.
+    expect(asked).toHaveBeenCalledWith(false)
+    await waitFor(() =>
+      expect(content.style.transform).toBe('translate3d(0, 0, 0)')
+    )
+    expect(overlay.style.opacity).toBe('1')
+  })
+
+  it('leaves a drawer its owner closes to go', async () => {
+    // Kept in the page as it animates out, as in a browser: an animation for
+    // each state, read live (jsdom's computed style is a snapshot), and the
+    // CSS.escape jsdom lacks.
+    const style = document.createElement('style')
+    style.textContent =
+      '[data-vaul-drawer][data-state=open] { animation-name: opening; }' +
+      '[data-vaul-drawer][data-state=closed] { animation-name: closing; }'
+    document.head.append(style)
+    const computed = window.getComputedStyle.bind(window)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation(
+      (element, pseudo) =>
+        new Proxy(computed(element, pseudo), {
+          get: (target, key) => {
+            if (key === 'animationName') return computed(element).animationName
+            const value = Reflect.get(target, key)
+            return typeof value === 'function' ? value.bind(target) : value
+          },
+        })
+    )
+    vi.stubGlobal('CSS', { escape: (name: string) => name })
+    function Owner() {
+      const [open, setOpen] = useState(true)
+      return (
+        <Drawer open={open} onOpenChange={setOpen}>
+          <DrawerContent>
+            <DrawerTitle>Edit</DrawerTitle>
+          </DrawerContent>
+        </Drawer>
+      )
+    }
+    try {
+      render(<Owner />)
+      await settle()
+      const { content } = letGo()
+      // CONTROL: closed, and still in the page as it animates out.
+      await waitFor(() =>
+        expect(content).toHaveAttribute('data-state', 'closed')
+      )
+      expect(content.isConnected).toBe(true)
+      await settle()
+      // THE POINT: it goes from where it was let go, not pulled back up.
+      expect(content.style.transform).toBe('translate3d(0, 240px, 0)')
+    } finally {
+      style.remove()
+    }
   })
 })
 

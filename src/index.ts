@@ -322,6 +322,7 @@ export {
   type HttpResponseType,
   type MochiRequestOptions,
   type TransferProgress,
+  STALL,
 } from './lib/http'
 export {
   createHttpClient,
