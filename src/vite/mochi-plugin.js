@@ -16,7 +16,7 @@ import {
   sharedPackages,
   sharedReact,
 } from './shared-react.js'
-import { sharedStyle, split } from './shared-style.js'
+import { ownName, sharedStyle, split } from './shared-style.js'
 
 // The entry module script and the stylesheets Vite writes into the built page.
 const entryScript = /<script type="module"[^>]*\ssrc="([^"]+)"[^>]*><\/script>/
@@ -310,6 +310,7 @@ export function mochiPlugin(options = {}) {
   let failed = false // whether that promise rejected
   let style = null // Promise of the shared stylesheet, or of null
   let sharing = null // the shared stylesheet, where this app's page takes it
+  let cut = null // the app's own sheet once cut: { from, to, css }
   let packages = new Map() // the packages this app takes from them -> folder
 
   // The shared files in the bundle's terms: each bare name's file and each
@@ -399,6 +400,7 @@ export function mochiPlugin(options = {}) {
       // The stylesheet's part every app shares, built once per run as the
       // files above are. Its failure is reported in generateBundle.
       sharing = null
+      cut = null
       style = sharedStyle(root)
       style.catch(() => {})
     },
@@ -417,6 +419,12 @@ export function mochiPlugin(options = {}) {
     generateBundle: {
       order: 'post',
       async handler(_options, bundle) {
+        // The app's sheet, cut in transformIndexHtml (which runs before this),
+        // under its own name, before the WOFF entries go from it too.
+        if (cut) {
+          delete bundle[cut.from]
+          this.emitFile({ type: 'asset', fileName: cut.to, source: cut.css })
+        }
         woffDrop(bundle)
         const built = react && (await react)
         if (building && shared) {
@@ -514,9 +522,8 @@ export function mochiPlugin(options = {}) {
         }
         // The shared stylesheet before the app's own, which keeps only what
         // the shared one does not hold, where split() shows the two style
-        // the app as its whole sheet did. The app's sheet keeps the name its
-        // whole text was hashed under: a change to its cut means a change to
-        // the whole, or to lib/web, which moves the shared sheet's name.
+        // the app as its whole sheet did. The cut gets a name of its own
+        // (ownName); generateBundle swaps it in for the whole.
         const sheet = shared && style && (await style)
         if (sheet && styles.length === 1) {
           const own = Object.values(context.bundle).find(
@@ -527,8 +534,14 @@ export function mochiPlugin(options = {}) {
           )
           const result = own && split(String(own.source), sheet.code)
           if (result?.css != null) {
-            own.source = result.css
+            const to = path.posix.join(
+              path.posix.dirname(own.fileName),
+              ownName(path.posix.basename(own.fileName), result.css)
+            )
+            cut = { from: own.fileName, to, css: result.css }
             sharing = sheet
+            styles[0] =
+              path.posix.dirname(styles[0]) + '/' + path.posix.basename(to)
             styles.unshift(
               path.posix.dirname(styles[0]) + '/shared/' + sheet.fileName
             )

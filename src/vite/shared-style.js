@@ -39,8 +39,9 @@ const LIBRARY = fileURLToPath(new URL('../..', import.meta.url))
 // in from their own file: left out, each would stay in every app's sheet,
 // and container, near the start of the utilities, would draw every margin
 // and padding utility after it back in with it. source(none): Tailwind scans
-// lib/web alone, never the app the build runs in.
-function source(library) {
+// lib/web alone, never the app the build runs in. Exported for tests, which
+// build an app from the same source.
+export function sharedSource(library = LIBRARY) {
   const styles = path.join(library, 'src/styles')
   return [
     `@import 'tailwindcss' source(none);`,
@@ -95,7 +96,7 @@ async function buildStyle(root, library) {
           return id === entry ? entry : null
         },
         load(id) {
-          return id === entry ? source(library) : null
+          return id === entry ? sharedSource(library) : null
         },
       },
       tailwindcss(),
@@ -124,6 +125,21 @@ async function buildStyle(root, library) {
   }
   const hash = createHash('sha256').update(code).digest('base64url').slice(0, 8)
   return { fileName: `theme-${hash}.css`, code }
+}
+
+/**
+ * The name for an app's own sheet once it is cut: fileName with its hash
+ * taken from css. The whole sheet's name was hashed from the whole text, and
+ * a browser keeps a hashed file a year under its name, so the cut must not
+ * take it: a build that keeps the whole sheet again (a split refused, a
+ * release rolled back) would otherwise ship it under the cut's name, and a
+ * browser holding the cut would style the app without the shared rules.
+ */
+export function ownName(fileName, css) {
+  const hash = createHash('sha256').update(css).digest('base64url').slice(0, 8)
+  const dot = fileName.lastIndexOf('.')
+  const stem = fileName.slice(0, dot).replace(/-[\w-]{8}$/, '')
+  return `${stem}-${hash}${fileName.slice(dot)}`
 }
 
 // --- Reading a sheet ---

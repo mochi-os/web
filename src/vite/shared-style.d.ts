@@ -22,6 +22,12 @@ export function sharedStyle(
   library?: string
 ): Promise<{ fileName: string; code: string } | null>
 
+/** The shared sheet's source, as an app's index.css would write it. */
+export function sharedSource(library?: string): string
+
+/** An app's cut sheet's file name: fileName with its hash taken from css. */
+export function ownName(fileName: string, css: string): string
+
 /** A sheet's leaves in order, or null where it holds a rule nested in a rule. */
 export function parse(css: string): Leaf[] | null
 
