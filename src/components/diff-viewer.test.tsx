@@ -3,7 +3,12 @@
 
 import { i18n } from '@lingui/core'
 import { I18nProvider } from '@lingui/react'
-import { fireEvent, render as baseRender, screen } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render as baseRender,
+  screen,
+} from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { parseDiff, type DiffFile } from '../lib/diff-parser'
@@ -241,13 +246,23 @@ describe('DiffViewer files', () => {
     ''
   )
 
-  it("draws a large diff's first files at once and the rest after", async () => {
-    render(<DiffViewer diff={large} viewStyle='unified' />)
-    expect(screen.getByText('f3.ts line 1')).toBeInTheDocument()
-    // THE POINT: the last files wait their turn, their headers shown.
-    expect(screen.queryByText('f4.ts line 1')).toBeNull()
-    expect(screen.getByRole('button', { name: /f5\.ts/ })).toBeInTheDocument()
-    expect(await screen.findByText('f5.ts line 1')).toBeInTheDocument()
+  it("draws a large diff's first files at once and the rest after", () => {
+    // The viewer's own step clock, not the wall's: a loaded machine draws the
+    // rest no later in this test's terms.
+    vi.useFakeTimers()
+    try {
+      render(<DiffViewer diff={large} viewStyle='unified' />)
+      expect(screen.getByText('f3.ts line 1')).toBeInTheDocument()
+      // THE POINT: the last files wait their turn, their headers shown.
+      expect(screen.queryByText('f4.ts line 1')).toBeNull()
+      expect(screen.getByRole('button', { name: /f5\.ts/ })).toBeInTheDocument()
+      act(() => {
+        vi.runAllTimers()
+      })
+      expect(screen.getByText('f5.ts line 1')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('does not draw a file again on each later step', async () => {
