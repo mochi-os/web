@@ -16,6 +16,7 @@ import {
   sharedPackages,
   sharedReact,
 } from './shared-react.js'
+import { sharedStyle, split } from './shared-style.js'
 
 // The entry module script and the stylesheets Vite writes into the built page.
 const entryScript = /<script type="module"[^>]*\ssrc="([^"]+)"[^>]*><\/script>/
@@ -307,6 +308,8 @@ export function mochiPlugin(options = {}) {
   let rooted = false // the app declares the assets folder this build writes
   let react = null // Promise of the shared files, React's and the packages', or of null
   let failed = false // whether that promise rejected
+  let style = null // Promise of the shared stylesheet, or of null
+  let sharing = null // the shared stylesheet, where this app's page takes it
   let packages = new Map() // the packages this app takes from them -> folder
 
   // The shared files in the bundle's terms: each bare name's file and each
@@ -393,6 +396,11 @@ export function mochiPlugin(options = {}) {
       react.catch(() => {
         failed = true
       })
+      // The stylesheet's part every app shares, built once per run as the
+      // files above are. Its failure is reported in generateBundle.
+      sharing = null
+      style = sharedStyle(root)
+      style.catch(() => {})
     },
     resolveId(source) {
       if (!onlyEn) return null
@@ -449,6 +457,17 @@ export function mochiPlugin(options = {}) {
             source: file.code,
           })
         }
+        // Menu hosts the shared stylesheet for every app; an app carries its
+        // own copy only when its page takes it (transformIndexHtml, which
+        // runs before this).
+        const sheet = style && (await style)
+        if (sheet && (building ? sharing === sheet : emitting)) {
+          this.emitFile({
+            type: 'asset',
+            fileName: inBundle(sheet.fileName),
+            source: sheet.code,
+          })
+        }
       },
     },
     transformIndexHtml: {
@@ -491,6 +510,35 @@ export function mochiPlugin(options = {}) {
           if (Object.keys(fonts).length > 0) {
             page = page ?? { names: {}, files: {}, menu: MENU_SHARED }
             page.fonts = { menu: MENU_FONTS, files: fonts }
+          }
+        }
+        // The shared stylesheet before the app's own, which keeps only what
+        // the shared one does not hold, where split() shows the two style
+        // the app as its whole sheet did. The app's sheet keeps the name its
+        // whole text was hashed under: a change to its cut means a change to
+        // the whole, or to lib/web, which moves the shared sheet's name.
+        const sheet = shared && style && (await style)
+        if (sheet && styles.length === 1) {
+          const own = Object.values(context.bundle).find(
+            (item) =>
+              item.type === 'asset' &&
+              path.posix.basename(item.fileName) ===
+                path.posix.basename(styles[0])
+          )
+          const result = own && split(String(own.source), sheet.code)
+          if (result?.css != null) {
+            own.source = result.css
+            sharing = sheet
+            styles.unshift(
+              path.posix.dirname(styles[0]) + '/shared/' + sheet.fileName
+            )
+            page = page ?? { names: {}, files: {}, menu: MENU_SHARED }
+            page.files[relative(inBundle(sheet.fileName))] = digest(sheet.code)
+          } else {
+            console.warn(
+              `mochi: ${path.basename(path.dirname(root))} keeps its whole ` +
+                `stylesheet: ${result?.reason ?? 'no stylesheet found'}`
+            )
           }
         }
         const script = await loaderScript(

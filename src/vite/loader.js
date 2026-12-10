@@ -21,7 +21,8 @@
 // or not, so they are all asked for at once rather than one level at a time.
 // styles are the app's stylesheets: outside the shell a blocking <link>, as
 // the page had before, and in the frame taken through the shell too and in
-// place before the app runs.
+// place before the app runs. Their order is kept: the shared stylesheet
+// (shared-style.js) comes before the app's own.
 //
 // shared holds React's files, which every app takes from the same fixed
 // files rather than bundling its own (see shared-react.js): names maps each
@@ -899,22 +900,33 @@ export function loader(manifest, entry, styles, shared, rooted) {
     return out + text.slice(from)
   }
 
-  // In place, from the shell's copy where it can be.
-  function adopted(url) {
-    return carried(url, /css/i).then(function (text) {
-      if (text !== null && document.adoptedStyleSheets) {
+  // In place, from the shell's copies where it can be, in the order given:
+  // the shared stylesheet before the app's own, which may override it. All
+  // adopted, or all linked, as adopted sheets always follow linked ones.
+  function adopted(urls) {
+    return Promise.all(
+      urls.map(function (url) {
+        return carried(url, /css/i)
+      })
+    ).then(function (texts) {
+      var sheets = []
+      if (document.adoptedStyleSheets) {
         try {
-          var sheet = new CSSStyleSheet()
-          sheet.replaceSync(deferred(absolute(text, url)))
-          document.adoptedStyleSheets = document.adoptedStyleSheets.concat([
-            sheet,
-          ])
+          for (var i = 0; i < urls.length; i++) {
+            if (texts[i] === null) throw new Error('not carried')
+            var sheet = new CSSStyleSheet()
+            sheet.replaceSync(deferred(absolute(texts[i], urls[i])))
+            sheets.push(sheet)
+          }
+          document.adoptedStyleSheets =
+            document.adoptedStyleSheets.concat(sheets)
           return
         } catch (error) {
-          // A browser without constructed sheets: the <link> below.
+          // A sheet the shell would not carry, or a browser without
+          // constructed sheets: the <link>s below.
         }
       }
-      return linked(url)
+      return Promise.all(urls.map(linked))
     })
   }
 
@@ -923,7 +935,7 @@ export function loader(manifest, entry, styles, shared, rooted) {
   })
   var styled = Promise.resolve()
   if (bridged) {
-    styled = Promise.all(urls.map(adopted))
+    styled = adopted(urls)
   } else {
     // Written while the page is still being read, so it blocks the first
     // paint as the page's own <link> did.

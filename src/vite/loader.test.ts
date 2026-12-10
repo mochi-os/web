@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  cpSync,
   mkdtempSync,
   rmSync,
   mkdirSync,
@@ -286,7 +287,13 @@ function framed(
         MessageEvent: typeof MessageEvent
         dispatchEvent: (event: Event) => void
       }
-      const late = String(data.url).endsWith('.css') ? 50 : 0
+      // A sheet named first- is answered after the app's own, as the shared
+      // stylesheet can be when menu's copy is slow.
+      const late = String(data.url).includes('/first-')
+        ? 120
+        : String(data.url).endsWith('.css')
+          ? 50
+          : 0
       setTimeout(
         () =>
           target.dispatchEvent(
@@ -363,6 +370,7 @@ function framed(
     if (
       answer === 'refuse' ||
       !url.pathname.startsWith('/app/') ||
+      url.pathname.includes('/first-refused') ||
       (fonts === 'refused' && url.pathname.endsWith('.woff2'))
     ) {
       reply({ refused: true })
@@ -1574,5 +1582,77 @@ describe('manifest: every chunk a chunk imports, directly or not', () => {
       ['card.js', ['icon.js', 'index.js']],
       ['route.js', ['card.js', 'icon.js', 'index.js']],
     ])
+  })
+})
+
+// The shared stylesheet comes before the app's own (shared-style.js), which
+// may override it: the page is the built one with a second sheet named
+// before the app's.
+describe('mochiPlugin: stylesheets in the order the page names them', () => {
+  function withFirst(name: string) {
+    const dist = mkdtempSync(path.join(tmpdir(), 'mochi-two-sheets-'))
+    cpSync(output, dist, { recursive: true })
+    writeFileSync(
+      path.join(dist, 'assets', name),
+      '#root { color: rgb(1, 2, 3); }'
+    )
+    const page = path.join(dist, 'index.html')
+    const html = readFileSync(page, 'utf8')
+    const named = /\["(\.\/assets\/[\w-]+\.css)"\]/.exec(html)
+    expect(named).not.toBeNull()
+    writeFileSync(
+      page,
+      html.replace(named![0], `["./assets/${name}","${named![1]}"]`)
+    )
+    return dist
+  }
+
+  it('adopts the sheets in that order when the first arrives last', async () => {
+    const dist = withFirst('first-sheet.css')
+    const shell = framed('mochi:bridge', 'script', true, false, dist)
+    try {
+      const app = await result(shell.frame)
+      expect(app.error).toBeUndefined()
+      const sheets = (
+        shell.frame() as unknown as {
+          document: { adoptedStyleSheets: CSSStyleSheet[] }
+        }
+      ).document.adoptedStyleSheets
+      // THE POINT: the slower first sheet still comes first.
+      expect(sheets).toHaveLength(2)
+      expect(sheets[0].cssRules[0].cssText).toMatch(/rgb\(1, 2, 3\)/)
+      expect(sheets[1].cssRules[0].cssText).toMatch(/background-image/)
+      // Both were in place before the app ran.
+      expect(app.styled).toBe(2)
+    } finally {
+      shell.dom.window.close()
+      rmSync(dist, { recursive: true, force: true })
+    }
+  })
+
+  it('links every sheet, in order, when the shell will not carry one', async () => {
+    const dist = withFirst('first-refused.css')
+    const shell = framed('mochi:bridge', 'script', true, false, dist)
+    try {
+      const app = await result(shell.frame)
+      expect(app.error).toBeUndefined()
+      const document = (
+        shell.frame() as unknown as {
+          document: Document & { adoptedStyleSheets: CSSStyleSheet[] }
+        }
+      ).document
+      // THE POINT: none adopted, which would put the app's own sheet after
+      // the linked first one only by luck; both linked, first first.
+      expect(document.adoptedStyleSheets).toHaveLength(0)
+      const links = [
+        ...document.querySelectorAll('link[rel="stylesheet"]'),
+      ].map((link) => link.getAttribute('href'))
+      expect(links).toHaveLength(2)
+      expect(links[0]).toMatch(/\/first-refused\.css$/)
+      expect(links[1]).toMatch(/\/style-[\w-]+\.css$/)
+    } finally {
+      shell.dom.window.close()
+      rmSync(dist, { recursive: true, force: true })
+    }
   })
 })
