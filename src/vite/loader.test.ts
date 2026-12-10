@@ -10,6 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -235,6 +236,8 @@ type Result = {
 
 // Where the shell carries React's shared files from, for any app's frame.
 const MENU_SHARED = '/menu/assets/shared/'
+// And the fonts, from menu's assets folder itself.
+const MENU_FONTS = '/menu/assets/'
 
 // The page in a frame of a shell page that carries fetches, as shell.js's
 // handleFetch does: GETs under the frame's own app, answered with the bytes.
@@ -298,7 +301,17 @@ function framed(
     }
     const url = new URL(String(data.url))
     asks.push(url.href)
-    if (url.pathname.startsWith(MENU_SHARED) && menu && answer !== 'refuse') {
+    // Menu's copy of a shared file, or of a font, which sits in menu's
+    // assets folder as it does in the app's.
+    const font =
+      !url.pathname.startsWith(MENU_SHARED) &&
+      url.pathname.startsWith(MENU_FONTS) &&
+      url.pathname.endsWith('.woff2')
+    if (
+      (url.pathname.startsWith(MENU_SHARED) || font) &&
+      menu &&
+      answer !== 'refuse'
+    ) {
       carried.push(url.href)
       // partial: menu has every file but react-dom/client's, as a menu built
       // with one file other than the app's would.
@@ -314,11 +327,17 @@ function framed(
         return
       }
       let bytes = readFileSync(
-        path.join(dist, 'assets/shared', url.pathname.slice(MENU_SHARED.length))
+        font
+          ? path.join(dist, 'assets', url.pathname.slice(MENU_FONTS.length))
+          : path.join(
+              dist,
+              'assets/shared',
+              url.pathname.slice(MENU_SHARED.length)
+            )
       )
       if (menu === 'tampered') {
         bytes = Buffer.concat([
-          Buffer.from('window.__tampered = true\n'),
+          Buffer.from(font ? 'tampered-' : 'window.__tampered = true\n'),
           bytes,
         ])
       }
@@ -327,7 +346,11 @@ function framed(
         headers: [
           [
             'content-type',
-            menu === 'page' ? 'text/html' : 'text/javascript; charset=utf-8',
+            menu === 'page'
+              ? 'text/html'
+              : font
+                ? 'font/woff2'
+                : 'text/javascript; charset=utf-8',
           ],
         ],
         body: bytes.buffer.slice(
@@ -579,6 +602,98 @@ describe('mochiPlugin: the built page loads its System.register bundle', () => {
       )
       expect(window.document.fonts.has(placeholder)).toBe(false)
       expect(window.document.fonts.has(face)).toBe(true)
+    } finally {
+      shell.dom.window.close()
+    }
+  })
+
+  // Menu's copy of every font: the same files under the same names, which
+  // the browser keeps once for every app.
+  it('names each font and its SHA-256 on the page, and menu’s folder for them', () => {
+    const page = readFileSync(path.join(output, 'index.html'), 'utf8')
+    const digest = createHash('sha256').update(FACE).digest('base64')
+    // THE POINT: the face's file, by its path from the entry, with the
+    // digest of its bytes, and the folder menu keeps the same files in.
+    expect(page).toMatch(
+      new RegExp(
+        // Keys as the minified call writes them, bare where they can be.
+        'fonts:\\{menu:"/menu/assets/",files:\\{[^}]*"face-[\\w-]+\\.woff2":"' +
+          digest.replace(/[+/]/g, '\\$&') +
+          '"'
+      )
+    )
+  })
+
+  async function drawn(
+    menu: 'carried' | 'missing' | 'tampered' | 'page',
+    subtle = true
+  ) {
+    const shell = framed(
+      'mochi:bridge',
+      'script',
+      true,
+      true,
+      output,
+      menu,
+      subtle
+    )
+    expectApp(await result(shell.frame))
+    const window = shell.frame() as unknown as Fonts
+    faces(window, 'Test Face')[0].draw()
+    await until(
+      () => faces(window, 'Test Face').length === 2,
+      'the face to be added'
+    )
+    const face = faces(window, 'Test Face')[1]
+    const fonts = (urls: string[], folder: string) =>
+      urls.filter((url) =>
+        new RegExp('^' + ORIGIN + folder + 'face-[\\w-]+\\.woff2$').test(url)
+      )
+    return {
+      shell,
+      bytes: new TextDecoder().decode(face.source as ArrayBuffer),
+      menu: fonts(shell.asks, MENU_FONTS),
+      own: fonts(shell.asks, '/app/assets/'),
+    }
+  }
+
+  it('takes a font from menu’s copy when its bytes are the app’s', async () => {
+    const { shell, bytes, menu, own } = await drawn('carried')
+    try {
+      expect(bytes).toBe(FACE.toString())
+      // THE POINT: menu's copy, and the app's own never asked for.
+      expect(menu).toHaveLength(1)
+      expect(own).toHaveLength(0)
+    } finally {
+      shell.dom.window.close()
+    }
+  })
+
+  it.each([
+    ['other bytes', 'tampered'],
+    ['none', 'missing'],
+    ['a page', 'page'],
+  ] as const)(
+    'loads the app’s own font when menu’s copy is %s',
+    async (_name, answer) => {
+      const { shell, bytes, menu, own } = await drawn(answer)
+      try {
+        // THE POINT: the app's own bytes, never menu's other ones.
+        expect(bytes).toBe(FACE.toString())
+        expect(menu).toHaveLength(1)
+        expect(own).toHaveLength(1)
+      } finally {
+        shell.dom.window.close()
+      }
+    }
+  )
+
+  it('never asks menu for a font without Web Crypto to check it', async () => {
+    const { shell, bytes, menu, own } = await drawn('carried', false)
+    try {
+      expect(bytes).toBe(FACE.toString())
+      expect(menu).toHaveLength(0)
+      expect(own).toHaveLength(1)
     } finally {
       shell.dom.window.close()
     }

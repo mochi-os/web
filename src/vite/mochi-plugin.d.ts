@@ -27,6 +27,9 @@ export function mochiPlugin(options?: MochiPluginOptions): Plugin
 /** The address of menu's folder of shared files, where apps look first. */
 export declare const MENU_SHARED: string
 
+/** The address of menu's assets folder, where apps look for their fonts first. */
+export declare const MENU_FONTS: string
+
 export type Manifest = [string[], Array<[number, number[]]>]
 
 /** React's shared files in the bundle's terms: see manifest(). */
@@ -49,6 +52,8 @@ export function loaderScript(
     names: Record<string, string>
     files: Record<string, string>
     menu: string
+    /** The app's fonts: each file's SHA-256, and menu's folder holding them. */
+    fonts?: { menu: string; files: Record<string, string> }
   } | null,
   rooted?: boolean
 ): Promise<string>

@@ -33,7 +33,10 @@
 // keeps once for all of them; it runs only when its digest is the one this
 // app was built with. Anything else - a shell that will not carry it, a menu
 // without it, other bytes under its name, no Web Crypto - and the app's own
-// copy runs, as if menu had none.
+// copy runs, as if menu had none. shared.fonts does the same for the app's
+// fonts: files each font to its SHA-256, menu the folder menu keeps the same
+// fonts in. A face the page draws with is fetched from menu's copy where the
+// bytes match, so the browser keeps one copy for every app.
 //
 // rooted says the app declares its own assets folder, served to anyone at
 // /<app>/assets/ (mochi-plugin.js reads it from app.json). Outside the shell,
@@ -140,38 +143,48 @@ export function loader(manifest, entry, styles, shared, rooted) {
     if (!bridged) return Promise.resolve(null)
     kind = kind || /javascript/i
     if (carrying[url]) return carrying[url]
-    function own() {
-      return requested(url, kind).then(function (body) {
-        return body && new TextDecoder().decode(body)
-      })
-    }
-    var copy = menu[url]
-    return (carrying[url] = copy
-      ? requested(copy.url, kind, MENU_PATIENCE)
-          .then(function (body) {
-            return verified(body, copy.digest)
-          })
-          .then(function (text) {
-            return text === null ? own() : text
-          })
-      : own())
+    return (carrying[url] = fetched(url, kind).then(function (body) {
+      return body && new TextDecoder().decode(body)
+    }))
   }
 
-  // Shared file URL in the app's own folder -> { url, digest }: menu's copy of
-  // it and the SHA-256 its bytes must have. Empty without Web Crypto (plain
-  // HTTP away from localhost, say): menu's bytes could not be checked, so
-  // they are not asked for, and the app's own copy is the only one.
+  // The bytes of url as the shell fetched them, as requested() gives them;
+  // for a shared file or font, menu's copy where that is the same bytes.
+  function fetched(url, kind) {
+    var copy = menu[url]
+    if (!copy) return requested(url, kind)
+    return requested(copy.url, kind, MENU_PATIENCE)
+      .then(function (body) {
+        return verified(body, copy.digest)
+      })
+      .then(function (body) {
+        return body === null ? requested(url, kind) : body
+      })
+  }
+
+  // Shared file or font URL in the app's own folder -> { url, digest }:
+  // menu's copy of it and the SHA-256 its bytes must have. Empty without Web
+  // Crypto (plain HTTP away from localhost, say): menu's bytes could not be
+  // checked, so they are not asked for, and the app's own copy is the only
+  // one.
   var subtle = window.crypto && window.crypto.subtle
   var menu = Object.create(null)
-  var digests = (subtle && shared && shared.files) || {}
-  Object.keys(digests).forEach(function (file) {
-    var address = new URL(file, base)
-    var name = address.pathname.slice(address.pathname.lastIndexOf('/') + 1)
-    menu[address.href] = {
-      url: new URL(shared.menu + name, location.href).href,
-      digest: digests[file],
-    }
-  })
+  function copies(files, folder) {
+    Object.keys((subtle && files) || {}).forEach(function (file) {
+      var address = new URL(file, base)
+      var name = address.pathname.slice(address.pathname.lastIndexOf('/') + 1)
+      menu[address.href] = {
+        url: new URL(folder + name, location.href).href,
+        digest: files[file],
+      }
+    })
+  }
+  if (shared) {
+    copies(shared.files, shared.menu)
+    // Fonts sit in menu's assets folder itself, where its own stylesheet
+    // names them (mochi-plugin.js, MENU_FONTS).
+    if (shared.fonts) copies(shared.fonts.files, shared.fonts.menu)
+  }
 
   // How long menu's copy has to start arriving before the app's own is asked
   // for instead. Menu's copy is the one to try, not the one the page needs: a
@@ -180,7 +193,7 @@ export function loader(manifest, entry, styles, shared, rooted) {
   // Once bytes come, the usual 15 s between reports applies.
   var MENU_PATIENCE = 10000
 
-  // The text of body when its SHA-256 is digest, else null.
+  // body when its SHA-256 is digest, else null.
   function verified(body, digest) {
     if (!body) return Promise.resolve(null)
     return subtle.digest('SHA-256', body).then(
@@ -189,7 +202,7 @@ export function loader(manifest, entry, styles, shared, rooted) {
         var text = ''
         for (var i = 0; i < bytes.length; i++)
           text += String.fromCharCode(bytes[i])
-        return btoa(text) === digest ? new TextDecoder().decode(body) : null
+        return btoa(text) === digest ? body : null
       },
       function () {
         return null
@@ -816,7 +829,7 @@ export function loader(manifest, entry, styles, shared, rooted) {
       return whole
     }
     function swap() {
-      requested(address, /font|woff|truetype|opentype/i).then(function (bytes) {
+      fetched(address, /font|woff|truetype|opentype/i).then(function (bytes) {
         try {
           document.fonts.delete(placeholder)
           var real = new FontFace(family, bytes || source, descriptors)

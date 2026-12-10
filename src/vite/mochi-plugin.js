@@ -95,6 +95,17 @@ function externals(theirs, packages) {
 // menu's build emits into and the shell's rule (SHARED_FILE) to one another.
 export const MENU_SHARED = '/menu/assets/shared/'
 
+// Where every framed app looks for its fonts first: menu's own assets folder.
+// The fonts come from lib/web's theme, so menu's build writes the same files
+// under the same names as every app's, and the shell carries them to any
+// app's frame (shell.js, SHARED_FONT). Each app downloaded its own copy of
+// the same bytes before: IBM Plex Mono where a page shows monospace text
+// (about 15 KB a weight), and Atkinson Hyperlegible for everything under the
+// dyslexia font preference (about 35 KB for normal and bold). Text in the
+// default system font downloads none.
+// Exported for menu's tests, as MENU_SHARED is.
+export const MENU_FONTS = '/menu/assets/'
+
 /**
  * The page's inline loader script, in place of the module script that would
  * load the entry. shared, where the build left React external, is { names,
@@ -455,6 +466,8 @@ export function mochiPlugin(options = {}) {
         const files = built ? bundled(built) : undefined
         const directory = path.posix.dirname(context.chunk.fileName)
         const relative = (file) => path.posix.relative(directory, file)
+        const digest = (bytes) =>
+          createHash('sha256').update(bytes).digest('base64')
         let page
         if (built) {
           page = { names: {}, files: {}, menu: MENU_SHARED }
@@ -462,9 +475,22 @@ export function mochiPlugin(options = {}) {
             page.names[name] = relative(file)
           }
           for (const file of built.files) {
-            page.files[relative(inBundle(file.fileName))] = createHash('sha256')
-              .update(file.code)
-              .digest('base64')
+            page.files[relative(inBundle(file.fileName))] = digest(file.code)
+          }
+        }
+        // The fonts, by the same rule: menu's copy where its bytes are this
+        // build's. Not tied to React's files, which an app can be built
+        // without; only to taking from menu at all.
+        if (shared) {
+          const fonts = {}
+          for (const item of Object.values(context.bundle)) {
+            if (item.type === 'asset' && item.fileName.endsWith('.woff2')) {
+              fonts[relative(item.fileName)] = digest(item.source)
+            }
+          }
+          if (Object.keys(fonts).length > 0) {
+            page = page ?? { names: {}, files: {}, menu: MENU_SHARED }
+            page.fonts = { menu: MENU_FONTS, files: fonts }
           }
         }
         const script = await loaderScript(

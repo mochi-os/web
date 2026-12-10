@@ -9,6 +9,8 @@ export function loader(
     names: Record<string, string>
     files: Record<string, string>
     menu: string
+    /** The app's fonts: each file's SHA-256, and menu's folder holding them. */
+    fonts?: { menu: string; files: Record<string, string> }
   } | null,
   rooted?: boolean
 ): void
