@@ -124,6 +124,53 @@ describe('shared stylesheet: the app’s own sheet', () => {
     expectSameCascade(whole, shared, css!)
   })
 
+  it.each([
+    // A shorthand whose longhands start with another word: gap sets row-gap
+    // and column-gap, so .own came before .s on the row gap, and moved after
+    // it would win on an element carrying both.
+    ['gap', 'row-gap'],
+    ['gap', 'column-gap'],
+    ['grid-gap', 'row-gap'],
+    ['columns', 'column-count'],
+    ['place-items', 'align-items'],
+    ['place-content', 'justify-content'],
+    // In pieces: text-wrap is also a Tailwind class, which Tailwind would
+    // find in this file and write into every app's shared sheet.
+    ['white-space', ['text', 'wrap'].join('-')],
+    ['font', 'line-height'],
+    ['word-wrap', 'overflow-wrap'],
+    // Logical and physical names for one value.
+    ['inline-size', 'width'],
+    ['block-size', 'height'],
+    ['vertical-align', 'baseline-shift'],
+    ['page-break-before', 'break-before'],
+  ])(
+    'brings back a shared rule across %s and %s, either way round',
+    (first, second) => {
+      for (const [own, theirs] of [
+        [first, second],
+        [second, first],
+      ]) {
+        const shared = `${LAYERS}@layer utilities{.s{${theirs}:1px}}`
+        const whole = `${LAYERS}@layer utilities{.own{${own}:2px}.s{${theirs}:1px}}`
+        const { css } = split(whole, shared)
+        // THE POINT: .s is carried again after .own.
+        expect(css, `${own} then ${theirs}`).toBe(
+          `@layer utilities{.own{${own}:2px}.s{${theirs}:1px}}`
+        )
+      }
+    }
+  )
+
+  it('keeps the whole sheet for a rule that sets all', () => {
+    // all resets every property, so it contests every rule after it.
+    const shared = `${LAYERS}@layer utilities{.s{color:red}}`
+    const whole = `${LAYERS}@layer utilities{.own{all:unset}.s{color:red}}`
+    const result = split(whole, shared)
+    expect(result.css).toBeNull()
+    expect(result.reason).toMatch(/all/)
+  })
+
   it('brings back nothing for an own rule in another layer', () => {
     // A base rule loses to every utility whatever the order.
     const shared = `${LAYERS}@layer utilities{.pad2{padding:2px}}`

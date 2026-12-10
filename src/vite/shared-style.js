@@ -226,12 +226,40 @@ function pieces(text, separator) {
 // (the later for normal declarations, the earlier for !important ones), and
 // an unlayered rule beats every layered one, wherever each sits. So each
 // family is named with the layers around it (layer()).
+//
+// The first word alone misses a shorthand whose longhands start with another
+// word, and a logical name that shares its value with a physical one. Missed,
+// an own gap-6 came before a shared gap-x-3 in market's whole sheet and moved
+// after it, so an element carrying both took a 24px column gap, not 12px.
+// These join one family each, by first word or by whole name.
+const JOINED = {
+  row: 'gap', // gap sets row-gap
+  column: 'gap', // and column-gap; columns sets column-count and column-width
+  columns: 'gap',
+  place: 'align', // place-items sets align-items and justify-items
+  justify: 'align',
+  white: 'text', // white-space sets text-wrap-mode
+  line: 'font', // font sets line-height
+  baseline: 'vertical', // vertical-align sets baseline-shift and
+  alignment: 'vertical', // alignment-baseline
+  page: 'break', // page-break-before is break-before by another name
+}
+const ALIASES = {
+  'grid-gap': 'gap',
+  'grid-row-gap': 'gap',
+  'grid-column-gap': 'gap',
+  'word-wrap': 'overflow', // overflow-wrap by another name
+  'inline-size': 'width', // width in a horizontal writing mode
+  'block-size': 'height',
+}
 function family(property) {
   const name = property.trim().toLowerCase()
   if (name.startsWith('--')) return name
   const bare = name.replace(/^-(webkit|moz|ms|o)-/, '')
   if (/^(top|right|bottom|left)$/.test(bare)) return 'inset'
-  return bare.split('-')[0]
+  if (ALIASES[bare]) return ALIASES[bare]
+  const first = bare.split('-')[0]
+  return JOINED[first] ?? first
 }
 
 // The cascade layer a leaf sits in: its @layer at-rules, outermost first,
@@ -448,6 +476,14 @@ export function split(whole, shared) {
   for (let i = 0; i < own.length; i++) {
     if (own[i].kind === 'statement' && !place.has(ownKeys[i])) {
       return { css: null, reason: `the app declares ${own[i].text}` }
+    }
+  }
+
+  // all sets every property, so it contests every rule around it, which no
+  // family says.
+  for (const leaf of own) {
+    if ([...leaf.families].some((name) => name.endsWith('|all'))) {
+      return { css: null, reason: `${leaf.text.slice(0, 80)} sets all` }
     }
   }
 
