@@ -23,7 +23,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { build } from 'vite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { mochiPlugin } from './mochi-plugin.js'
-import { ownName, sharedSource } from './shared-style.js'
+import { ownName, sharedSource, sharedStyle } from './shared-style.js'
 
 // lib/web installs Tailwind's Vite plugin but not Tailwind itself, which each
 // app installs: the one the plugin runs with is linked in, as an app has it.
@@ -50,10 +50,10 @@ function styles(dist: string): string[] {
   return JSON.parse(found![1])
 }
 
-beforeAll(async () => {
-  root = mkdtempSync(path.join(tmpdir(), 'mochi-shared-style-'))
-  const modules = path.join(root, 'node_modules')
-  mkdirSync(modules)
+// An app's folder at folder, with the packages its sheet imports installed.
+function install(folder: string) {
+  const modules = path.join(folder, 'node_modules')
+  mkdirSync(modules, { recursive: true })
   symlinkSync(realpathSync(TAILWIND), path.join(modules, 'tailwindcss'), 'dir')
   // tw-animate-css's place: every app installs it, lib/web does not, and
   // the sheet only needs it there to import.
@@ -68,6 +68,11 @@ beforeAll(async () => {
     })
   )
   writeFileSync(path.join(animate, 'index.css'), '')
+}
+
+beforeAll(async () => {
+  root = mkdtempSync(path.join(tmpdir(), 'mochi-shared-style-'))
+  install(root)
   mkdirSync(path.join(root, 'src'))
   writeFileSync(
     path.join(root, 'index.html'),
@@ -136,6 +141,50 @@ describe('mochiPlugin: the shared stylesheet in a built app', () => {
       readFileSync(path.join(split, ownSheet), 'utf8').length
     )
   })
+})
+
+describe('sharedStyle', () => {
+  it('builds the same sheet whatever the app’s own source holds', async () => {
+    // Two apps, each with a class of its own in a component, where
+    // Tailwind's own scan would find it. In pieces, as OWN is.
+    const sheets = []
+    for (const colour of ['[#0a0b0c]', '[#0d0e0f]']) {
+      const app = path.join(root, `app-${colour.slice(2, 8)}`)
+      install(app)
+      mkdirSync(path.join(app, 'src'))
+      writeFileSync(
+        path.join(app, 'src/App.tsx'),
+        `export const App = () => <div className="${['bg', colour].join('-')}" />\n`
+      )
+      sheets.push(await sharedStyle(app))
+    }
+    const [a, b] = sheets
+    expect(a).not.toBeNull()
+    // THE POINT: menu serves one copy of this sheet for every app, by name
+    // and digest. Were an app's own classes in it, each app's would differ,
+    // match menu's in none, and every app would quietly load its own again.
+    expect(b!.code).toBe(a!.code)
+    expect(b!.fileName).toBe(a!.fileName)
+    expect(a!.code).not.toContain('#0a0b0c')
+    expect(b!.code).not.toContain('#0d0e0f')
+  }, 180000)
+
+  it('refuses a sheet that names a file', async () => {
+    // The shared sheet sits in menu's folder as well as the app's, so an
+    // address relative to either would be wrong in the other.
+    const library = path.join(root, 'library')
+    mkdirSync(path.join(library, 'src/styles'), { recursive: true })
+    writeFileSync(
+      path.join(library, 'src/styles/theme.css'),
+      '.mark { background-image: url("https://example.invalid/a.png") }\n'
+    )
+    writeFileSync(path.join(library, 'src/styles/utilities.css'), '')
+    const app = path.join(root, 'app-library')
+    install(app)
+    await expect(sharedStyle(app, library)).rejects.toThrow(
+      'the shared stylesheet names a file'
+    )
+  }, 180000)
 })
 
 describe('ownName', () => {
