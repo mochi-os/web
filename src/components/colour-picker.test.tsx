@@ -20,6 +20,81 @@ function show(value: string) {
   )
 }
 
+describe('ColourPicker canvases', () => {
+  function canvases(onChange = vi.fn()) {
+    const { container } = render(
+      <I18nProvider i18n={i18n}>
+        <ColourPicker value='#f87171' onChange={onChange} />
+      </I18nProvider>
+    )
+    const [box, hue] = Array.from(container.querySelectorAll('canvas'))
+    for (const canvas of [box, hue]) {
+      canvas.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
+    }
+    return { box, hue, onChange }
+  }
+
+  // A finger dragging on a canvas must neither scroll the page nor pull the
+  // drawer the picker is shown in: React's touchmove is passive, so only CSS
+  // and vaul's opt-out can keep them still.
+  it('keeps a touch drag on the canvases from scrolling or pulling the drawer', () => {
+    const { box, hue } = canvases()
+    for (const canvas of [box, hue]) {
+      expect(canvas.className).toContain('touch-none')
+      expect(canvas.hasAttribute('data-vaul-no-drag')).toBe(true)
+      expect(canvas.getAttribute('aria-hidden')).toBe('true')
+    }
+  })
+
+  it('follows a pointer from press to release, and no further', () => {
+    const { box, hue, onChange } = canvases()
+    fireEvent.pointerDown(box, { pointerId: 3, clientX: 100, clientY: 0 })
+    expect(onChange).toHaveBeenLastCalledWith('#ff0000')
+    onChange.mockClear()
+    fireEvent.pointerMove(box, { pointerId: 3, clientX: 0, clientY: 100 })
+    expect(onChange).toHaveBeenLastCalledWith('#000000')
+    fireEvent.pointerUp(box, { pointerId: 3 })
+    onChange.mockClear()
+    fireEvent.pointerMove(box, { pointerId: 3, clientX: 50, clientY: 50 })
+    expect(onChange).not.toHaveBeenCalled()
+
+    fireEvent.pointerDown(hue, { pointerId: 4, clientX: 0, clientY: 0 })
+    expect(onChange).toHaveBeenCalledTimes(1)
+    fireEvent.pointerCancel(hue, { pointerId: 4 })
+    fireEvent.pointerMove(hue, { pointerId: 4, clientX: 50, clientY: 0 })
+    expect(onChange).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ColourPicker names', () => {
+  it('names every swatch, says which is chosen, and labels the hex field', () => {
+    const { container } = render(
+      <I18nProvider i18n={i18n}>
+        <ColourPicker value={PRESET_COLOURS[2]} onChange={vi.fn()} />
+      </I18nProvider>
+    )
+    const swatches = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        'button[style*="background-color"]'
+      )
+    )
+    expect(swatches).toHaveLength(PRESET_COLOURS.length)
+    const names = swatches.map((s) => s.getAttribute('aria-label'))
+    expect(names.every((n) => n && !n.startsWith('#'))).toBe(true)
+    expect(new Set(names).size).toBe(PRESET_COLOURS.length)
+    expect(screen.getByRole('button', { name: 'Red' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(screen.getByRole('button', { name: 'Blue' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+    expect(screen.getByRole('textbox', { name: 'Hex code' })).toBeTruthy()
+  })
+})
+
 describe('ColourPicker collapsible', () => {
   it('puts the custom toggle on the row of preset swatches', () => {
     const { container } = show(PRESET_COLOURS[2])

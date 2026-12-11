@@ -1,11 +1,17 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  Fragment,
+  useMemo,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { t } from '@lingui/core/macro'
 import { Trans } from '@lingui/react/macro'
 import type { UploadSlice } from '../lib/upload-slices'
-import { Check, RotateCcw, X } from 'lucide-react'
+import { Check, GripVertical, RotateCcw, X } from 'lucide-react'
 import {
   Attachment,
   AttachmentAction,
@@ -29,6 +35,7 @@ import { Textarea } from './ui/textarea'
 import { useDragReorder } from '../hooks/use-drag-reorder'
 import { useFormat } from '../hooks/use-format'
 import { getFileIcon, isMedia } from '../lib/attachment-utils'
+import { isComposing } from '../lib/composing'
 import { cn } from '../lib/utils'
 import { AssetImage } from './asset-image'
 
@@ -86,7 +93,12 @@ export interface AttachmentComposerProps {
    * as it takes, so every attachment is on screen at once.
    */
   layout?: 'row' | 'grid'
-  /** `inline` is a small thumbnail beside the name; `tile` is a square preview. */
+  /**
+   * `inline` is a small thumbnail beside the name. `tile` draws images and
+   * video as square previews filling the grid's columns, and every other file
+   * as a one-line row, two to a line where there is room: a document's icon
+   * says nothing a row does not, and its name is what tells it apart.
+   */
   preview?: 'inline' | 'tile'
   state?: ComposerFileState
   onRemove?: (index: number) => void
@@ -109,7 +121,9 @@ export interface AttachmentComposerProps {
    */
   blockLabels?: { media?: ReactNode; files?: ReactNode }
   /**
-   * Rendered as the last cell of the grid, for the app's own "add files" tile.
+   * The app's own "add files" tile. Rendered as the last cell of the grid,
+   * except in a grouped tile grid, where it closes the media block: the square
+   * cells are its own shape, and after the rows it would sit alone on a line.
    */
   addSlot?: ReactNode
   /** Offered when `state` is `error`. */
@@ -218,16 +232,25 @@ export function AttachmentComposer({
         }
       : {}
 
+  // Where the add slot is drawn: before the first file in a grouped tile grid,
+  // after everything otherwise.
+  const addAt = preview === 'tile' && groupMedia ? mediaCount : items.length
+
   // The rule goes in front of the first file. `w-full` is what breaks the line
   // in a wrapping flex row; grid only, since in the scrolling row it would be a
-  // gap as wide as the composer.
+  // gap as wide as the composer. An add tile closing an empty media block needs
+  // it as much as a photo does, or the first row would share its line.
   const dividerAt =
     layout === 'grid' &&
     groupMedia &&
-    mediaCount > 0 &&
-    mediaCount < items.length
+    mediaCount < items.length &&
+    (mediaCount > 0 || (addAt === mediaCount && addSlot != null))
       ? mediaCount
       : -1
+
+  // A tile's cell widths assume this gap; the group is the size container the
+  // column count is read from.
+  const groupClass = layout === 'grid' ? '@container w-full gap-2' : undefined
 
   return (
     <div className={cn('space-y-1', className)}>
@@ -236,7 +259,11 @@ export function AttachmentComposer({
           {blockLabels.media}
         </div>
       )}
-      <AttachmentGroup layout={layout} {...getGroupProps()}>
+      <AttachmentGroup
+        layout={layout}
+        className={groupClass}
+        {...getGroupProps()}
+      >
         {order.flatMap((index, position) => {
           const item = items[index]
           const FileIcon = getFileIcon(item.type)
@@ -254,14 +281,22 @@ export function AttachmentComposer({
             Math.round((slice?.fraction ?? 0) * item.size)
           )
           const totalLabel = formatFileSize(item.size)
-          const meta =
+          const bytes =
             slice?.state === 'uploading' ? (
               <Trans>
                 {sentLabel} of {totalLabel}
               </Trans>
-            ) : (
-              (item.meta ?? (item.caption || totalLabel))
-            )
+            ) : null
+          const meta = bytes ?? item.meta ?? (item.caption || totalLabel)
+          // A preview says which file it is, so its tile prints only what has
+          // to be said: what the caller flagged, or the bytes on the wire. The
+          // name, caption and size stay in its tooltip.
+          const notice = bytes ?? item.meta
+
+          const add =
+            position === addAt ? (
+              <Fragment key='add-slot'>{addSlot}</Fragment>
+            ) : null
 
           const rule =
             position === dividerAt ? (
@@ -278,13 +313,73 @@ export function AttachmentComposer({
               </div>
             ) : null
 
+          if (preview === 'tile' && !isMedia(item.type)) {
+            return [
+              add,
+              rule,
+              <Attachment
+                key={item.key}
+                state={itemState}
+                progress={slice}
+                size='sm'
+                title={item.name}
+                {...getItemProps(position)}
+                {...keyProps(position)}
+                className={cn(
+                  dragClass,
+                  // Full width on a narrow composer, two to a line on a wider
+                  // one, less half the grid's gap-2. Solid like the tiles
+                  // beside it, where an inline chip is dashed while staged.
+                  'w-full min-w-0 flex-nowrap data-[state=idle]:border-solid focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none @min-[28rem]:w-[calc(50%_-_var(--spacing))]',
+                  draggingIndex === position &&
+                    'ring-primary z-10 scale-[1.02] shadow-lg ring-2'
+                )}
+              >
+                {canDrag && (
+                  // The tiles' grip and position chip, for the same reason: the
+                  // grab cursor is invisible on touch.
+                  <span
+                    aria-hidden
+                    className='text-muted-foreground -me-1 flex shrink-0 items-center text-[11px] font-medium'
+                  >
+                    <GripVertical className='size-3' />
+                    {position + 1}
+                  </span>
+                )}
+                <AttachmentMedia variant='icon'>
+                  <FileIcon />
+                </AttachmentMedia>
+                <AttachmentContent>
+                  <AttachmentTitle>{item.name}</AttachmentTitle>
+                  <AttachmentDescription>{meta}</AttachmentDescription>
+                </AttachmentContent>
+                {item.badge && <span className='shrink-0'>{item.badge}</span>}
+                {removable && (
+                  <AttachmentActions>
+                    <AttachmentAction
+                      onClick={() => onRemove?.(index)}
+                      aria-label={t`Remove`}
+                    >
+                      <X className='size-4' />
+                    </AttachmentAction>
+                  </AttachmentActions>
+                )}
+              </Attachment>,
+            ]
+          }
+
           if (preview === 'tile') {
             return [
+              add,
               rule,
               <AttachmentTile
                 key={item.key}
                 name={item.name}
                 meta={meta}
+                notice={notice}
+                title={[item.name, item.caption, totalLabel]
+                  .filter(Boolean)
+                  .join('\n')}
                 previewUrl={item.previewUrl}
                 previewKind={item.previewKind}
                 icon={<FileIcon />}
@@ -303,6 +398,7 @@ export function AttachmentComposer({
                     : undefined
                 }
                 captionLabel={item.caption ? t`Edit caption` : t`Add caption`}
+                captioned={Boolean(item.caption)}
                 {...getItemProps(position)}
                 {...keyProps(position)}
                 className={dragClass}
@@ -311,6 +407,7 @@ export function AttachmentComposer({
           }
 
           return [
+            add,
             rule,
             <Attachment
               key={item.key}
@@ -359,7 +456,7 @@ export function AttachmentComposer({
             </Attachment>,
           ]
         })}
-        {addSlot}
+        {addAt >= items.length && addSlot}
       </AttachmentGroup>
       {state === 'error' && onRetry && (
         <button
@@ -433,7 +530,12 @@ export function AttachmentCaptionDialog({
             onChange={(event) => setValue(event.target.value)}
             onKeyDown={(event) => {
               // Captions are a line or two; Enter saves, Shift+Enter breaks.
-              if (event.key === 'Enter' && !event.shiftKey) {
+              // An Enter confirming an input method's candidate is its own.
+              if (
+                event.key === 'Enter' &&
+                !event.shiftKey &&
+                !isComposing(event)
+              ) {
                 event.preventDefault()
                 onSave(value.trim())
               }

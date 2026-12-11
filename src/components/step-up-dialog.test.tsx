@@ -197,6 +197,104 @@ describe('StepUpDialog OAuth wait', () => {
   })
 })
 
+describe('StepUpDialog automatic code email', () => {
+  function emailClient(send: () => Promise<void>): StepUpClient {
+    return {
+      methods: async () => ['email'],
+      send,
+      verifyEmail: async () => ({ token: '' }),
+      verifyTotp: async () => ({ token: '' }),
+      passkeyBegin: async () => ({ ceremony: '', options: {} }),
+      passkeyFinish: async () => ({ token: '' }),
+      oauthProviders: async () => [],
+      oauthVerify: async () => ({ token: '' }),
+    } as StepUpClient
+  }
+
+  function show(client: StepUpClient) {
+    view(
+      <StepUpDialog
+        open
+        onOpenChange={() => {}}
+        title='Confirm'
+        client={client}
+        onVerified={() => {}}
+      />
+    )
+  }
+
+  it('shows the code field once the email has gone', async () => {
+    show(emailClient(async () => {}))
+    expect(await screen.findByLabelText('Email code')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Send email' })).toBeNull()
+  })
+
+  it('says why when the email could not be sent, and offers to send it', async () => {
+    show(
+      emailClient(() =>
+        Promise.reject({
+          response: {
+            data: { error: 'limit', message: 'Too many codes; wait a minute' },
+          },
+        })
+      )
+    )
+    expect(
+      await screen.findByText('Too many codes; wait a minute')
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send email' })).toBeEnabled()
+    expect(screen.queryByLabelText('Email code')).toBeNull()
+  })
+
+  it('falls back to its own words when the server gave none', async () => {
+    show(emailClient(() => Promise.reject({})))
+    expect(
+      await screen.findByText("Couldn't send the code. Please try again.")
+    ).toBeInTheDocument()
+    expect(screen.queryByLabelText('Email code')).toBeNull()
+  })
+})
+
+// Typing with an input method, Enter confirms the candidate it offers; the
+// code is sent on the Enter after.
+describe('StepUpDialog code fields', () => {
+  for (const [label, factor] of [
+    ['Email code', 'verifyEmail'],
+    ['Authenticator code', 'verifyTotp'],
+  ] as const) {
+    it(`leaves an Enter in the ${label} field that confirms an input method candidate to it`, async () => {
+      const verify = vi.fn(async () => ({ token: 'proof' }))
+      const client = {
+        methods: async () => ['email', 'totp'],
+        send: async () => {},
+        verifyEmail: async () => ({ token: '' }),
+        verifyTotp: async () => ({ token: '' }),
+        passkeyBegin: async () => ({ ceremony: '', options: {} }),
+        passkeyFinish: async () => ({ token: '' }),
+        oauthProviders: async () => [],
+        oauthVerify: async () => ({ token: '' }),
+        [factor]: verify,
+      } as StepUpClient
+      view(
+        <StepUpDialog
+          open
+          onOpenChange={() => {}}
+          title='Confirm'
+          client={client}
+          onVerified={() => {}}
+        />
+      )
+      const field = await screen.findByLabelText(label)
+      fireEvent.change(field, { target: { value: '123456' } })
+      fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
+      fireEvent.keyDown(field, { key: 'Enter', keyCode: 229 })
+      expect(verify).not.toHaveBeenCalled()
+      fireEvent.keyDown(field, { key: 'Enter' })
+      await waitFor(() => expect(verify).toHaveBeenCalledWith('123456'))
+    })
+  }
+})
+
 describe('StepUpDialog deferred proof', () => {
   it('spends an earned proof once, so a retry earns a fresh one', async () => {
     const { client, resolve } = deferredClient()

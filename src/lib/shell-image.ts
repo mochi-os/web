@@ -15,7 +15,8 @@
 // author chose - a markdown image naming one of the app's own actions - runs
 // nothing as the reader. Each use is revalidated, as the address no longer
 // differs per account. Anything the shell will not carry - another app's
-// image, an older shell, an SVG, a refusal - loads as before.
+// image, an older shell, a refusal - loads as before. An SVG is carried too:
+// shown by an <img>, from an object URL or its own address, it runs no script.
 
 import { useEffect, useState } from 'react'
 import { rewritesPath } from './http'
@@ -66,9 +67,10 @@ type Entry = {
 
 const entries = new Map<string, Entry>()
 
-// Raster images only. An SVG keeps its own address: the policy the server
-// serves it under would not survive into an object URL.
-const raster = /^image\/(?!svg)[\w.+-]+/i
+// Images only, SVG among them: the policy the server serves an SVG under does
+// not survive into an object URL, but an <img> runs none of its script either
+// way, and the address the page would otherwise show carries the asset token.
+const image = /^image\/[\w.+-]+/i
 
 const direct: Outcome = { object: null, missing: false }
 
@@ -95,7 +97,7 @@ async function load(url: string): Promise<Outcome> {
     reply.headers.find(
       ([name]) => name.toLowerCase() === 'content-type'
     )?.[1] ?? ''
-  if (!raster.test(type)) return direct
+  if (!image.test(type)) return direct
   return {
     object: URL.createObjectURL(new Blob([reply.body], { type })),
     missing: false,
@@ -133,6 +135,25 @@ function release(url: string, entry: Entry) {
       if (object) URL.revokeObjectURL(object)
     })
   }, LINGER)
+}
+
+/**
+ * Fetches an image ahead of an element that may show it soon, such as the
+ * neighbours of the picture a viewer shows. Through the shell it takes the
+ * entry the element's useAssetImage will use, held for the linger; a page
+ * loading its images itself warms the browser's cache with a plain load. In
+ * the shell's frame an image the shell does not carry is left alone: the
+ * frame's opaque origin keeps nothing a load would fetch.
+ */
+export function preloadAssetImage(src: string): void {
+  const url = carriedImage(src)
+  if (url) {
+    release(url, acquire(url))
+    return
+  }
+  if (isInShell() || typeof Image === 'undefined') return
+  const element = new Image()
+  element.src = src
 }
 
 export type AssetImageState = {

@@ -3,7 +3,6 @@
 
 // Map display component using Leaflet
 
-import { t } from '@lingui/core/macro'
 import {
   createContext,
   useContext,
@@ -12,7 +11,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import L from 'leaflet'
+import type { DivIcon, Map as LeafletMap } from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 
 /** A raster tile source: a URL template with {z}/{x}/{y}, and the credit it requires. */
@@ -71,21 +70,44 @@ const greenMarkerSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 
   <circle cx="12" cy="12" r="5" fill="white"/>
 </svg>`
 
-const blueMarkerIcon = L.divIcon({
-  html: blueMarkerSvg,
-  className: '',
-  iconSize: [24, 36],
-  iconAnchor: [12, 36],
-  popupAnchor: [0, -36],
-})
+type Leaflet = typeof import('leaflet')
 
-const greenMarkerIcon = L.divIcon({
-  html: greenMarkerSvg,
-  className: '',
-  iconSize: [24, 36],
-  iconAnchor: [12, 36],
-  popupAnchor: [0, -36],
-})
+// Leaflet loads with the first map built, not with every page that could show
+// one: it is the largest package in the library. A failed load is forgotten so
+// the next map asks again.
+let leaflet: Promise<Leaflet> | null = null
+function loadLeaflet(): Promise<Leaflet> {
+  leaflet ??= import('leaflet').then(
+    (module) => module.default,
+    (error: unknown) => {
+      leaflet = null
+      throw error
+    }
+  )
+  return leaflet
+}
+
+// The marker icons, made once Leaflet is there to make them
+let markerIcons: { blue: DivIcon; green: DivIcon } | null = null
+function markers(L: Leaflet): { blue: DivIcon; green: DivIcon } {
+  markerIcons ??= {
+    blue: L.divIcon({
+      html: blueMarkerSvg,
+      className: '',
+      iconSize: [24, 36],
+      iconAnchor: [12, 36],
+      popupAnchor: [0, -36],
+    }),
+    green: L.divIcon({
+      html: greenMarkerSvg,
+      className: '',
+      iconSize: [24, 36],
+      iconAnchor: [12, 36],
+      popupAnchor: [0, -36],
+    }),
+  }
+  return markerIcons
+}
 
 // Calculate curved arc points between two coordinates
 // Uses great circle for long distances, quadratic bezier for short distances
@@ -221,8 +243,6 @@ export interface MapViewProps {
   category?: string
   /** Origin point for two-point display (e.g., current location for travelling) */
   origin?: { lat: number; lon: number; name?: string }
-  /** Show user's current location as origin (uses geolocation API) */
-  showCurrentLocation?: boolean
   /** Aspect ratio as "width/height", e.g. "2/1" for 2:1. Defaults to "2/1" */
   aspectRatio?: string
   interactive?: boolean
@@ -277,14 +297,13 @@ export function MapView({
   zoom,
   category,
   origin,
-  showCurrentLocation = false,
   aspectRatio = '2/1',
   interactive = false,
   lazy = false,
   className = '',
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
-  const mapRef = useRef<L.Map | null>(null)
+  const mapRef = useRef<LeafletMap | null>(null)
   const tiles = useMapTiles()
   const [near, setNear] = useState(!lazy)
 
@@ -307,38 +326,11 @@ export function MapView({
     observer.observe(container)
     return () => observer.disconnect()
   }, [near])
-  const [currentLocation, setCurrentLocation] = useState<{
-    lat: number
-    lon: number
-  } | null>(null)
 
-  // Get current location if requested
-  useEffect(() => {
-    if (showCurrentLocation && navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          setCurrentLocation({
-            lat: position.coords.latitude,
-            lon: position.coords.longitude,
-          })
-        },
-        () => {
-          // Geolocation failed or denied - silently ignore
-        },
-        { timeout: 5000, maximumAge: 60000 }
-      )
-    }
-  }, [showCurrentLocation])
-
-  // Determine the origin point (explicit origin or current location)
-  // Use primitive values for stable dependencies
-  const originLat =
-    origin?.lat ?? (showCurrentLocation ? currentLocation?.lat : undefined)
-  const originLon =
-    origin?.lon ?? (showCurrentLocation ? currentLocation?.lon : undefined)
-  const originName =
-    origin?.name ??
-    (showCurrentLocation && currentLocation ? t`Current location` : undefined)
+  // The origin point, as primitive values for stable dependencies
+  const originLat = origin?.lat
+  const originLon = origin?.lon
+  const originName = origin?.name
   const hasOrigin = originLat != null && originLon != null
 
   // Calculate effective zoom
@@ -347,95 +339,113 @@ export function MapView({
   useEffect(() => {
     if (!near || !containerRef.current || mapRef.current) return
 
-    // Create map
-    const map = L.map(containerRef.current, {
-      zoomControl: interactive,
-      dragging: interactive,
-      touchZoom: interactive,
-      scrollWheelZoom: interactive,
-      doubleClickZoom: interactive,
-      boxZoom: interactive,
-      keyboard: interactive,
-      attributionControl: false,
-    })
+    let built: LeafletMap | null = null
+    let cancelled = false
+    loadLeaflet().then(
+      (L) => {
+        const container = containerRef.current
+        if (cancelled || !container || mapRef.current) return
+        const icons = markers(L)
 
-    // Add custom attribution control without Leaflet prefix
-    L.control.attribution({ prefix: false }).addTo(map)
+        // Create map
+        const map = L.map(container, {
+          zoomControl: interactive,
+          dragging: interactive,
+          touchZoom: interactive,
+          scrollWheelZoom: interactive,
+          doubleClickZoom: interactive,
+          boxZoom: interactive,
+          keyboard: interactive,
+          attributionControl: false,
+        })
 
-    L.tileLayer(tiles.url, {
-      attribution: escapeHtml(tiles.attribution),
-      maxZoom: 19,
-    }).addTo(map)
+        // Add custom attribution control without Leaflet prefix
+        L.control.attribution({ prefix: false }).addTo(map)
 
-    // Style the attribution to be more subtle
-    const attrib = map
-      .getContainer()
-      .querySelector('.leaflet-control-attribution')
-    if (attrib instanceof HTMLElement) {
-      attrib.style.fontSize = '9px'
-      attrib.style.opacity = '0.6'
-      attrib.style.padding = '0 4px'
-    }
+        L.tileLayer(tiles.url, {
+          attribution: escapeHtml(tiles.attribution),
+          maxZoom: 19,
+        }).addTo(map)
 
-    if (hasOrigin && originLat != null && originLon != null) {
-      // Two-point display: show origin, destination, and line
-      // Calculate arc first to get unwrapped destination longitude (for date line crossing)
-      const { points: arcPoints, destLon } = greatCircleArc(
-        originLat,
-        originLon,
-        lat,
-        lon
-      )
+        // Style the attribution to be more subtle
+        const attrib = map
+          .getContainer()
+          .querySelector('.leaflet-control-attribution')
+        if (attrib instanceof HTMLElement) {
+          attrib.style.fontSize = '9px'
+          attrib.style.opacity = '0.6'
+          attrib.style.padding = '0 4px'
+        }
 
-      // Add origin marker
-      const originMarker = L.marker([originLat, originLon], {
-        icon: blueMarkerIcon,
-        interactive,
-      }).addTo(map)
-      if (originName && interactive) {
-        originMarker.bindPopup(textPopup(originName))
+        if (hasOrigin && originLat != null && originLon != null) {
+          // Two-point display: show origin, destination, and line
+          // Calculate arc first to get unwrapped destination longitude (for date line crossing)
+          const { points: arcPoints, destLon } = greatCircleArc(
+            originLat,
+            originLon,
+            lat,
+            lon
+          )
+
+          // Add origin marker
+          const originMarker = L.marker([originLat, originLon], {
+            icon: icons.blue,
+            interactive,
+          }).addTo(map)
+          if (originName && interactive) {
+            originMarker.bindPopup(textPopup(originName))
+          }
+
+          // Add destination marker at unwrapped longitude (consistent with arc)
+          const destMarker = L.marker([lat, destLon], {
+            icon: icons.green,
+            interactive,
+          }).addTo(map)
+          if (name && interactive) {
+            destMarker.bindPopup(textPopup(name))
+          }
+
+          // Draw great circle arc
+          L.polyline(arcPoints, {
+            color: '#3b82f6',
+            weight: 2,
+            opacity: 0.7,
+            smoothFactor: 0,
+          }).addTo(map)
+
+          // Fit map to show both points (using unwrapped destination)
+          const bounds = L.latLngBounds([
+            [originLat, originLon],
+            [lat, destLon],
+          ])
+          map.fitBounds(bounds, { padding: [30, 30] })
+        } else {
+          // Single point display
+          const destMarker = L.marker([lat, lon], {
+            icon: icons.blue,
+            interactive,
+          }).addTo(map)
+          if (name && interactive) {
+            destMarker.bindPopup(textPopup(name))
+          }
+          map.setView([lat, lon], effectiveZoom)
+        }
+
+        built = map
+        mapRef.current = map
+      },
+      () => {
+        // Leaflet did not load: the box stays empty, as a map whose tiles
+        // fail does, and the next map asks for Leaflet again.
       }
-
-      // Add destination marker at unwrapped longitude (consistent with arc)
-      const destMarker = L.marker([lat, destLon], {
-        icon: greenMarkerIcon,
-        interactive,
-      }).addTo(map)
-      if (name && interactive) {
-        destMarker.bindPopup(textPopup(name))
-      }
-
-      // Draw great circle arc
-      L.polyline(arcPoints, {
-        color: '#3b82f6',
-        weight: 2,
-        opacity: 0.7,
-        smoothFactor: 0,
-      }).addTo(map)
-
-      // Fit map to show both points (using unwrapped destination)
-      const bounds = L.latLngBounds([
-        [originLat, originLon],
-        [lat, destLon],
-      ])
-      map.fitBounds(bounds, { padding: [30, 30] })
-    } else {
-      // Single point display
-      const destMarker = L.marker([lat, lon], {
-        icon: blueMarkerIcon,
-        interactive,
-      }).addTo(map)
-      if (name && interactive) {
-        destMarker.bindPopup(textPopup(name))
-      }
-      map.setView([lat, lon], effectiveZoom)
-    }
-
-    mapRef.current = map
+    )
 
     return () => {
-      map.remove()
-      mapRef.current = null
+      cancelled = true
+      if (built) {
+        built.remove()
+        if (mapRef.current === built) mapRef.current = null
+      }
     }
   }, [
     near,

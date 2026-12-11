@@ -5,14 +5,23 @@
 // view" and "the reader has never opened anything" both have to survive a
 // reload as distinct answers, which is why null is stored rather than dropped.
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { afterEach, describe, it, expect, beforeEach, vi } from 'vitest'
 import { createLastEntityStorage } from './use-last-entity-storage'
 import * as shellStorage from '../lib/shell-storage'
 
 describe('createLastEntityStorage', () => {
+  // The page as core serves it: storage outside the shell keys on the app id
+  // the page names, and keeps nothing without one.
   beforeEach(() => {
     vi.restoreAllMocks()
     window.localStorage.clear()
+    const meta = document.createElement('meta')
+    meta.name = 'mochi:app:identifier'
+    meta.content = '1tests'
+    document.head.append(meta)
+  })
+  afterEach(() => {
+    document.head.querySelector('meta[name="mochi:app:identifier"]')?.remove()
   })
 
   it('round-trips an entity id', async () => {

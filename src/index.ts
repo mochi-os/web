@@ -121,6 +121,7 @@ export * from './lib/entity-sort'
 export * from './lib/game-route'
 export * from './lib/route-params'
 export * from './lib/route-prefetch'
+export * from './lib/lazy-part'
 export * from './lib/request-path'
 export * from './lib/entity-endpoints'
 export * from './lib/entity-api'
@@ -187,7 +188,6 @@ export * from './components/list-section-header'
 export * from './components/timezone-select'
 export * from './lib/preference-utils'
 export * from './lib/markdown-url'
-export * from './components/command-menu'
 export * from './components/load-more-trigger'
 export * from './components/new-items-action'
 export * from './components/network-setup'
@@ -207,7 +207,6 @@ export * from './components/notification-category-button'
 export * from './components/notification-source-icon'
 export * from './components/notification-title'
 export * from './components/responsive-confirm-dialog'
-export * from './components/search'
 export * from './components/search-input'
 export * from './components/server-documents-footer'
 export * from './components/restore-banner'
@@ -225,7 +224,6 @@ export * from './components/comment-tree-layout'
 export * from './components/comment-thread-context'
 export * from './components/comment-share-button'
 export * from './components/mention-textarea'
-export * from './components/filter-bar'
 export * from './components/header-search'
 export * from './components/icon-button'
 export * from './components/post-tags'
@@ -237,7 +235,6 @@ export * from './components/lazy-boundary'
 export * from './context/theme-provider'
 export * from './context/locale-provider'
 export * from './context/i18n-provider'
-export * from './context/search-provider'
 
 // Entity object model - shared by the crm and projects apps
 export * from './context/entity-sidebar-context'
@@ -272,6 +269,8 @@ export * from './hooks/use-screen-size'
 export * from './hooks/use-notification-category-picker'
 export * from './hooks/use-push'
 export * from './hooks/use-page-title'
+export * from './hooks/use-page-visible'
+export * from './lib/composing'
 export * from './hooks/useAuth'
 export * from './hooks/use-logout'
 export * from './hooks/use-verify-session'
@@ -282,6 +281,7 @@ export * from './hooks/use-video-thumbnail'
 export * from './hooks/use-place-search'
 export * from './hooks/use-lightbox-hash'
 export * from './hooks/use-attachment-error'
+export * from './hooks/use-resend'
 export * from './hooks/use-image-object-urls'
 export * from './hooks/use-accounts'
 export * from './hooks/use-debounce'
@@ -294,12 +294,7 @@ export {
   type EntityWebsocketListener,
   type EntityWebsocketOptions,
 } from './lib/entity-websocket-manager'
-export {
-  websocketProtocols,
-  websocketQueryToken,
-  websocketOpened,
-  websocketFailed,
-} from './lib/websocket-token'
+export { websocketProtocols } from './lib/websocket-token'
 export * from './hooks/use-pending-items'
 export * from './hooks/use-poll'
 export * from './hooks/use-merge-on-scroll-top'
@@ -328,6 +323,8 @@ export {
   type HttpResponseType,
   type MochiRequestOptions,
   type TransferProgress,
+  STALL,
+  Unanswered,
 } from './lib/http'
 export {
   createHttpClient,
@@ -343,6 +340,7 @@ export {
   createAppHistory,
   getApiBasepath,
   isDomainEntityRouting,
+  getDomainEntity,
   getEntityFingerprint,
   normalizeEntityUrl,
   absoluteRouteUrl,
@@ -369,7 +367,6 @@ export {
   getShellInitData,
   shellIdentity,
   isOwnResource,
-  safeCookieGet,
   safeCookieSet,
   installShellLinkInterceptor,
   installShellNavigationSync,
@@ -417,7 +414,7 @@ export { useShellStorage } from './hooks/use-shell-storage'
 export * from './lib/auth-endpoints'
 export * from './lib/auth-manager'
 export * from './lib/cookies'
-export { extractStatus } from './lib/error-normalizer'
+export { connectionErrorMessage, extractStatus } from './lib/error-normalizer'
 export * from './lib/handle-server-error'
 export * from './lib/provider-name'
 export * from './lib/network-setup'
@@ -480,11 +477,9 @@ export * from './features/access'
 // Connected accounts components
 export * from './features/accounts'
 
-// Subscriptions components
-export * from './features/subscriptions'
-
 // Server documents (rules / terms / privacy) renderer
 export * from './features/document/document-page'
+export * from './features/document/document-query'
 
 // Custom icons
 export { AssetImage, type AssetImageProps } from './components/asset-image'

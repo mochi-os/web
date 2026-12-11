@@ -24,6 +24,7 @@ import { useFormat } from '../hooks/use-format'
 import { parseDiff, type DiffFile, type DiffLine } from '../lib/diff-parser'
 import { lineWords, type DiffWordChange } from '../lib/diff-text'
 import { cn } from '../lib/utils'
+import { StickyBar } from './layout/sticky-bar'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 
 export type DiffViewStyle = 'unified' | 'split'
@@ -230,34 +231,46 @@ function FileHeader({
   onToggle: () => void
   actions?: ComponentType<{ file: DiffFile }>
 }) {
+  // Pinned under the page header while its file scrolls past, so the lines on
+  // screen always have their path above them. The bar is opaque and the tint
+  // sits inside it: the lines must not show through. It stays under the
+  // page's own pinned bars.
+  const corners = collapsed ? 'rounded-lg' : 'rounded-t-lg'
   return (
-    <div className='bg-muted/50 sticky top-0 z-10 flex items-center border-b'>
-      <button
-        type='button'
-        onClick={onToggle}
-        aria-expanded={!collapsed}
-        className='hover:bg-hover/80 flex min-w-0 flex-1 items-center gap-2 px-3 py-2 font-mono text-sm transition-colors'
+    <StickyBar
+      data-slot='diff-file-header'
+      className={cn('z-10', corners, !collapsed && 'border-b')}
+    >
+      <div
+        className={cn('bg-muted/50 flex items-center overflow-hidden', corners)}
       >
-        {collapsed ? (
-          <ChevronRight className='size-3.5 shrink-0 rtl:rotate-180' />
-        ) : (
-          <ChevronDown className='size-3.5 shrink-0' />
+        <button
+          type='button'
+          onClick={onToggle}
+          aria-expanded={!collapsed}
+          className='hover:bg-hover/80 flex min-w-0 flex-1 items-center gap-2 px-3 py-2 font-mono text-sm transition-colors'
+        >
+          {collapsed ? (
+            <ChevronRight className='size-3.5 shrink-0 rtl:rotate-180' />
+          ) : (
+            <ChevronDown className='size-3.5 shrink-0' />
+          )}
+          <StatusBadge status={file.status} />
+          <span className='flex-1 truncate text-start'>{file.path}</span>
+          {file.oldPath && (
+            <span className='text-muted-foreground shrink-0 font-sans text-xs'>
+              <Trans>(from {file.oldPath})</Trans>
+            </span>
+          )}
+          <LineCounts file={file} />
+        </button>
+        {Actions && (
+          <div className='flex shrink-0 items-center gap-1 pe-2'>
+            <Actions file={file} />
+          </div>
         )}
-        <StatusBadge status={file.status} />
-        <span className='flex-1 truncate text-start'>{file.path}</span>
-        {file.oldPath && (
-          <span className='text-muted-foreground shrink-0 font-sans text-xs'>
-            <Trans>(from {file.oldPath})</Trans>
-          </span>
-        )}
-        <LineCounts file={file} />
-      </button>
-      {Actions && (
-        <div className='flex shrink-0 items-center gap-1 pe-2'>
-          <Actions file={file} />
-        </div>
-      )}
-    </div>
+      </div>
+    </StickyBar>
   )
 }
 
@@ -645,8 +658,7 @@ export function DiffLines({
   )
 }
 
-// Pixels a card's header takes, and each line of a file drawn in full.
-const HEADER_HEIGHT = 41
+// Pixels each line of a file drawn in full takes.
 const LINE_HEIGHT = 20
 
 // The rows a file's lines take, a hunk's header among them.
@@ -678,12 +690,11 @@ function heldBack(file: DiffFile, index: number) {
   return index >= SHOWN_FILES || file.additions + file.deletions > LARGE_LINES
 }
 
-// A guess at a file card's height before it is drawn: its header, and its
-// lines unless it is collapsed or waiting behind Load diff.
-function cardHeight(file: DiffFile, collapsed: boolean, held: boolean) {
-  if (collapsed) return HEADER_HEIGHT
-  if (held || file.isBinary || file.skipped) return HEADER_HEIGHT + 56
-  return HEADER_HEIGHT + fileLines(file) * LINE_HEIGHT
+// A guess at the height of a file's body before it is drawn: its lines, or
+// the button of a file waiting behind Load diff.
+function bodyHeight(file: DiffFile, held: boolean) {
+  if (held || file.isBinary || file.skipped) return 56
+  return fileLines(file) * LINE_HEIGHT
 }
 
 // Where a drawing step that starts at file `from` ends: after the files whose
@@ -721,10 +732,12 @@ export function DiffViewer({
   body: Body = DiffLines,
 }: DiffViewerProps) {
   const { files, truncated } = useMemo(() => parseDiff(diff), [diff])
-  // Keyed by position: a diff names each path once, but position is what the
-  // list and the cards share.
-  const [collapsed, setCollapsed] = useState<Record<number, boolean>>({})
-  const [loaded, setLoaded] = useState<Record<number, boolean>>({})
+  // Keyed by path, which a diff names once: a file folded or loaded stays so
+  // when the same comparison is drawn again with other options and the list
+  // shifts around it, and the state never passes to a different file that
+  // has come to sit at its position.
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+  const [loaded, setLoaded] = useState<Record<string, boolean>>({})
   const [listed, setListed] = useState(false)
   const id = useId()
   // How many files from the start are drawn; the rest show their headers.
@@ -762,22 +775,23 @@ export function DiffViewer({
 
   const totalAdditions = files.reduce((sum, f) => sum + f.additions, 0)
   const totalDeletions = files.reduce((sum, f) => sum + f.deletions, 0)
-  const anyOpen = files.some((_, index) => !collapsed[index])
+  const anyOpen = files.some((file) => !collapsed[file.path])
   const held = (file: DiffFile, index: number) =>
-    !loaded[index] && heldBack(file, index)
+    !loaded[file.path] && heldBack(file, index)
 
-  const toggleFile = (index: number) => {
-    setCollapsed((prev) => ({ ...prev, [index]: !prev[index] }))
+  const toggleFile = (path: string) => {
+    setCollapsed((prev) => ({ ...prev, [path]: !prev[path] }))
   }
   const toggleAll = () => {
     setCollapsed(
-      anyOpen ? Object.fromEntries(files.map((_, index) => [index, true])) : {}
+      anyOpen ? Object.fromEntries(files.map((file) => [file.path, true])) : {}
     )
   }
   // Open the file, draw it even if it was held back, and bring it into view.
   const jump = (index: number) => {
-    setCollapsed((prev) => ({ ...prev, [index]: false }))
-    setLoaded((prev) => ({ ...prev, [index]: true }))
+    const path = files[index].path
+    setCollapsed((prev) => ({ ...prev, [path]: false }))
+    setLoaded((prev) => ({ ...prev, [path]: true }))
     requestAnimationFrame(() =>
       document
         .getElementById(`${id}-${index}`)
@@ -851,56 +865,62 @@ export function DiffViewer({
       </div>
 
       {files.map((file, index) => (
-        // A card off screen is not laid out or painted until it nears the
-        // view, which on a large diff is most of the page's work. Until then
-        // its height is guessed from its lines so the scrollbar holds still,
-        // and once drawn the browser keeps the real one. Find in page still
-        // searches it, as it does a card waiting for its turn to be drawn,
-        // which holds its lines as plain text.
+        // The card clips nothing, so its header can stay pinned while the
+        // file scrolls: an ancestor with overflow other than visible would
+        // be the header's scroll container, one that never scrolls. The
+        // header and the body round their own corners instead.
         <div
           key={index}
           id={`${id}-${index}`}
-          className='scroll-mt-24 overflow-hidden rounded-lg border [content-visibility:auto]'
-          style={{
-            containIntrinsicSize: `auto ${cardHeight(
-              file,
-              !!collapsed[index],
-              held(file, index)
-            )}px`,
-          }}
+          className='scroll-mt-24 rounded-lg border'
         >
           <FileHeader
             file={file}
-            collapsed={!!collapsed[index]}
-            onToggle={() => toggleFile(index)}
+            collapsed={!!collapsed[file.path]}
+            onToggle={() => toggleFile(file.path)}
             actions={actions}
           />
-          {!collapsed[index] &&
-            (held(file, index) ? (
-              <div className='flex justify-center px-3 py-4'>
-                <button
-                  type='button'
-                  onClick={() =>
-                    setLoaded((prev) => ({ ...prev, [index]: true }))
-                  }
-                  className='text-primary text-sm hover:underline'
+          {!collapsed[file.path] && (
+            // A body off screen is not laid out or painted until it nears
+            // the view, which on a large diff is most of the page's work.
+            // Until then its height is guessed from its lines so the
+            // scrollbar holds still, and once drawn the browser keeps the
+            // real one. Find in page still searches it, as it does a body
+            // waiting for its turn to be drawn, which holds its lines as
+            // plain text.
+            <div
+              className='overflow-hidden rounded-b-lg [content-visibility:auto]'
+              style={{
+                containIntrinsicSize: `auto ${bodyHeight(file, held(file, index))}px`,
+              }}
+            >
+              {held(file, index) ? (
+                <div className='flex justify-center px-3 py-4'>
+                  <button
+                    type='button'
+                    onClick={() =>
+                      setLoaded((prev) => ({ ...prev, [file.path]: true }))
+                    }
+                    className='text-primary text-sm hover:underline'
+                  >
+                    <Trans>Load diff</Trans>
+                  </button>
+                </div>
+              ) : index >= drawn.count && !loaded[file.path] ? (
+                <pre
+                  className='text-muted-foreground overflow-hidden px-3 font-mono text-xs'
+                  style={{
+                    height: bodyHeight(file, false),
+                    lineHeight: `${LINE_HEIGHT}px`,
+                  }}
                 >
-                  <Trans>Load diff</Trans>
-                </button>
-              </div>
-            ) : index >= drawn.count && !loaded[index] ? (
-              <pre
-                className='text-muted-foreground overflow-hidden px-3 font-mono text-xs'
-                style={{
-                  height: cardHeight(file, false, false) - HEADER_HEIGHT,
-                  lineHeight: `${LINE_HEIGHT}px`,
-                }}
-              >
-                {plainLines(file)}
-              </pre>
-            ) : (
-              <Drawn body={Body} file={file} viewStyle={viewStyle} />
-            ))}
+                  {plainLines(file)}
+                </pre>
+              ) : (
+                <Drawn body={Body} file={file} viewStyle={viewStyle} />
+              )}
+            </div>
+          )}
         </div>
       ))}
       {truncated > 0 && (

@@ -14,6 +14,9 @@ type FakeVideo = {
   removeEventListener: (name: string) => void
   load: () => void
   src: string
+  // Each address the element was given, with its crossOrigin at the time.
+  loads: { src: string; crossOrigin: string | null }[]
+  crossOrigin: string | null
   preload: string
   muted: boolean
   playsInline: boolean
@@ -27,12 +30,20 @@ const videos: FakeVideo[] = []
 
 function fakeVideo(): FakeVideo {
   const listeners = new Map<string, Listener>()
+  const loads: FakeVideo['loads'] = []
   const video: FakeVideo = {
     listeners,
     addEventListener: (name, fn) => listeners.set(name, fn),
     removeEventListener: (name) => listeners.delete(name),
     load: () => {},
-    src: '',
+    get src() {
+      return loads.at(-1)?.src ?? ''
+    },
+    set src(value: string) {
+      loads.push({ src: value, crossOrigin: video.crossOrigin })
+    },
+    loads,
+    crossOrigin: null,
     preload: '',
     muted: false,
     playsInline: false,
@@ -90,6 +101,23 @@ describe('useVideoThumbnailCached', () => {
       url: state.url,
     })
     expect(videos.length).toBe(decodes)
+  })
+
+  // Inside the shell's sandboxed frame the page's origin is opaque: a plain
+  // load of the server's video taints the canvas, and toDataURL throws.
+  it('loads the video as CORS, so the frame it draws can be read back', () => {
+    generate('/videos/cors.mp4')
+    const first = videos.at(-1)!.loads[0]
+    expect(first.crossOrigin).toBe('anonymous')
+  })
+
+  it("reads a relative address against the page's, as an image beside it does", () => {
+    window.history.replaceState(null, '', '/app/entity/page')
+    renderHook(() => useVideoThumbnailCached('-/attachments/v1?token=x'))
+    expect(videos.at(-1)!.loads[0].src).toBe(
+      `${window.location.origin}/app/entity/-/attachments/v1?token=x`
+    )
+    window.history.replaceState(null, '', '/')
   })
 
   it('bounds the cache: the oldest thumbnail is dropped once the cap is passed', () => {

@@ -30,6 +30,8 @@ export function Toaster({
           // open; without this the toasts inherit it and their copy and
           // close buttons ignore every click.
           pointerEvents: 'auto',
+          // Above every modal and popover (theme.css).
+          zIndex: 'var(--z-toast)',
         } as React.CSSProperties
       }
       {...props}

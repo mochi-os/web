@@ -7,7 +7,13 @@
 // not what a comment looks like, which is each app's business.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, act } from '@testing-library/react'
+import {
+  render,
+  screen,
+  fireEvent,
+  act,
+  createEvent,
+} from '@testing-library/react'
 import { I18nProvider } from '@lingui/react'
 import { i18n } from '@lingui/core'
 import { ImageLightbox, type LightboxMedia } from './image-lightbox'
@@ -270,5 +276,175 @@ describe('ImageLightbox comments slot', () => {
       vi.advanceTimersByTime(10000)
     })
     expect(bar().className).toContain('opacity-100')
+  })
+})
+
+// The panel holds things that own Escape: a mention list, a reply box's
+// discard question, a menu a comment row opens. The lightbox takes Escape only
+// when none of them claimed it.
+describe('ImageLightbox Escape', () => {
+  function Claiming() {
+    return (
+      <div>
+        {/* Claims Escape as the mention list and the reply box do. */}
+        <textarea
+          aria-label='reply'
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') event.stopPropagation()
+          }}
+        />
+        <button type='button'>Like</button>
+        <div role='menu'>
+          <button type='button' role='menuitem'>
+            Delete
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  it('closes on Escape over the picture', () => {
+    const onOpenChange = vi.fn()
+    show({ onOpenChange })
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('leaves an Escape the panel claims to the panel', () => {
+    const onOpenChange = vi.fn()
+    show({
+      onOpenChange,
+      renderComments: () => <Claiming />,
+      commentsInitiallyOpen: true,
+    })
+    fireEvent.keyDown(screen.getByLabelText('reply'), { key: 'Escape' })
+    fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Delete' }), {
+      key: 'Escape',
+    })
+    expect(onOpenChange).not.toHaveBeenCalled()
+  })
+
+  it('closes on an Escape nothing in the panel claimed', () => {
+    const onOpenChange = vi.fn()
+    show({
+      onOpenChange,
+      renderComments: () => <Claiming />,
+      commentsInitiallyOpen: true,
+    })
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Like' }), {
+      key: 'Escape',
+    })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+})
+
+// In a right-to-left page a gallery runs from the right, so the next picture
+// is to the left: the buttons sit at the inline edges and the arrow keys and
+// swipes follow the reading direction.
+describe('ImageLightbox reading direction', () => {
+  const three: LightboxMedia[] = ['a', 'b', 'c'].map((id) => ({
+    id,
+    name: `${id}.png`,
+    url: `blob:${id}`,
+    type: 'image',
+  }))
+
+  afterEach(() => {
+    document.documentElement.style.direction = ''
+  })
+
+  it('places previous at the inline start and next at the inline end', () => {
+    show({ images: three, currentIndex: 1 })
+    const previous = screen.getByRole('button', { name: 'Previous image' })
+    const next = screen.getByRole('button', { name: 'Next image' })
+    expect(previous.className).toMatch(/(^| )start-2( |$)/)
+    expect(previous.className).not.toMatch(/(^| )left-/)
+    expect(next.className).toMatch(/(^| )end-2( |$)/)
+    expect(next.className).not.toMatch(/(^| )right-/)
+  })
+
+  it('steps with the arrow keys by reading direction', () => {
+    const ltr = show({ images: three, currentIndex: 1 })
+    fireEvent.keyDown(document.body, { key: 'ArrowLeft' })
+    expect(ltr.onIndexChange).toHaveBeenLastCalledWith(0)
+    ltr.unmount()
+
+    document.documentElement.style.direction = 'rtl'
+    const rtl = show({ images: three, currentIndex: 1 })
+    fireEvent.keyDown(document.body, { key: 'ArrowLeft' })
+    expect(rtl.onIndexChange).toHaveBeenLastCalledWith(2)
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' })
+    expect(rtl.onIndexChange).toHaveBeenLastCalledWith(0)
+  })
+
+  it('steps with a swipe by reading direction', () => {
+    document.documentElement.style.direction = 'rtl'
+    const { onIndexChange } = show({ images: three, currentIndex: 1 })
+    // The media area: the content's first box, which takes the swipes.
+    const area = screen.getByRole('dialog').querySelector(':scope > div')!
+    // A swipe to the right: the previous picture in a left-to-right page,
+    // the next in a right-to-left one. jsdom builds no touch lists.
+    const touch = (type: 'touchStart' | 'touchEnd', x: number) => {
+      const event = createEvent[type](area)
+      const points = [{ clientX: x, clientY: 100 }]
+      Object.defineProperty(event, 'touches', { value: points })
+      Object.defineProperty(event, 'changedTouches', { value: points })
+      fireEvent(area, event)
+    }
+    touch('touchStart', 100)
+    touch('touchEnd', 300)
+    expect(onIndexChange).toHaveBeenLastCalledWith(2)
+  })
+})
+
+// A dialog opened from the comments panel (a delete confirmation) must be
+// drawn over the lightbox, not under it: every modal surface shares one level
+// and the one opened last is on top.
+describe('ImageLightbox stacking', () => {
+  it('shares the modal level with dialogs, alert dialogs, sheets and drawers', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const read = (file: string) =>
+      readFileSync(resolve(__dirname, file), 'utf8')
+    for (const file of [
+      'image-lightbox.tsx',
+      'dialog.tsx',
+      'alert-dialog.tsx',
+      'sheet.tsx',
+      'drawer.tsx',
+    ]) {
+      const source = read(file)
+      expect([file, source.includes('z-(--z-modal)')]).toEqual([file, true])
+      expect([file, /z-\[\d+\]/.test(source)]).toEqual([file, false])
+    }
+    for (const file of ['popover.tsx', 'dropdown-menu.tsx', 'select.tsx']) {
+      expect([file, read(file).includes('z-(--z-popover)')]).toEqual([
+        file,
+        true,
+      ])
+    }
+    const theme = read('../../styles/theme.css')
+    const level = (name: string) =>
+      Number(new RegExp(`--z-${name}: (\\d+);`).exec(theme)?.[1])
+    expect(level('popover')).toBeGreaterThan(level('modal'))
+    expect(level('toast')).toBeGreaterThan(level('popover'))
+  })
+})
+
+describe('ImageLightbox loading', () => {
+  // Every page that shows a thumbnail mounts the lightbox closed. With the
+  // zoom package imported at the top of this file it shipped with each of
+  // those pages, opened or not.
+  it('imports the zoom package only when an image opens', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    // vitest runs with lib/web as the working directory.
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/components/ui/image-lightbox.tsx'),
+      'utf8'
+    )
+    expect(source).not.toMatch(
+      /^import\s+(?!type\b)[^'"]*['"]react-zoom-pan-pinch['"]/m
+    )
   })
 })

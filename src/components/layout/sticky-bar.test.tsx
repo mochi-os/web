@@ -6,6 +6,7 @@ import { render } from '@testing-library/react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs'
 import { PageHeader } from './page-header'
 import { StickyBar } from './sticky-bar'
+import { PageUtilityBar } from './page-utility-bar'
 
 function strip(sticky: boolean, variant: 'segmented' | 'underline') {
   return render(
@@ -28,6 +29,40 @@ describe('StickyBar', () => {
     )
     expect(bar.className).toContain('bg-background')
     expect(bar.className).toContain('pb-4')
+  })
+})
+
+// A fixed guess at the header's height left the bar 5px under it on a desktop
+// and showed 3px of the page between the two on a phone.
+describe('PageUtilityBar', () => {
+  it('pins under the measured page header as StickyBar does', () => {
+    const { container } = render(<PageUtilityBar>Tools</PageUtilityBar>)
+    const bar = container.firstElementChild as HTMLElement
+    expect(bar.getAttribute('data-slot')).toBe('sticky-bar')
+    expect(bar.className).toContain('var(--page-header-height,0px)')
+    expect(bar.className).not.toContain('56px')
+    // The translucent background over StickyBar's opaque one.
+    expect(bar.className).toContain('bg-background/95')
+    expect(bar.className).not.toMatch(/(^| )bg-background( |$)/)
+  })
+
+  it('does not stick when asked not to', () => {
+    const { container } = render(
+      <PageUtilityBar sticky={false}>Tools</PageUtilityBar>
+    )
+    const bar = container.firstElementChild as HTMLElement
+    expect(bar.className).not.toContain('sticky')
+  })
+
+  it('leaves no fixed header height anywhere in the view bar', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const source = readFileSync(
+      resolve(__dirname, '../entity/entity-view-options-bar.tsx'),
+      'utf8'
+    )
+    expect(source).not.toContain('+56px')
+    expect(source).toContain('<StickyBar')
   })
 })
 

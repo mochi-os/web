@@ -36,19 +36,22 @@ export interface EntityCommentListProps {
   listPeople: (
     containerId: string
   ) => Promise<{ data: { people: { id: string; name: string }[] } }>
+  /** `mentions`: the ids the comment mentions, as CommentBox gives them. */
   createComment: (
     containerId: string,
     objectId: string,
     content: string,
     parent?: string,
     files?: File[],
-    onProgress?: (event: TransferProgress) => void
+    onProgress?: (event: TransferProgress) => void,
+    mentions?: string[]
   ) => Promise<unknown>
   updateComment: (
     containerId: string,
     objectId: string,
     commentId: string,
-    content: string
+    content: string,
+    mentions?: string[]
   ) => Promise<unknown>
   deleteComment: (
     containerId: string,
@@ -124,10 +127,12 @@ export function EntityCommentList({
       content,
       parent,
       files,
+      mentions,
     }: {
       content: string
       parent?: string
       files?: File[]
+      mentions: string[]
     }) => {
       if (files?.length) {
         return upload(
@@ -138,12 +143,21 @@ export function EntityCommentList({
               content,
               parent,
               files,
-              onProgress
+              onProgress,
+              mentions
             ),
           { sizes: files.map((file) => file.size) }
         )
       }
-      return createComment(containerId, objectId, content, parent, files)
+      return createComment(
+        containerId,
+        objectId,
+        content,
+        parent,
+        files,
+        undefined,
+        mentions
+      )
     },
     onSuccess: () => {
       queryClient.invalidateQueries({
@@ -153,8 +167,10 @@ export function EntityCommentList({
         queryKey: ['object', containerId, objectId],
       })
     },
-    onError: (err) => {
-      toast.error(attachmentError(err, t`Failed to post comment`))
+    onError: (err, sent) => {
+      toast.error(
+        attachmentError(err, t`Failed to post comment`, sent.files?.length ?? 0)
+      )
     },
   })
 
@@ -162,11 +178,13 @@ export function EntityCommentList({
     mutationFn: async ({
       commentId,
       content,
+      mentions,
     }: {
       commentId: string
       content: string
+      mentions: string[]
     }) => {
-      return updateComment(containerId, objectId, commentId, content)
+      return updateComment(containerId, objectId, commentId, content, mentions)
     },
     onSuccess: () => {
       queryClient.invalidateQueries({
@@ -197,29 +215,42 @@ export function EntityCommentList({
 
   // Rejects on failure so the box keeps the draft and its attachments staged
   // for Retry; the mutation already reported it.
-  const handleCreate = async (content: string, files?: File[]) => {
+  const handleCreate = async (
+    content: string,
+    files: File[] | undefined,
+    mentions: string[]
+  ) => {
     setIsSendingComment(true)
     try {
-      await createMutation.mutateAsync({ content, files })
+      await createMutation.mutateAsync({ content, files, mentions })
       setNewComment('')
     } finally {
       setIsSendingComment(false)
     }
   }
 
-  const handleReply = async (parentId: string, files?: File[]) => {
+  const handleReply = async (
+    parentId: string,
+    files: File[] | undefined,
+    mentions: string[]
+  ) => {
     const trimmed = replyDraft.trim()
     if (!trimmed) return
     await createMutation.mutateAsync({
       content: trimmed,
       parent: parentId,
       files,
+      mentions,
     })
     setReplyingTo(null)
     setReplyDraft('')
   }
 
-  const handleEdit = (commentId: string, content: string) => {
+  const handleEdit = (
+    commentId: string,
+    content: string,
+    mentions: string[]
+  ) => {
     const original = findCommentTextInTree(data?.comments ?? [], commentId, {
       getId: (c) => c.id,
       getText: (c) => c.content,
@@ -228,7 +259,7 @@ export function EntityCommentList({
     if (original !== undefined && textUnchanged(content, original)) {
       return
     }
-    updateMutation.mutate({ commentId, content })
+    updateMutation.mutate({ commentId, content, mentions })
   }
 
   const handleDelete = (commentId: string) => {

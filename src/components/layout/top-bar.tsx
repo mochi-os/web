@@ -32,7 +32,10 @@ export function TopBar({
 }: TopBarProps) {
   const { resolvedTheme } = useTheme()
   const { isMobile, isTablet } = useScreenSize()
-  const { toggleSidebar, open: sidebarOpen } = useSidebar()
+  const sidebar = useSidebar()
+  const { toggleSidebar } = sidebar
+  // The state the button toggles: the sheet on a phone, the rail on a tablet.
+  const sidebarOpen = sidebar.isMobile ? sidebar.openMobile : sidebar.open
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
 
   // The theme provider is an ancestor, so its class swap lands after this
@@ -60,6 +63,9 @@ export function TopBar({
 
   // Mobile with sidebar: [navigation] [Logo] ··spacer·· [User]
   if (showSidebarTrigger && (isMobile || isTablet)) {
+    const navigationLabel = sidebarOpen
+      ? t`Close navigation`
+      : t`Open navigation`
     return (
       <header
         className={cn(
@@ -75,7 +81,8 @@ export function TopBar({
               size='icon'
               className='shrink-0'
               onClick={toggleSidebar}
-              aria-label={t`Open navigation`}
+              aria-label={navigationLabel}
+              aria-expanded={sidebarOpen}
             >
               {sidebarOpen ? (
                 <PanelLeftClose className='size-5' />
@@ -84,7 +91,7 @@ export function TopBar({
               )}
             </Button>
           </TooltipTrigger>
-          <TooltipContent>{t`Open navigation`}</TooltipContent>
+          <TooltipContent>{navigationLabel}</TooltipContent>
         </Tooltip>
 
         <a href='/' title={t`Home`}>

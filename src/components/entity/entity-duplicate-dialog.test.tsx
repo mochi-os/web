@@ -15,6 +15,7 @@ const labels = {
   everything: 'Everything',
   designOnly: 'Design only',
   allowSearch: 'Allow anyone to search for CRM',
+  readable: 'Allow anyone to view CRM',
   cancel: 'Cancel',
   confirm: 'Duplicate',
   duplicating: 'Duplicating CRM...',
@@ -23,6 +24,7 @@ const labels = {
   defaultName: (name: string) => `Duplicate of ${name}`,
   leftBehind: 'The unfinished copy could not be removed',
   incomplete: 'The copy may be incomplete',
+  missing: (count: number) => `Copied without ${count} attachments`,
 }
 
 const archive = new Blob(['zip'])
@@ -87,7 +89,7 @@ describe('EntityDuplicateDialog', () => {
       'src-id',
       expect.objectContaining({ signal: expect.any(AbortSignal) })
     )
-    expect(create).toHaveBeenCalledWith('Duplicate of Sales', 'private')
+    expect(create).toHaveBeenCalledWith('Duplicate of Sales', 'private', false)
     expect(api.importData).toHaveBeenCalledWith(
       'copy-fp',
       archive,
@@ -97,6 +99,30 @@ describe('EntityDuplicateDialog', () => {
     )
     expect(api.importDesign).not.toHaveBeenCalled()
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('says the copy lacks the attachments the original could not fetch', async () => {
+    vi.mocked(api.warmExport)
+      .mockReset()
+      .mockResolvedValue({ data: { remaining: 0, failed: 2 } })
+    const success = vi.spyOn(toast, 'success')
+    const warning = vi.spyOn(toast, 'warning')
+    renderDialog()
+    submit()
+
+    await waitFor(() => expect(onDuplicated).toHaveBeenCalledWith('copy-fp'))
+    expect(warning).toHaveBeenCalledWith('Copied without 2 attachments')
+    expect(success).not.toHaveBeenCalled()
+  })
+
+  it('reports a whole copy as duplicated', async () => {
+    const success = vi.spyOn(toast, 'success')
+    const warning = vi.spyOn(toast, 'warning')
+    renderDialog()
+    submit()
+
+    await waitFor(() => expect(success).toHaveBeenCalledWith('CRM duplicated'))
+    expect(warning).not.toHaveBeenCalled()
   })
 
   it('copies the design alone when asked', async () => {
@@ -148,7 +174,20 @@ describe('EntityDuplicateDialog', () => {
     )
     submit()
     await waitFor(() =>
-      expect(create).toHaveBeenCalledWith('Duplicate of Sales', 'public')
+      expect(create).toHaveBeenCalledWith('Duplicate of Sales', 'public', false)
+    )
+  })
+
+  it('lets anyone view the copy only when switched on, apart from search', async () => {
+    renderDialog()
+    const view = screen.getByRole('switch', {
+      name: 'Allow anyone to view CRM',
+    })
+    expect(view).not.toBeChecked()
+    fireEvent.click(view)
+    submit()
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith('Duplicate of Sales', 'private', true)
     )
   })
 

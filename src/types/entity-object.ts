@@ -45,6 +45,13 @@ export interface EntityView {
   classes: string[]
   rank: number
   border: string
+  /**
+   * A list view's own columns to draw beside its fields, comma separated:
+   * 'class' and 'id' (the readable id, where the app numbers its objects).
+   * Kept apart from `fields`, so a field whose id is "class" or "id" is a
+   * field. Absent from a server that does not store it yet.
+   */
+  show?: string
 }
 
 export interface EntityClass {
@@ -60,15 +67,25 @@ export interface EntityObject {
   id: string
   class: string
   parent: string
-  // Fractional-index ordering key (#53): an opaque base-62 string, compared
-  // lexicographically. Not a position — the move action still sends a 1-based
-  // target index, the server computes the key.
+  // Fractional-index ordering key: an opaque base-62 string, compared
+  // lexicographically. A move names the object it was dropped beside and the
+  // server mints the key.
   rank: string
   created: number
   updated: number
   values: Record<string, string>
   number?: number
   readable?: string
+}
+
+/**
+ * Where a drop puts an object: between the objects `after` and `before`, its
+ * neighbours as the list showed them. One is missing at either end of a list,
+ * and neither in a list with nothing in it.
+ */
+export interface EntityPlace {
+  after?: string
+  before?: string
 }
 
 export interface EntityObjectLink {

@@ -187,10 +187,18 @@ export function EntityObjectLinks<TObject extends EntityObject>({
       linktype: string
     }[] = []
 
+    // Each type read from this object's side: an incoming "A duplicates B"
+    // is "Duplicated by A" on B. A type this client has no words for is
+    // named neutrally, never by its stored name.
+    const incomingLabels: Record<string, string> = {
+      relates: linkTypeLabels.relates,
+      blocks: t`Blocked by`,
+      duplicates: t`Duplicated by`,
+    }
     for (const link of outgoing) {
       items.push({
         id: `out-${link.target}-${link.linktype}`,
-        label: linkTypeLabels[link.linktype] || link.linktype,
+        label: linkTypeLabels[link.linktype] || t`Links`,
         displayName: linkDisplayName(link.target, link),
         source: objectId,
         target: link.target!,
@@ -201,10 +209,7 @@ export function EntityObjectLinks<TObject extends EntityObject>({
     for (const link of incoming) {
       items.push({
         id: `in-${link.source}-${link.linktype}`,
-        label:
-          link.linktype === 'blocks'
-            ? t`Blocked by`
-            : linkTypeLabels[link.linktype] || link.linktype,
+        label: incomingLabels[link.linktype] || t`Links`,
         displayName: linkDisplayName(link.source, link),
         source: link.source!,
         target: objectId,

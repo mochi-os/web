@@ -7,7 +7,7 @@
 // the app behind `onSubmit`. Every string arrives resolved through `labels`,
 // the way GameLayout already takes its own, so no Lingui string lives here.
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Plus, UserPlus, Users } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Label } from '../ui/label'
@@ -20,9 +20,17 @@ import {
   ResponsiveDialogTitle,
 } from '../ui/responsive-dialog'
 import { Skeleton } from '../ui/skeleton'
-import { PersonPicker, type Person } from '../person-picker'
+import type { Person } from '../person-picker'
 import { GeneralError } from '../../features/errors/general-error'
 import { shellNavigateExternal } from '../../lib/shell-bridge'
+import { connectionErrorMessage } from '../../lib/error-normalizer'
+import { toast } from '../../lib/toast-utils'
+import { lazyPart, useLazyPart, usePreloadWhenIdle } from '../../lib/lazy-part'
+
+// The friend picker brings cmdk, and every game's layout mounts this dialog
+// closed. The picker loads when the dialog first opens, or once the page has
+// settled, and the skeleton the friends list already shows covers the wait.
+const picker = lazyPart(() => import('../person-picker'))
 
 export interface GameNewGameDialogLabels {
   title: ReactNode
@@ -37,8 +45,8 @@ export interface GameNewGameDialogLabels {
   placeholder: string
   emptyMessage: string
   cancel: ReactNode
+  /** Kept while submitting: the icon turns to a spinner, the label stays. */
   submit: ReactNode
-  submitting: ReactNode
 }
 
 export interface GameNewGameDialogProps {
@@ -80,6 +88,22 @@ export function GameNewGameDialog({
 }: GameNewGameDialogProps) {
   const [pickerOpen, setPickerOpen] = useState(false)
 
+  usePreloadWhenIdle(picker)
+
+  // The dialog cannot choose a friend without its picker. It closes and says
+  // why, and the next open asks again.
+  const failed = useCallback(() => {
+    onOpenChange(false)
+    toast.error(connectionErrorMessage())
+  }, [onOpenChange])
+  // Asked for while friends load or once some have arrived, not for the empty
+  // or failed list, which show no picker and must not close on its failure.
+  const loaded = useLazyPart(
+    picker,
+    open && !error && (isLoading || friends.length > 0),
+    failed
+  )
+
   // Drop the picker's own open state with the dialog, so reopening does not
   // flash the list from last time.
   useEffect(() => {
@@ -89,11 +113,11 @@ export function GameNewGameDialog({
   // The picker opens itself once the list has arrived. The delay lets the
   // dialog finish its own entrance first.
   useEffect(() => {
-    if (open && !isLoading && friends.length > 0) {
+    if (open && loaded && !isLoading && friends.length > 0) {
       const timer = setTimeout(() => setPickerOpen(true), 50)
       return () => clearTimeout(timer)
     }
-  }, [open, isLoading, friends.length])
+  }, [open, loaded, isLoading, friends.length])
 
   return (
     <ResponsiveDialog
@@ -113,10 +137,8 @@ export function GameNewGameDialog({
 
         <div className='space-y-4'>
           <div className='space-y-2'>
-            <Label>
-              {labels.opponentLabel}
-            </Label>
-            {isLoading ? (
+            <Label>{labels.opponentLabel}</Label>
+            {isLoading || (!loaded && !error && friends.length > 0) ? (
               <Skeleton className='h-9 w-full' />
             ) : error ? (
               <GeneralError
@@ -143,8 +165,8 @@ export function GameNewGameDialog({
                   {labels.addFriends}
                 </Button>
               </div>
-            ) : (
-              <PersonPicker
+            ) : loaded ? (
+              <loaded.PersonPicker
                 presentation='combobox'
                 mode={mode}
                 value={value}
@@ -155,7 +177,7 @@ export function GameNewGameDialog({
                 open={pickerOpen}
                 onOpenChange={setPickerOpen}
               />
-            )}
+            ) : null}
             {pickerFooter}
           </div>
 

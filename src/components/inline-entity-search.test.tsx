@@ -178,6 +178,27 @@ describe('InlineEntitySearch', () => {
     expect(await screen.findByText('No feeds found')).toBeInTheDocument()
   })
 
+  it('probes a link pasted with a space or a line break before it', async () => {
+    const search = vi.fn().mockResolvedValue([])
+    const probe = vi.fn().mockResolvedValue([row('p', 'Probed')])
+    const { input } = renderPanel({ search, probe })
+
+    type(input, ' \nmochi://peer/abc  ')
+    expect(await screen.findByText('Probed')).toBeInTheDocument()
+    expect(probe).toHaveBeenCalledExactlyOnceWith('mochi://peer/abc')
+    expect(search).not.toHaveBeenCalled()
+  })
+
+  it('searches for nothing when the box holds only spaces', async () => {
+    const search = vi.fn().mockResolvedValue([])
+    const { input } = renderPanel({ search })
+
+    type(input, '   ')
+    await new Promise((resolve) => setTimeout(resolve, 700))
+    expect(search).not.toHaveBeenCalled()
+    expect(screen.queryByText('No feeds found')).toBeNull()
+  })
+
   it('clears the list when the query is emptied', async () => {
     const search = vi.fn().mockResolvedValue([row('a', 'Alpha')])
     const { input } = renderPanel({ search })

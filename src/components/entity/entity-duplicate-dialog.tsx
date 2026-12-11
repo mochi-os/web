@@ -40,6 +40,8 @@ interface Running {
   /** The whole file has reached the server, which is now importing it. */
   uploaded: boolean
   cancelled: boolean
+  /** Attachments the export could not fetch, which the copy therefore lacks. */
+  missing: number
   /** The "copying" toast, dismissed as soon as the user cancels. */
   toastId?: string | number
 }
@@ -66,10 +68,15 @@ export interface EntityDuplicateLabels {
   everything: string
   designOnly: string
   allowSearch: string
+  /** The switch that lets anyone view the copy. */
+  readable: string
   cancel: string
   confirm: string
   duplicating: string
   duplicated: string
+  /** Shown instead of `duplicated` when the copy lacks attachments the
+   *  original's server could not fetch. */
+  missing: (count: number) => string
   failed: string
   /** The name the copy starts with, from the original's. */
   defaultName: (sourceName: string) => string
@@ -103,8 +110,13 @@ export interface EntityDuplicateDialogProps {
   sourceId: string
   sourceName: string
   api: EntityDuplicateApi
-  /** Creates the empty copy and returns the id the import routes take. */
-  create: (name: string, privacy: 'public' | 'private') => Promise<string>
+  /** Creates the empty copy and returns the id the import routes take.
+   *  privacy is the directory listing alone; readable lets anyone view it. */
+  create: (
+    name: string,
+    privacy: 'public' | 'private',
+    readable: boolean
+  ) => Promise<string>
   /** Removes a copy whose import failed, so no half-made one is left. */
   remove: (entityId: string) => Promise<unknown>
   /** Called with the new copy's id once it is complete. */
@@ -135,6 +147,8 @@ export function EntityDuplicateDialog({
   // Off: the page does not know whether the original is searchable, and a copy
   // of customer data should never become searchable by surprise.
   const [allowSearch, setAllowSearch] = useState(false)
+  // Off for the same reason: members only unless the user says otherwise.
+  const [readable, setReadable] = useState(false)
   const [pending, setPending] = useState(false)
   const { progress: uploadProgress, upload } = useUploadProgress()
   // The download half has no hook of its own; one bar shows whichever half
@@ -152,6 +166,7 @@ export function EntityDuplicateDialog({
     setName(defaultNameRef.current(sourceName))
     setKind('everything')
     setAllowSearch(false)
+    setReadable(false)
   }, [open, sourceName])
 
   const run = async (running: Running): Promise<string> => {
@@ -161,7 +176,7 @@ export function EntityDuplicateDialog({
     let design: Record<string, unknown> | null = null
     if (kind === 'everything' && !empty) {
       try {
-        archive = await exportEntityArchive(api, sourceId, {
+        const exported = await exportEntityArchive(api, sourceId, {
           signal,
           onProgress: (event) =>
             setDownloadProgress({
@@ -170,6 +185,8 @@ export function EntityDuplicateDialog({
               phase: 'uploading',
             }),
         })
+        archive = exported.archive
+        running.missing = exported.missing
       } finally {
         setDownloadProgress(null)
       }
@@ -178,7 +195,11 @@ export function EntityDuplicateDialog({
     }
     signal.throwIfAborted()
 
-    const copyId = await create(name.trim(), allowSearch ? 'public' : 'private')
+    const copyId = await create(
+      name.trim(),
+      allowSearch ? 'public' : 'private',
+      readable
+    )
     const discard = async () => {
       try {
         await remove(copyId)
@@ -214,10 +235,9 @@ export function EntityDuplicateDialog({
       signal.throwIfAborted()
     } catch (err) {
       if (running.uploaded && importMayStillRun(err)) {
-        // The server may still be writing, and the import is not one
-        // transaction, so deleting the copy now would leave what it writes
-        // next with no CRM or project. The copy is kept and opened instead,
-        // for the user to check.
+        // The server may still be writing, so deleting the copy now would
+        // race the import that is filling it. The copy is kept and opened
+        // instead, for the user to check.
         if (!running.cancelled) {
           toast.error(labels.incomplete)
           onOpenChange(false)
@@ -247,6 +267,7 @@ export function EntityDuplicateDialog({
       controller: new AbortController(),
       uploaded: false,
       cancelled: false,
+      missing: 0,
     }
     runningRef.current = running
     setPending(true)
@@ -255,7 +276,11 @@ export function EntityDuplicateDialog({
     try {
       const copyId = await run(running)
       toast.dismiss(working)
-      toast.success(labels.duplicated)
+      if (running.missing > 0) {
+        toast.warning(labels.missing(running.missing))
+      } else {
+        toast.success(labels.duplicated)
+      }
       onOpenChange(false)
       onDuplicated(copyId)
     } catch (err) {
@@ -359,6 +384,20 @@ export function EntityDuplicateDialog({
               id='duplicate-allow-search'
               checked={allowSearch}
               onCheckedChange={setAllowSearch}
+              disabled={pending}
+            />
+          </div>
+          <div className='flex items-center justify-between rounded-lg border px-4 py-3'>
+            <Label
+              htmlFor='duplicate-readable'
+              className='cursor-pointer text-sm font-medium'
+            >
+              {labels.readable}
+            </Label>
+            <Switch
+              id='duplicate-readable'
+              checked={readable}
+              onCheckedChange={setReadable}
               disabled={pending}
             />
           </div>

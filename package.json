@@ -1,5 +1,6 @@
 {
   "name": "@mochi/web",
+  "private": true,
   "version": "0.1.0",
   "license": "Apache-2.0",
   "type": "module",
@@ -27,7 +28,18 @@
     "./lib/*": "./src/lib/*",
     "./features/errors/*": "./src/features/errors/*",
     "./assets/custom/*": "./src/assets/custom/*",
-    "./eslint-i18n-config": "./eslint-i18n-config.js"
+    "./eslint-i18n-config": "./eslint-i18n-config.js",
+    "./configuration/eslint": "./src/configuration/eslint.js",
+    "./configuration/lingui": "./src/configuration/lingui.js",
+    "./configuration/prettier": "./src/configuration/prettier.js",
+    "./configuration/vite": {
+      "types": "./src/configuration/vite.d.ts",
+      "default": "./src/configuration/vite.js"
+    },
+    "./configuration/vitest": {
+      "types": "./src/configuration/vitest.d.ts",
+      "default": "./src/configuration/vitest.js"
+    }
   },
   "scripts": {
     "lint": "eslint .",
@@ -38,7 +50,6 @@
   },
   "peerDependencies": {
     "@tanstack/react-query": "^5.0.0",
-    "@tanstack/react-table": "^8.0.0",
     "react": "19.2.1",
     "react-dom": "19.2.1"
   },
@@ -90,8 +101,10 @@
     "@eslint/js": "^9.39.5",
     "@lingui/swc-plugin": "^5.11.0",
     "@lingui/vite-plugin": "^5.9.5",
+    "@tailwindcss/vite": "^4.3.3",
     "@tanstack/eslint-plugin-query": "^5.101.4",
     "@tanstack/react-query": "^5.101.4",
+    "@tanstack/router-plugin": "^1.168.23",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
     "@types/js-cookie": "^3.0.6",

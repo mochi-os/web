@@ -9,13 +9,22 @@ import {
   ChevronRight,
   ChevronDown,
   GripVertical,
+  MoreHorizontal,
 } from 'lucide-react'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from './ui/dropdown-menu'
 import { cn } from '../lib/utils'
 import { useFormat } from '../hooks/use-format'
 import { decimalPlaces } from '../lib/locale-format'
 import { useLingui } from '@lingui/react/macro'
 import { entityAddress, entityAssets } from '../lib/entity-endpoints'
 import { EntityAvatar } from './entity-avatar'
+import { personName } from './entity/entity-queries'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 
 export interface TreeRowField {
@@ -51,7 +60,8 @@ export interface TreeRowProps {
   anySiblingHasChildren: boolean
   fields: TreeRowField[]
   options: Record<string, TreeRowFieldOption[]>
-  peopleMap: Record<string, string>
+  /** Names by entity id; empty while loading, absent where none will come. */
+  peopleMap?: Record<string, string>
   classMap: Record<string, string>
   titleFieldId?: string
   /** Optional prefix for object number display (e.g. "PROJ"). Enables the ID column when set. */
@@ -75,6 +85,14 @@ export interface TreeRowProps {
    * move the tree refuses. Defaults to true.
    */
   canDrag?: boolean
+  /**
+   * The sections of a grouped list, offered in the row's menu as places to
+   * move it with no drag (the keyboard's way, and a touch screen's), less
+   * `section`, the one the row is in.
+   */
+  moves?: { id: string; name: string }[]
+  section?: string
+  onMove?: (objectId: string, sectionId: string) => void
   /** Each is called with the row's object id, so one function serves every row. */
   onToggleExpand: (objectId: string) => void
   onClick: (objectId: string) => void
@@ -88,11 +106,10 @@ function truncate(text: string, maxLength: number): string {
   return text.slice(0, maxLength - 1) + '…'
 }
 
-function isPastDue(dateStr: string): boolean {
-  const due = new Date(dateStr + 'T00:00:00')
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  return due < today
+// Whether a day held as YYYY-MM-DD is before today, both as text: a date
+// field names a calendar day, not an instant, and today is the user's own.
+function isPastDue(day: string, today: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) && day < today
 }
 
 function withTruncationTooltip(
@@ -163,9 +180,12 @@ export const TreeRow = memo(function TreeRow({
   onDragStart,
   onDragOver,
   onDragEnd,
+  moves,
+  section,
+  onMove,
 }: TreeRowProps) {
   const rowRef = useRef<HTMLTableRowElement>(null)
-  const { formatDate, formatNumber } = useFormat()
+  const { formatDay, formatNumber, zonedDay } = useFormat()
   const { t } = useLingui()
 
   let borderColor: string | undefined
@@ -227,13 +247,15 @@ export const TreeRow = memo(function TreeRow({
             </span>
           )
         }
-        return <span className='truncate'>{value}</span>
+        // An option since deleted, or not yet loaded: no value the reader
+        // can name, as the board shows it under "[not set]". The stored id
+        // is no name.
+        return <span className='text-muted-foreground'>—</span>
       }
 
       case 'date': {
-        const date = new Date(value + 'T00:00:00')
-        const overdue = isPastDue(value)
-        const label = formatDate(date)
+        const overdue = isPastDue(value, zonedDay(new Date()))
+        const label = formatDay(value)
         return (
           <span
             className={cn(
@@ -247,7 +269,7 @@ export const TreeRow = memo(function TreeRow({
       }
 
       case 'user': {
-        const name = peopleMap[value] || t`Unknown`
+        const name = personName(peopleMap, value) ?? ''
         const assets = resourceId
           ? entityAddress(() => entityAssets.user(resourceId, value))
           : undefined
@@ -325,6 +347,13 @@ export const TreeRow = memo(function TreeRow({
       }
     }
   }
+
+  // The cell holding the row's own control: its title, or its first field
+  // where the class's title is not shown.
+  const openFieldId = fields.some((f) => f.id === titleFieldId)
+    ? titleFieldId
+    : fields[0]?.id
+  const rowMoves = (moves ?? []).filter((target) => target.id !== section)
 
   const indentPx = depth * 20
   const hasId = prefix !== undefined && showId
@@ -505,6 +534,7 @@ export const TreeRow = memo(function TreeRow({
       {fields.map((field) => {
         const isTitleField = field.id === titleFieldId
         const value = object.values[field.id] || ''
+        const rendered = renderFieldValue(field, value, isTitleField)
         return (
           <td
             key={field.id}
@@ -515,7 +545,54 @@ export const TreeRow = memo(function TreeRow({
             )}
             style={firstContentCol === field.id ? indentStyle : undefined}
           >
-            {renderFieldValue(field, value, isTitleField)}
+            {field.id === openFieldId ? (
+              // The row's control: Tab stops here, a screen reader hears the
+              // item's title, Enter and Space open it as a click on the row
+              // does, and the page's j/k keys move the focus here.
+              <div className='flex min-w-0 items-center gap-1'>
+                <button
+                  type='button'
+                  data-card-focus=''
+                  className='min-w-0 flex-1 rounded-sm text-start outline-none focus-visible:ring-2 focus-visible:ring-ring'
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onClick(object.id)
+                  }}
+                >
+                  {rendered}
+                </button>
+                {rowMoves.length > 0 && onMove && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type='button'
+                        aria-label={t`More actions`}
+                        onClick={(e) => e.stopPropagation()}
+                        className='shrink-0 rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100'
+                      >
+                        <MoreHorizontal className='size-3.5' />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align='end'
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <DropdownMenuLabel>{t`Move to`}</DropdownMenuLabel>
+                      {rowMoves.map((target) => (
+                        <DropdownMenuItem
+                          key={target.id}
+                          onSelect={() => onMove(object.id, target.id)}
+                        >
+                          {target.name}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </div>
+            ) : (
+              rendered
+            )}
           </td>
         )
       })}

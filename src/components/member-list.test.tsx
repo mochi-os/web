@@ -32,6 +32,28 @@ describe('MemberList', () => {
     expect(names()).toEqual(['Bob', 'Carol', 'Alice'])
   })
 
+  it("never shows, sorts by or names a button after a member's entity id", () => {
+    const id = '1TestEntityAbcdefghijkmnopqrstuvwxyz23456789ABCDEF'
+    const { container } = render(
+      <MemberList
+        members={[{ id, name: '' }, ...members]}
+        onRemove={() => {}}
+        onBlock={() => {}}
+      />
+    )
+    expect(container.textContent).not.toContain(id)
+    expect(names()).toEqual(['Alice', 'Bob', 'Carol', 'Unknown'])
+    expect(
+      screen.getByRole('button', { name: 'Remove member' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Block member' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Remove Alice' })
+    ).toBeInTheDocument()
+  })
+
   it("shows what the app says of a member beside their name", () => {
     render(
       <MemberList

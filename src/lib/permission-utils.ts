@@ -38,13 +38,6 @@ export function isPermissionError(
   return null
 }
 
-// Get the current app ID from the URL (e.g., "feeds" from "/feeds/something")
-export function getCurrentAppId(): string {
-  const path = window.location.pathname
-  const match = path.match(/^\/([^/]+)/)
-  return match ? match[1] : ''
-}
-
 // Handle a permission error by showing the shell permission dialog (standard) or notifying about restricted permissions
 // Returns true if the error was handled, false otherwise
 export function handlePermissionError(

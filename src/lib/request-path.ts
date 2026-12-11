@@ -5,9 +5,10 @@
 // by the router and an id can come from another server, so either can hold a
 // `/`, `\`, `?`, `#` or `..` that would make the request reach a different
 // action, with inputs of its own. Tagging the template encodes each value as
-// one segment: path`${feedId}/-/${postId}/image`. A value holding a slash is
-// refused rather than encoded: core decodes the whole path before splitting
-// it, so `%2F` reaches the server as a separator.
+// one segment: path`${feedId}/-/${postId}/image`. A slash inside a value is
+// encoded as `%2F` and stays in its segment: core splits the escaped path
+// before decoding each segment (from 2.0.26, the minimum every app built on
+// this library declares), so a fediverse author's https id is one segment.
 
 /* eslint-disable lingui/no-unlocalized-strings -- a caller's fault, never shown */
 const reasons = {
@@ -38,7 +39,7 @@ function segment(value: unknown): string {
   if (typeof value !== 'string') throw refused(value, typeof value)
   // encodeURIComponent leaves the dots alone, and the URL parser removes a
   // dot segment in any spelling, so these are refused rather than encoded.
-  if (value === '' || value === '.' || value === '..' || value.includes('/')) {
+  if (value === '' || value === '.' || value === '..') {
     throw refused(value, reasons.segment)
   }
   return encodeURIComponent(value)
@@ -48,7 +49,7 @@ function segment(value: unknown): string {
  * A request path with every interpolated value passed through
  * encodeURIComponent, so no value can add a segment, a query or a fragment.
  * The literal parts are kept as written. Throws on a value that is empty,
- * `.` or `..`, holds a `/`, or is neither a string nor a finite number.
+ * `.` or `..`, or is neither a string nor a finite number.
  */
 export function path(
   strings: TemplateStringsArray,

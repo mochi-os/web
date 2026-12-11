@@ -133,9 +133,12 @@ export function useShellStorage<T>(
       void readItem(key).then((stored) => {
         if (stored !== undefined) answered(stored)
         else if (wanted() && (attempt < RETRY.length || mounted))
-          setTimeout(() => {
-            if (wanted()) read(attempt + 1)
-          }, RETRY[Math.min(attempt, RETRY.length - 1)])
+          setTimeout(
+            () => {
+              if (wanted()) read(attempt + 1)
+            },
+            RETRY[Math.min(attempt, RETRY.length - 1)]
+          )
       })
     }
     read(0)

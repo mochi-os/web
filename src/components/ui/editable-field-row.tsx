@@ -9,6 +9,7 @@ import { Input } from './input'
 import { Textarea } from './textarea'
 import { FieldRow } from '../layout/section'
 import { cn } from '../../lib/utils'
+import { isComposing } from '../../lib/composing'
 
 export interface EditableFieldRowProps {
   label: string
@@ -114,7 +115,7 @@ export function EditableFieldRow({
                   setError(null)
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') void save()
+                  if (e.key === 'Enter' && !isComposing(e)) void save()
                   if (e.key === 'Escape') cancelEdit()
                 }}
                 className='h-8 flex-1'

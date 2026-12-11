@@ -1,7 +1,14 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+
+// The menu app's shell.js, beside lib/web in the umbrella (vitest runs with
+// lib/web as the working directory). lib/web's own CI checks lib/web out
+// alone, where it does not exist, so the case reading it is skipped there.
+const SHELL = resolve(process.cwd(), '../../apps/menu/web/public/shell.js')
 
 // We must make isInShell() return true by simulating a sandboxed iframe.
 // In jsdom, window.parent === window by default, so we override it.
@@ -314,24 +321,21 @@ describe('theme value rules', () => {
   // The trusted shell root is installed from the server's own resolution of the
   // preference, never from an app's posted values - a shell that installed them
   // could paint the permission dialog's text in its background colour.
-  it('leaves the trusted shell root to the server instead of copying these rules', async () => {
-    const { readFileSync } = await import('node:fs')
-    const { resolve } = await import('node:path')
-    // vitest runs with lib/web as the working directory.
-    const shell = readFileSync(
-      resolve(process.cwd(), '../../apps/menu/web/public/shell.js'),
-      'utf8'
-    )
+  it.skipIf(!existsSync(SHELL))(
+    'leaves the trusted shell root to the server instead of copying these rules (needs the umbrella checkout)',
+    () => {
+      const shell = readFileSync(SHELL, 'utf8')
 
-    // The root is installed from the server's declarations, re-read whenever an
-    // app reports that the preference changed.
-    expect(shell).toContain('function applyThemeDeclarations')
-    expect(shell).toContain('function refreshTheme')
-    expect(shell).toContain('refreshTheme();')
-    // And never from the reporting app's own values.
-    expect(shell).not.toContain('applyThemeVars(data.colorTheme)')
-    expect(shell).not.toContain('theme.overrides')
-  })
+      // The root is installed from the server's declarations, re-read whenever
+      // an app reports that the preference changed.
+      expect(shell).toContain('function applyThemeDeclarations')
+      expect(shell).toContain('function refreshTheme')
+      expect(shell).toContain('refreshTheme();')
+      // And never from the reporting app's own values.
+      expect(shell).not.toContain('applyThemeVars(data.colorTheme)')
+      expect(shell).not.toContain('theme.overrides')
+    }
+  )
 })
 
 describe('authenticatedUrl', () => {
@@ -345,14 +349,21 @@ describe('authenticatedUrl', () => {
   })
 
   // Load the bridge and drive it to the initialised in-shell state, which is
-  // the only state in which authenticatedUrl adds anything.
+  // the only state in which authenticatedUrl adds anything, with an app token
+  // and the asset token given.
   async function loadInShell(
-    token = 'test-token',
+    asset = 'test-token',
     init: Record<string, unknown> = {}
   ) {
     const bridge = await import('./shell-bridge')
     const ready = bridge.initShellBridge()
-    dispatchFromParent({ type: 'init', token, inShell: true, ...init })
+    dispatchFromParent({
+      type: 'init',
+      token: 'app-token',
+      asset,
+      inShell: true,
+      ...init,
+    })
     await ready
     return bridge
   }
@@ -384,28 +395,27 @@ describe('authenticatedUrl', () => {
   // A URL is copied, logged and kept, so what goes in one is the short-lived
   // read-only token, never the app token that authorizes every action for a
   // year.
-  it('prefers the asset token to the app token', async () => {
-    const { authenticatedUrl } = await loadInShell('app-token', {
-      asset: 'asset-token',
-    })
+  it('puts the asset token in the URL, not the app token', async () => {
+    const { authenticatedUrl } = await loadInShell('asset-token')
     expect(authenticatedUrl('/chat/x')).toBe('/chat/x?token=asset-token')
   })
 
-  it('falls back to the app token when an older shell sends no asset token', async () => {
-    const { authenticatedUrl } = await loadInShell('app-token')
-    expect(authenticatedUrl('/chat/x')).toBe('/chat/x?token=app-token')
-  })
-
   it('takes the refreshed asset token, which expires long before the app token', async () => {
-    const { authenticatedUrl } = await loadInShell('app-token', {
-      asset: 'first-asset',
-    })
+    const { authenticatedUrl } = await loadInShell('first-asset')
     dispatchFromParent({
       type: 'token-refresh',
       token: 'app-token',
       asset: 'second-asset',
     })
     expect(authenticatedUrl('/chat/x')).toBe('/chat/x?token=second-asset')
+  })
+
+  // The shell sends an empty asset token when its mint failed; the URL keeps
+  // the one held rather than losing its token.
+  it('keeps the asset token held when a refresh carries none', async () => {
+    const { authenticatedUrl } = await loadInShell('first-asset')
+    dispatchFromParent({ type: 'token-refresh', token: 'app-token', asset: '' })
+    expect(authenticatedUrl('/chat/x')).toBe('/chat/x?token=first-asset')
   })
 
   // The shell mounts every app on one origin. A same-origin check alone
@@ -446,6 +456,37 @@ describe('authenticatedUrl', () => {
     )
   })
 
+  // A host can carry several routes: example.org/ for one entity and
+  // example.org/shop for another app. The page's own are under the path its
+  // route matched, which core names in the mochi:domain meta.
+  it('on a route beside others on its host, only that route qualifies', async () => {
+    const route = document.createElement('meta')
+    route.name = 'mochi:domain'
+    route.content = '/shop'
+    document.head.append(route)
+    try {
+      window.history.replaceState(null, '', '/shop/')
+      const { authenticatedUrl } = await loadInShell('test-token', {
+        domain: { fingerprint: '9AbCdEfGh' },
+      })
+      expect(authenticatedUrl('/shop/-/attachments/1')).toBe(
+        '/shop/-/attachments/1?token=test-token'
+      )
+      expect(authenticatedUrl('/-/attachments/1')).toBe('/-/attachments/1')
+      expect(authenticatedUrl('/blog/-/x')).toBe('/blog/-/x')
+    } finally {
+      route.remove()
+    }
+  })
+
+  it("never adds the token to core's own routes on a whole-domain route", async () => {
+    window.history.replaceState(null, '', '/')
+    const { authenticatedUrl } = await loadInShell('test-token', {
+      domain: { fingerprint: '9AbCdEfGh' },
+    })
+    expect(authenticatedUrl('/_/identity')).toBe('/_/identity')
+  })
+
   it('does not add the token to a protocol-relative URL', async () => {
     const { authenticatedUrl } = await loadInShell()
     expect(authenticatedUrl('//attacker.example/image')).toBe(
@@ -479,7 +520,7 @@ describe('authenticatedUrl', () => {
     )
   })
 
-  it('returns the URL unchanged when the shell supplied no token', async () => {
+  it('returns the URL unchanged when the shell supplied no asset token', async () => {
     const { authenticatedUrl } = await loadInShell('')
     expect(authenticatedUrl('/chat/x')).toBe('/chat/x')
   })
@@ -804,5 +845,74 @@ describe('installShellLinkInterceptor', () => {
     expect(event.defaultPrevented).toBe(false)
     expect(routed).toEqual([])
     expect(link.getAttribute('target')).toBeNull()
+  })
+})
+
+describe('shellDownload in the top window', () => {
+  // A page outside the shell: an anonymous visitor's, as a browser embedded in
+  // another app (an Android WebView) shows it.
+  let links: { href: string; download: string }[]
+
+  beforeEach(() => {
+    Object.defineProperty(window, 'parent', {
+      configurable: true,
+      get() {
+        return window
+      },
+    })
+    links = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(
+      function (this: HTMLAnchorElement) {
+        links.push({ href: this.href, download: this.download })
+      }
+    )
+    URL.createObjectURL = vi.fn(() => 'blob:mochi/file')
+    URL.revokeObjectURL = vi.fn()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it("follows a link to this origin's file within the tap, fetching nothing", async () => {
+    const fetched = vi.fn()
+    vi.stubGlobal('fetch', fetched)
+    const { shellDownload } = await import('./shell-bridge')
+
+    const pending = shellDownload('/feeds/feed/-/attachments/one', 'picture.png')
+
+    // THE POINT: the link is followed before anything is awaited, and names
+    // the file's own address, which an embedding app can fetch; a blob's
+    // address it cannot.
+    expect(links).toEqual([
+      {
+        href: window.location.origin + '/feeds/feed/-/attachments/one',
+        download: 'picture.png',
+      },
+    ])
+    expect(fetched).not.toHaveBeenCalled()
+    expect(await pending).toBe(true)
+  })
+
+  it("fetches another origin's file rather than leaving the page for it", async () => {
+    const fetched = vi.fn(() =>
+      Promise.resolve(new Response('x', { status: 200 }))
+    )
+    vi.stubGlobal('fetch', fetched)
+    const { shellDownload } = await import('./shell-bridge')
+
+    const saved = await shellDownload(
+      'https://elsewhere.example/picture.png',
+      'picture.png'
+    )
+
+    expect(fetched).toHaveBeenCalledTimes(1)
+    expect(String((fetched.mock.calls[0] as unknown[])[0])).toBe(
+      'https://elsewhere.example/picture.png'
+    )
+    expect(saved).toBe(true)
+    // A link to it would open it in place of the page: only its blob is saved.
+    expect(links).toEqual([{ href: 'blob:mochi/file', download: 'picture.png' }])
   })
 })

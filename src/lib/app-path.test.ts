@@ -10,11 +10,25 @@ import {
   getApiBasepath,
   getAppBasepath,
   getAppPath,
+  getDomainEntity,
   getEntityFingerprint,
   getRouterBasepath,
   isDomainEntityRouting,
   normalizeEntityUrl,
 } from './app-path'
+
+type ShellInitData = NonNullable<
+  ReturnType<(typeof import('./shell-bridge'))['getShellInitData']>
+>
+
+// The shell's init message, as a frame has it once the shell has answered;
+// null outside the shell and before the answer, as the real bridge has it.
+const shell = vi.hoisted(() => ({ init: null as ShellInitData | null }))
+
+vi.mock('./shell-bridge', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./shell-bridge')>()),
+  getShellInitData: () => shell.init,
+}))
 
 const FINGERPRINT = 'v9VpRumgT'
 const POST = '019fe7b461987e22afdd712ac4baf1dd'
@@ -34,6 +48,7 @@ let history: RouterHistory | undefined
 afterEach(() => {
   history?.destroy()
   history = undefined
+  shell.init = null
   document.head.innerHTML = ''
   document.body.innerHTML = ''
   vi.restoreAllMocks()
@@ -131,11 +146,100 @@ describe('entity path translation', () => {
     )
   })
 
+  it('rewrites only addresses on this site on a domain route', () => {
+    metas({ 'mochi:domain': '/' })
+    expect(normalizeEntityUrl(`/feeds/${FINGERPRINT}/-/avatar?v=2#top`)).toBe(
+      '/-/avatar?v=2#top'
+    )
+    expect(
+      normalizeEntityUrl(
+        `${window.location.origin}/feeds/${FINGERPRINT}/-/avatar?v=2`
+      )
+    ).toBe('/-/avatar?v=2')
+    for (const outside of [
+      'https://other.example/x/-/anything?y=',
+      'https://gitlab.example/uploads/-/system/user/avatar/1/a.png',
+      '//other.example/people/abc/-/avatar',
+      'data:image/png;base64,AAAA/-/AA',
+    ]) {
+      expect(normalizeEntityUrl(outside)).toBe(outside)
+    }
+    metas({ 'mochi:domain': '/feed/' })
+    expect(normalizeEntityUrl(`/feeds/${FINGERPRINT}/-/avatar`)).toBe(
+      '/feed/-/avatar'
+    )
+    expect(normalizeEntityUrl('https://other.example/x/-/y')).toBe(
+      'https://other.example/x/-/y'
+    )
+  })
+
   it('round-trips every browser path', () => {
     for (const path of ['/feed/', '/feed/' + POST, '/feed/settings']) {
       const router = entityRouterPath(path, '/feed/', FINGERPRINT)
       expect(entityBrowserPath(router, '/feed/', FINGERPRINT)).toBe(path)
     }
+  })
+})
+
+describe('getDomainEntity', () => {
+  const ENTITY = 'BUdyspADjGXuCxBNA4Hc7NbHBM6WhhFdnD1XJjzBmBHaYpVrn3'
+
+  it('names the entity a domain route serves', () => {
+    metas({
+      'mochi:app': 'people',
+      'mochi:domain': '/',
+      'mochi:entity': ENTITY,
+      'mochi:fingerprint': FINGERPRINT,
+    })
+    expect(getDomainEntity()).toEqual({ id: ENTITY, fingerprint: FINGERPRINT })
+  })
+
+  // A host routed to an app answers that app's class actions, as its own
+  // path does: it serves no one entity.
+  it('names nothing on a domain route to an app', () => {
+    metas({ 'mochi:app': 'people', 'mochi:domain': '/' })
+    expect(isDomainEntityRouting()).toBe(true)
+    expect(getDomainEntity()).toBeNull()
+  })
+
+  it('names nothing for an entity addressed by its own path', () => {
+    metas({
+      'mochi:app': 'people',
+      'mochi:entity': ENTITY,
+      'mochi:fingerprint': FINGERPRINT,
+    })
+    expect(getDomainEntity()).toBeNull()
+  })
+
+  it("takes the entity from the shell's init in the frame", () => {
+    metas({})
+    shell.init = {
+      inShell: true,
+      token: '',
+      domain: {
+        method: 'entity',
+        entity: ENTITY,
+        fingerprint: FINGERPRINT,
+        class: 'person',
+      },
+    }
+    expect(getDomainEntity()).toEqual({ id: ENTITY, fingerprint: FINGERPRINT })
+  })
+
+  it("names nothing for the shell's app route", () => {
+    metas({})
+    shell.init = {
+      inShell: true,
+      token: '',
+      domain: { method: 'app', entity: '', fingerprint: '', class: '' },
+    }
+    expect(isDomainEntityRouting()).toBe(true)
+    expect(getDomainEntity()).toBeNull()
+  })
+
+  it('names nothing in the frame before the shell answers', () => {
+    metas({})
+    expect(getDomainEntity()).toBeNull()
   })
 })
 

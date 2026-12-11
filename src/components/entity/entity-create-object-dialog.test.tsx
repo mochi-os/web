@@ -17,6 +17,8 @@ import {
 } from './entity-test-utils'
 import { EntityCreateObjectDialog } from './entity-create-object-dialog'
 import type { EntityObject } from '../../types/entity-object'
+import { httpErrors } from '../../lib/http'
+import { connectionErrorMessage } from '../../lib/error-normalizer'
 
 function show(over: Record<string, unknown> = {}) {
   const createObject = vi.fn(async (..._args: unknown[]) => ({
@@ -110,6 +112,102 @@ describe('EntityCreateObjectDialog', () => {
     expect(
       await screen.findByText('No Epic, Story, or Task to add to')
     ).toBeInTheDocument()
+  })
+
+  // A body the server cuts off mid-transfer reaches the browser as a network
+  // failure; the comparison with the client's English "Network Error" never
+  // matched once that text was translated. Only files can be too large: an
+  // item sent with none is told about the connection.
+  it('says the files may be too large when their upload fails in the network', async () => {
+    show({
+      uploadAttachments: vi.fn(async () => {
+        throw httpErrors.network({ url: '/upload' })
+      }),
+    })
+    const picker = document.querySelector<HTMLInputElement>('input[type=file]')!
+    fireEvent.change(picker, {
+      target: { files: [new File(['a'], 'a.txt', { type: 'text/plain' })] },
+    })
+    const create = await screen.findByRole('button', { name: 'Create' })
+    fireEvent.submit(create.closest('form') as HTMLFormElement)
+    expect(
+      await screen.findByText(/The files may be too large/)
+    ).toBeInTheDocument()
+  })
+
+  // The files go only in the last step: a failure before it is not theirs.
+  it('tells of the connection when the item, not its files, failed in the network', async () => {
+    const { createObject } = show()
+    createObject.mockRejectedValueOnce(httpErrors.network({ url: '/create' }))
+    const picker = document.querySelector<HTMLInputElement>('input[type=file]')!
+    fireEvent.change(picker, {
+      target: { files: [new File(['a'], 'a.txt', { type: 'text/plain' })] },
+    })
+    const create = await screen.findByRole('button', { name: 'Create' })
+    fireEvent.submit(create.closest('form') as HTMLFormElement)
+    expect(
+      await screen.findByText(connectionErrorMessage())
+    ).toBeInTheDocument()
+  })
+
+  it('tells an item sent without files lost on the network to check the connection', async () => {
+    const { createObject } = show()
+    createObject.mockRejectedValueOnce(httpErrors.network({ url: '/create' }))
+    const create = await screen.findByRole('button', { name: 'Create' })
+    fireEvent.submit(create.closest('form') as HTMLFormElement)
+    expect(
+      await screen.findByText(connectionErrorMessage())
+    ).toBeInTheDocument()
+  })
+
+  it('says what failed in its own words when the failure has none', async () => {
+    const { createObject } = show()
+    createObject.mockRejectedValueOnce(new Error(''))
+    const create = await screen.findByRole('button', { name: 'Create' })
+    fireEvent.submit(create.closest('form') as HTMLFormElement)
+    expect(await screen.findByText('Failed to create item')).toBeInTheDocument()
+  })
+
+  // Every route reload hands the form a new design object (another member's
+  // change, a resync, a poll while the container fills), and each put the
+  // defaults back: a copy's title went back to the original's over the
+  // title the user had just typed.
+  it('keeps what was typed over the defaults when the design reloads', async () => {
+    const dialog = (design: ReturnType<typeof createMockEntityDesign>) => (
+      <EntityCreateObjectDialog
+        {...({
+          open: true,
+          onOpenChange: vi.fn(),
+          containerId: 'c1',
+          recordId: 'r1',
+          design,
+          defaultFields: [
+            { field: 'title', value: 'Original' },
+            { field: 'status', value: 'todo' },
+          ],
+          srTitle: 'Create',
+          srDescription: 'Create an object',
+          buildObject: (base: EntityObject) => base,
+          listObjects: vi.fn(async () => ({ data: { objects: [] } })),
+          listPeople: vi.fn(async () => ({ data: { people: [] } })),
+          createObject: vi.fn(async () => ({ data: { id: 'o1' } })),
+          setValue: vi.fn(async () => ({})),
+          uploadAttachments: vi.fn(async () => ({})),
+          searchUsers: vi.fn(async () => ({ data: { results: [] } })),
+        } as unknown as Parameters<typeof EntityCreateObjectDialog>[0])}
+      />
+    )
+    const { rerender } = render(
+      dialog(createMockEntityDesign({ hierarchy: { task: [''] } }))
+    )
+    const title = await screen.findByDisplayValue('Original')
+    fireEvent.focus(title)
+    fireEvent.change(title, { target: { value: 'Retyped' } })
+    fireEvent.blur(title)
+    rerender(dialog(createMockEntityDesign({ hierarchy: { task: [''] } })))
+    await act(async () => {})
+    expect(screen.getByDisplayValue('Retyped')).toBeInTheDocument()
+    expect(screen.queryByDisplayValue('Original')).toBeNull()
   })
 
   it('leads the Create button with the add glyph', async () => {

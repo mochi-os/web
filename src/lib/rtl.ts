@@ -14,8 +14,7 @@ const RTL_BASES = new Set([
   'ur', // Urdu
   'ps', // Pashto
   'sd', // Sindhi
-  'ku', // Kurdish (Sorani)
-  'ckb', // Central Kurdish
+  'ckb', // Central Kurdish (Sorani); `ku`, Kurmanji, is written in Latin
   'yi', // Yiddish
   'dv', // Dhivehi
 ])
@@ -33,13 +32,31 @@ export function isRtlLocale(lang: string | null | undefined): boolean {
 }
 
 /**
- * Set documentElement.dir and lang from the active language. Idempotent, and a
- * no-op outside a browser. `en-x-pseudo-rtl` maps down to `en` so screen
- * readers get a real tag.
+ * The direction a language is written in. Core gives it with the language
+ * (the /_/shell answer and the shell's init data carry `direction`), and
+ * that is taken when it is "rtl" or "ltr"; an older core gives none, and the
+ * list above decides.
  */
-export function applyDocumentDir(lang: string | null | undefined): void {
+export function textDirection(
+  lang: string | null | undefined,
+  given?: string | null
+): 'rtl' | 'ltr' {
+  if (given === 'rtl' || given === 'ltr') return given
+  return isRtlLocale(lang) ? 'rtl' : 'ltr'
+}
+
+/**
+ * Set documentElement.dir and lang from the active language, and the
+ * direction core gave for it where it gave one. Idempotent, and a no-op
+ * outside a browser. `en-x-pseudo-rtl` maps down to `en` so screen readers
+ * get a real tag.
+ */
+export function applyDocumentDir(
+  lang: string | null | undefined,
+  given?: string | null
+): void {
   if (typeof document === 'undefined') return
-  document.documentElement.dir = isRtlLocale(lang) ? 'rtl' : 'ltr'
+  document.documentElement.dir = textDirection(lang, given)
   if (lang) {
     const tag = lang.toLowerCase()
     document.documentElement.lang = tag.startsWith('en-x-pseudo') ? 'en' : tag

@@ -16,7 +16,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { manifest, mochiPlugin } from './mochi-plugin.js'
+import {
+  manifest,
+  mochiPlugin,
+  rootAssets,
+  standardJson,
+} from './mochi-plugin.js'
 
 // jsdom ships no types here; this is the little of it the tests use.
 type Window = Record<string, unknown> & {
@@ -1120,6 +1125,173 @@ describe('mochiPlugin: pages that never load in the frame keep native modules', 
     )
     expect(page).not.toContain('mochi:bridge')
   }, 60000)
+})
+
+// The app laid out as the apps are, its web root beside an app.json that
+// declares the assets folder the build writes, written as core reads it:
+// with comments and trailing commas.
+const APP_JSON = `// An app's manifest
+{
+  "actions": {
+    "": {"file": "web/dist/index.html", "public": true},
+    "assets": {"files": "web/dist/assets", "public": true}, // every file
+    ":item/assets": {"files": "web/dist/assets", "public": true},
+  },
+}
+`
+
+// The page as core serves it outside the shell: the item's own address as
+// its base, and the app's meta, with a custom domain's where named.
+function served(dist: string, domain = false, app = true) {
+  return readFileSync(path.join(dist, 'index.html'), 'utf8').replace(
+    '<head>',
+    '<head><base href="/app/item/">' +
+      (app ? '<meta name="mochi:app" content="app">' : '') +
+      (domain ? '<meta name="mochi:domain" content="/app/item/">' : '')
+  )
+}
+
+describe("mochiPlugin: an item's page outside the shell", () => {
+  let rooted = ''
+
+  beforeAll(async () => {
+    const web = path.join(root, 'laid-out', 'web')
+    for (const [name, text] of Object.entries(SOURCES)) {
+      mkdirSync(path.dirname(path.join(web, name)), { recursive: true })
+      writeFileSync(path.join(web, name), text)
+    }
+    for (const [name, bytes] of [
+      ['pixel.png', PIXEL],
+      ['face.woff2', FACE],
+      ['second.woff2', SECOND],
+      ['legacy.eot', LEGACY],
+    ] as const)
+      writeFileSync(path.join(web, 'src', name), bytes)
+    writeFileSync(path.join(root, 'laid-out', 'app.json'), APP_JSON)
+    rooted = path.join(web, 'dist')
+    await build({
+      root: web,
+      configFile: false,
+      logLevel: 'silent',
+      base: './',
+      plugins: [mochiPlugin()],
+      build: {
+        outDir: rooted,
+        emptyOutDir: true,
+        target: 'es2022',
+        assetsInlineLimit: 0,
+        minify: false,
+      },
+    })
+  }, 60000)
+
+  // Runs the page at the item's address; the server answers only under the
+  // app's own folder (/app/assets/), and anything else under /app/ with the
+  // page, so code asked for under the item's address does not run.
+  function open(page: string) {
+    const site = server(rooted)
+    const dom = new JSDOM(page, {
+      url: ORIGIN + '/app/item/',
+      runScripts: 'dangerously',
+      resources: site.loader,
+    })
+    return { site, dom }
+  }
+
+  it("loads its code and stylesheet from the app's own folder", async () => {
+    const { site, dom } = open(served(rooted))
+    try {
+      // Dynamic imports included, and import.meta.url under the app's folder.
+      expectApp(await result(() => dom.window))
+      const fetched = scripts(site.asked)
+      expect(fetched.length).toBeGreaterThanOrEqual(4)
+      for (const url of fetched) expect(url).toMatch(ORIGIN + '/app/assets/')
+      const links = [
+        ...dom.window.document.querySelectorAll('link[rel="stylesheet"]'),
+      ].map((link) => (link as HTMLLinkElement).href)
+      // Fonts and images in the sheet resolve against its address.
+      expect(links).toHaveLength(1)
+      expect(links[0]).toMatch(
+        new RegExp('^' + ORIGIN + '/app/assets/[\\w-]+\\.css$')
+      )
+      expect(site.asked.some((url) => url.includes('/app/item/assets/'))).toBe(
+        false
+      )
+    } finally {
+      dom.window.close()
+    }
+  })
+
+  it('keeps its own base on a custom domain', async () => {
+    const { site, dom } = open(served(rooted, true))
+    try {
+      await until(() => scripts(site.asked).length > 0, 'the entry')
+      for (const url of scripts(site.asked))
+        expect(url).toMatch(ORIGIN + '/app/item/assets/')
+    } finally {
+      dom.window.close()
+    }
+  })
+
+  it("keeps its own base with no app's meta, as in the shell's frame", async () => {
+    const { site, dom } = open(served(rooted, false, false))
+    try {
+      await until(() => scripts(site.asked).length > 0, 'the entry')
+      for (const url of scripts(site.asked))
+        expect(url).toMatch(ORIGIN + '/app/item/assets/')
+    } finally {
+      dom.window.close()
+    }
+  })
+
+  it('keeps its own base for an app that declares no assets folder', async () => {
+    // output was built with no app.json beside its web root.
+    const site = server(output)
+    const dom = new JSDOM(served(output), {
+      url: ORIGIN + '/app/item/',
+      runScripts: 'dangerously',
+      resources: site.loader,
+    })
+    try {
+      await until(() => scripts(site.asked).length > 0, 'the entry')
+      for (const url of scripts(site.asked))
+        expect(url).toMatch(ORIGIN + '/app/item/assets/')
+    } finally {
+      dom.window.close()
+    }
+  })
+})
+
+describe('rootAssets: the app declares the folder the build writes', () => {
+  it('reads app.json as core does, comments and trailing commas included', () => {
+    expect(rootAssets(APP_JSON, 'web/dist/assets')).toBe(true)
+    expect(rootAssets(APP_JSON, 'web/./dist/assets')).toBe(true)
+  })
+
+  it('is false for another folder, no assets action, or a manifest that does not read', () => {
+    expect(rootAssets(APP_JSON, 'web/out/assets')).toBe(false)
+    expect(
+      rootAssets(
+        '{"actions": {":item/assets": {"files": "web/dist/assets"}}}',
+        'web/dist/assets'
+      )
+    ).toBe(false)
+    expect(
+      rootAssets(
+        '{"actions": {"assets": {"function": "x"}}}',
+        'web/dist/assets'
+      )
+    ).toBe(false)
+    expect(rootAssets('{"actions": ', 'web/dist/assets')).toBe(false)
+  })
+
+  it('leaves strings alone while it takes comments and trailing commas out', () => {
+    expect(
+      JSON.parse(
+        standardJson('{"a": "x,} // y /* z */", /* c */ "b": [1, 2,],}')
+      )
+    ).toEqual({ a: 'x,} // y /* z */', b: [1, 2] })
+  })
 })
 
 describe('manifest: every chunk a chunk imports, directly or not', () => {

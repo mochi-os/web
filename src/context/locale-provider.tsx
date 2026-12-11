@@ -6,10 +6,11 @@ import {
   type LocalePreferences,
   getShellInitData,
   onShellMessage,
-  isInShell,
 } from '../lib/shell-bridge'
+import { topShellAnswer } from '../lib/shell-answer'
 import {
   currentZone,
+  detectTimezone,
   type DateFormat,
   type TimeFormat,
   type TimestampDisplay,
@@ -73,20 +74,29 @@ const LocaleContext = createContext<LocaleContextValue>({
 
 export function detectDateFormat(): DateFormat {
   try {
-    // Format a known date and inspect output to detect locale order
-    const formatted = new Intl.DateTimeFormat(navigator.language, {
+    // The order of the browser locale's numeric date, read from the
+    // formatter's parts rather than its text: a locale that writes its own
+    // digits or its own calendar ("١٥/٠١/٢٠٢٤", "۱۴۰۲/۱۰/۲۵") matches no text
+    // test. Month first only where the parts put the month first.
+    const parts = new Intl.DateTimeFormat(navigator.language, {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
-    }).format(new Date(2024, 0, 15)) // Jan 15, 2024
-
-    if (formatted.startsWith('2024')) return 'YYYY-MM-DD'
-    if (formatted.startsWith('15')) {
-      // Check separator: dot vs slash
-      if (formatted.includes('.')) return 'DD.MM.YYYY'
-      return 'DD/MM/YYYY'
+      numberingSystem: 'latn',
+      calendar: 'gregory',
+    }).formatToParts(new Date(2024, 0, 15))
+    const order = parts
+      .filter(
+        ({ type }) => type === 'year' || type === 'month' || type === 'day'
+      )
+      .map(({ type }) => type)
+      .join(' ')
+    const separator = parts.find(({ type }) => type === 'literal')?.value ?? ''
+    if (order === 'month day year') return 'MM/DD/YYYY'
+    if (order === 'day month year') {
+      return separator.includes('.') ? 'DD.MM.YYYY' : 'DD/MM/YYYY'
     }
-    return 'MM/DD/YYYY'
+    return 'YYYY-MM-DD'
   } catch {
     return 'YYYY-MM-DD'
   }
@@ -190,15 +200,6 @@ export function detectUnits(): 'metric' | 'imperial' | 'usa' {
   return 'metric'
 }
 
-// The device's zone by its current name: Chrome still gives Asia/Calcutta.
-export function detectTimezone(): string {
-  try {
-    return currentZone(Intl.DateTimeFormat().resolvedOptions().timeZone)
-  } catch {
-    return 'UTC'
-  }
-}
-
 export function resolveLocale(raw: LocalePreferences): ResolvedLocale {
   return {
     dateFormat:
@@ -246,28 +247,14 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
     return () => unsub()
   }, [])
 
-  // Top-window pages have no shell, so they ask the server themselves; the
-  // endpoint needs only a session cookie. Anonymous callers fail and keep the
-  // defaults.
+  // Top-window pages have no shell, so they ask the server themselves, once
+  // per page for this provider and the language's together; an anonymous
+  // page, or a failed request, keeps the defaults.
   useEffect(() => {
-    if (isInShell() || typeof fetch !== 'function') return
     let cancelled = false
-    fetch('/_/shell', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      // The device's zone, which the server keeps as the user's while the
-      // preference is "auto".
-      body: JSON.stringify({ timezone: detectTimezone() }),
+    void topShellAnswer().then((answer) => {
+      if (!cancelled && answer?.locale) setRaw(answer.locale)
     })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((body) => {
-        if (cancelled || !body) return
-        const preferences = (body.locale ?? body.data?.locale) as
-          LocalePreferences | undefined
-        if (preferences) setRaw(preferences)
-      })
-      .catch(() => {})
     return () => {
       cancelled = true
     }

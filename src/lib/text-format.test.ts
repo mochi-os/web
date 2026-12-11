@@ -105,6 +105,10 @@ describe('parseInline', () => {
     ])
   })
 
+  it('reads past a bracket escaped within a mention name', () => {
+    expect(parseInline('@[a\\] *b*] c')).toEqual([text('@[a\\] *b*] c')])
+  })
+
   it('honours backslash escapes', () => {
     expect(parseInline('\\*not\\*')).toEqual([text('*not*')])
     expect(parseInline('C:\\Users')).toEqual([text('C:\\Users')])

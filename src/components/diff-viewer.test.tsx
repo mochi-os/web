@@ -3,7 +3,12 @@
 
 import { i18n } from '@lingui/core'
 import { I18nProvider } from '@lingui/react'
-import { fireEvent, render as baseRender, screen } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render as baseRender,
+  screen,
+} from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, it, expect, vi } from 'vitest'
 import { parseDiff, type DiffFile } from '../lib/diff-parser'
@@ -241,13 +246,23 @@ describe('DiffViewer files', () => {
     ''
   )
 
-  it("draws a large diff's first files at once and the rest after", async () => {
-    render(<DiffViewer diff={large} viewStyle='unified' />)
-    expect(screen.getByText('f3.ts line 1')).toBeInTheDocument()
-    // THE POINT: the last files wait their turn, their headers shown.
-    expect(screen.queryByText('f4.ts line 1')).toBeNull()
-    expect(screen.getByRole('button', { name: /f5\.ts/ })).toBeInTheDocument()
-    expect(await screen.findByText('f5.ts line 1')).toBeInTheDocument()
+  it("draws a large diff's first files at once and the rest after", () => {
+    // The viewer's own step clock, not the wall's: a loaded machine draws the
+    // rest no later in this test's terms.
+    vi.useFakeTimers()
+    try {
+      render(<DiffViewer diff={large} viewStyle='unified' />)
+      expect(screen.getByText('f3.ts line 1')).toBeInTheDocument()
+      // THE POINT: the last files wait their turn, their headers shown.
+      expect(screen.queryByText('f4.ts line 1')).toBeNull()
+      expect(screen.getByRole('button', { name: /f5\.ts/ })).toBeInTheDocument()
+      act(() => {
+        vi.runAllTimers()
+      })
+      expect(screen.getByText('f5.ts line 1')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('does not draw a file again on each later step', async () => {
@@ -286,6 +301,64 @@ describe('DiffViewer files', () => {
       screen.getByRole('button', { name: 'Load diff' })
     ).toBeInTheDocument()
     expect(document.body.textContent).not.toContain('big.ts line 1')
+  })
+
+  // A re-compare with other options (whitespace ignored) drops a file and
+  // shifts the rest; what the reader folded or loaded follows its file.
+  it('keeps a folded file folded when the list shifts around it', () => {
+    const { rerender } = render(
+      <DiffViewer
+        diff={file('a.ts') + file('b.ts') + file('c.ts')}
+        viewStyle='unified'
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: /b\.ts/ }))
+    expect(screen.queryByText('b.ts line 1')).toBeNull()
+    rerender(
+      <I18nProvider i18n={i18n}>
+        <DiffViewer diff={file('b.ts') + file('c.ts')} viewStyle='unified' />
+      </I18nProvider>
+    )
+    expect(screen.queryByText('b.ts line 1')).toBeNull()
+    expect(screen.getByText('c.ts line 1')).toBeInTheDocument()
+  })
+
+  it('does not pass a loaded file on to another at its position', () => {
+    const { rerender } = render(
+      <DiffViewer diff={file('one.ts', 401)} viewStyle='unified' />
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Load diff' }))
+    expect(screen.getByText('one.ts line 1')).toBeInTheDocument()
+    rerender(
+      <I18nProvider i18n={i18n}>
+        <DiffViewer diff={file('two.ts', 401)} viewStyle='unified' />
+      </I18nProvider>
+    )
+    expect(screen.queryByText('two.ts line 1')).toBeNull()
+    expect(
+      screen.getByRole('button', { name: 'Load diff' })
+    ).toBeInTheDocument()
+  })
+
+  // The header names the file whose lines are on screen, so it stays pinned
+  // under the page header; any clipping ancestor would hold it in place.
+  it('pins each file header under the page header, with nothing clipping it', () => {
+    const { container } = render(
+      <DiffViewer diff={file('a.ts', 3)} viewStyle='unified' />
+    )
+    const toggle = screen.getByRole('button', { name: /a\.ts/ })
+    const header = toggle.closest<HTMLElement>('.sticky')!
+    expect(header).not.toBeNull()
+    expect(header.className).toContain('var(--page-header-height')
+    for (
+      let element = header.parentElement;
+      element && element !== container;
+      element = element.parentElement
+    ) {
+      expect(element.className).not.toMatch(
+        /overflow-(hidden|auto|scroll|clip)|content-visibility/
+      )
+    }
   })
 
   it('draws a file picked from the list before its turn', () => {

@@ -56,6 +56,34 @@ describe('useKeyboardShortcuts', () => {
     expect(defaultCallbacks.onSelectNext).not.toHaveBeenCalled()
   })
 
+  // Radix selects and menus take letters and digits for type-ahead without
+  // claiming the key: typing "c" to jump to an option in the item panel also
+  // closed the panel and opened the new-item form.
+  it('leaves every key but Escape to a dialog, menu or select with the focus', () => {
+    renderHook(() => useKeyboardShortcuts(defaultCallbacks))
+    for (const role of ['dialog', 'menu', 'listbox', 'combobox']) {
+      const owner = document.createElement('div')
+      owner.setAttribute('role', role)
+      const inside = document.createElement('span')
+      owner.append(inside)
+      document.body.append(owner)
+      for (const key of ['c', 'j', '2', '?']) {
+        inside.dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true })
+        )
+      }
+      inside.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+      )
+      owner.remove()
+    }
+    expect(defaultCallbacks.onCreateNew).not.toHaveBeenCalled()
+    expect(defaultCallbacks.onSelectNext).not.toHaveBeenCalled()
+    expect(defaultCallbacks.onSwitchView).not.toHaveBeenCalled()
+    expect(defaultCallbacks.onShowHelp).not.toHaveBeenCalled()
+    expect(defaultCallbacks.onClose).toHaveBeenCalledTimes(4)
+  })
+
   it("should call onCreateNew when 'c' is pressed", () => {
     renderHook(() => useKeyboardShortcuts(defaultCallbacks))
 

@@ -9,11 +9,7 @@ vi.mock('./shell-bridge', () => ({
   shellRequestPermission: vi.fn(() => Promise.resolve('granted')),
 }))
 
-import {
-  isPermissionError,
-  getCurrentAppId,
-  handlePermissionError,
-} from './permission-utils'
+import { isPermissionError, handlePermissionError } from './permission-utils'
 import { isInShell, shellRequestPermission } from './shell-bridge'
 
 const mockIsInShell = vi.mocked(isInShell)
@@ -106,39 +102,6 @@ describe('isPermissionError', () => {
 })
 
 // =============================================================================
-// getCurrentAppId
-// =============================================================================
-
-describe('getCurrentAppId', () => {
-  it('extracts app ID from pathname', () => {
-    Object.defineProperty(window, 'location', {
-      value: { pathname: '/feeds/settings', search: '' },
-      writable: true,
-      configurable: true,
-    })
-    expect(getCurrentAppId()).toBe('feeds')
-  })
-
-  it('handles root path', () => {
-    Object.defineProperty(window, 'location', {
-      value: { pathname: '/', search: '' },
-      writable: true,
-      configurable: true,
-    })
-    expect(getCurrentAppId()).toBe('')
-  })
-
-  it('handles entity paths', () => {
-    Object.defineProperty(window, 'location', {
-      value: { pathname: '/repositories/abc123def/-/settings', search: '' },
-      writable: true,
-      configurable: true,
-    })
-    expect(getCurrentAppId()).toBe('repositories')
-  })
-})
-
-// =============================================================================
 // handlePermissionError
 // =============================================================================
 
@@ -190,13 +153,13 @@ describe('handlePermissionError', () => {
       expect(mockShellRequestPermission).toHaveBeenCalledWith('accounts/read')
     })
 
-    it('falls back to URL app ID when no app provided', () => {
+    it('asks the shell when the error names no app', () => {
       handlePermissionError({
         error: 'permission_required',
         permission: 'accounts/read',
       })
 
-      // getCurrentAppId() returns 'feeds' from our mock pathname
+      // The shell resolves the app itself; the page never names it.
       expect(mockShellRequestPermission).toHaveBeenCalledWith('accounts/read')
     })
 

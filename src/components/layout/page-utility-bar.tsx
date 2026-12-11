@@ -3,6 +3,7 @@
 
 import type { HTMLAttributes } from 'react'
 import { cn } from '../../lib/utils'
+import { StickyBar } from './sticky-bar'
 
 interface PageUtilityBarProps extends HTMLAttributes<HTMLDivElement> {
   scrollable?: boolean
@@ -20,11 +21,13 @@ export function PageUtilityBar({
   sticky = true,
   ...props
 }: PageUtilityBarProps) {
+  // Pinned where every pinned bar sits, under the page header's measured
+  // height, by being a StickyBar.
+  const Bar = sticky ? StickyBar : 'div'
   return (
-    <div
+    <Bar
       className={cn(
         'bg-background/95 border-b supports-[backdrop-filter]:bg-background/90 backdrop-blur',
-        sticky && 'sticky top-[calc(var(--sticky-top,0px)+56px)] z-20',
         className
       )}
       {...props}
@@ -56,6 +59,6 @@ export function PageUtilityBar({
           {children}
         </div>
       )}
-    </div>
+    </Bar>
   )
 }

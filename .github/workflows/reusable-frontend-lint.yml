@@ -37,13 +37,13 @@ jobs:
 
     steps:
       - name: Checkout caller repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: apps/${{ github.event.repository.name }}
           fetch-depth: 0
 
       - name: Checkout @mochi/web (lib/web sibling for file dependency)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: mochi-os/web
           path: lib/web
@@ -85,12 +85,12 @@ jobs:
           JSON
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ inputs.node_version }}
 
@@ -148,86 +148,16 @@ jobs:
       # and overlay set a parity test in the monorepo keeps in step. An inline
       # copy here had drifted from it and failed every app.
 
+      # The glossary and format gates are the monorepo's own scripts
+      # (claude/scripts), mirrored into lib/web/.github/scripts by
+      # claude/scripts/sync-mirrors.py and held equal by its parity test. The
+      # inline copies that stood here had drifted: 11 of the brand terms, no
+      # Intl.DisplayNames rule, an allow marker with no reason accepted.
       - name: Check i18n glossary (brand/protocol terms)
-        run: |
-          # Brand/protocol terms (Mochi, Stripe, GitHub, OAuth, JWT, libp2p,
-          # ...) must appear verbatim Latin script in every translation. Drop
-          # `# i18n-glossary-ok: <term>` on a line to allowlist intentional
-          # transliterations.
-          python3 - <<'PY'
-          import re, sys
-          from pathlib import Path
-          GLOSSARY = ['Mochi','Stripe','GitHub','Pushbullet','ntfy','OAuth','OIDC','PKCE','JWT','SAML','libp2p']
-          ALLOW_RE = re.compile(r'#\s*i18n-glossary-ok\b')
-          ENTRY_RE = re.compile(r'(?:#[^\n]*\n)*msgid\s+(?P<id>"(?:[^"\\]|\\.)*"(?:\n"(?:[^"\\]|\\.)*")*)\nmsgstr\s+(?P<str>"(?:[^"\\]|\\.)*"(?:\n"(?:[^"\\]|\\.)*")*)', re.M)
-          def parse(s):
-              return ''.join(re.findall(r'"((?:[^"\\]|\\.)*)"', s)).replace('\\n','\n').replace('\\"','"').replace('\\\\','\\')
-          violations = 0
-          for po in Path('.').rglob('messages.po'):
-              if any(p in po.parts for p in ('node_modules','dist','.git')):
-                  continue
-              text = po.read_text(encoding='utf-8', errors='replace')
-              for m in ENTRY_RE.finditer(text):
-                  src, tgt = parse(m.group('id')), parse(m.group('str'))
-                  if not src or not tgt:
-                      continue
-                  for term in GLOSSARY:
-                      if term in src and term not in tgt:
-                          line = text.count('\n', 0, m.start()) + 1
-                          if not ALLOW_RE.search(text.split('\n')[line-1] if line-1 < len(text.split('\n')) else ''):
-                              print(f"::error file={po},line={line}::{term} missing from translation: {tgt[:80]}")
-                              violations += 1
-          if violations:
-              print(f"\n{violations} glossary violations", file=sys.stderr)
-              sys.exit(1)
-          PY
+        run: python3 lib/web/.github/scripts/check-i18n-glossary.py "$GITHUB_WORKSPACE/apps/${{ github.event.repository.name }}"
 
       - name: Check i18n format usage
-        run: |
-          # `.toFixed()`, `.toLocaleString*()`, `new Intl.*Format`, `moment()`
-          # bypass useFormat() and render in browser locale, not user locale.
-          # Allowlist with `// i18n-format-ok: <reason>` trailing comment.
-          python3 - <<'PY'
-          import re, sys
-          from pathlib import Path
-          PATTERNS = [
-              (re.compile(r'\.toFixed\(\s*\d+\s*\)'), 'toFixed'),
-              (re.compile(r'\.toLocaleString\b'), 'toLocaleString'),
-              (re.compile(r'\.toLocaleDateString\b'), 'toLocaleDateString'),
-              (re.compile(r'\.toLocaleTimeString\b'), 'toLocaleTimeString'),
-              (re.compile(r'new Intl\.(DateTimeFormat|NumberFormat)\b'), 'new Intl.*Format'),
-              (re.compile(r'\bmoment\('), 'moment()'),
-          ]
-          ALLOW = re.compile(r'//\s*i18n-format-ok\b')
-          INFRA = {'src/hooks/use-format.ts','src/lib/locale-format.ts','src/context/locale-provider.tsx','src/context/i18n-provider.tsx'}
-          SKIP = {'node_modules','dist','.next','build','.git'}
-          violations = 0
-          for f in Path('.').rglob('*.ts'):
-              if any(p in f.parts for p in SKIP):
-                  continue
-              if any(str(f).endswith(i) for i in INFRA):
-                  continue
-              for n, line in enumerate(f.read_text(encoding='utf-8', errors='replace').splitlines(), 1):
-                  if ALLOW.search(line):
-                      continue
-                  for pat, name in PATTERNS:
-                      if pat.search(line):
-                          print(f"::error file={f},line={n}::{name} bypasses useFormat()")
-                          violations += 1
-          for f in Path('.').rglob('*.tsx'):
-              if any(p in f.parts for p in SKIP):
-                  continue
-              for n, line in enumerate(f.read_text(encoding='utf-8', errors='replace').splitlines(), 1):
-                  if ALLOW.search(line):
-                      continue
-                  for pat, name in PATTERNS:
-                      if pat.search(line):
-                          print(f"::error file={f},line={n}::{name} bypasses useFormat()")
-                          violations += 1
-          if violations:
-              print(f"\n{violations} format violations", file=sys.stderr)
-              sys.exit(1)
-          PY
+        run: python3 lib/web/.github/scripts/check-i18n-format.py "$GITHUB_WORKSPACE/apps/${{ github.event.repository.name }}/${{ inputs.web_dir }}/src"
 
       - name: Check i18n source-en purity
         run: |

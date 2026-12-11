@@ -1,43 +1,20 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-import { queryOptions, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Trans, useLingui } from '@lingui/react/macro'
 import { BookOpen, FileText, Loader2, Lock } from 'lucide-react'
 import { Main } from '../../components/layout/main'
 import { PageHeader } from '../../components/layout/page-header'
-import { apiClient } from '../../lib/api-client'
 import { usePageTitle } from '../../hooks/use-page-title'
+import { documentQuery, type DocumentName } from './document-query'
 
-export type DocumentName = 'rules' | 'terms' | 'privacy'
-
-interface DocumentResponse {
-  name: string
-  body: string
-  html: string
-}
-
-/**
- * One of the server-level documents, as the page below and a route's loader
- * ask for it, so a loader that starts it beside the route's code hands the
- * page its answer. Fresh across the page mounting; the documents change only
- * when an administrator edits them.
- */
-export function documentQuery(name: DocumentName) {
-  return queryOptions({
-    queryKey: ['document', name],
-    queryFn: async () => {
-      const response = await apiClient.post<DocumentResponse>(
-        '-/document/get',
-        { name }
-      )
-      return response.data.html ?? ''
-    },
-    staleTime: 30_000,
-  })
-}
-
-const typography = [
+// Styles for a document's rendered HTML, with no runtime dependency on
+// @tailwindcss/typography: the selectors target the tags the server's markdown
+// renderer produces, which its sanitiser keeps. Logical directions only, so a
+// right-to-left locale mirrors every one. Shared with login's document page.
+// eslint-disable-next-line react-refresh/only-export-components
+export const typography = [
   '[&_h1]:text-3xl [&_h1]:font-bold [&_h1]:mt-2 [&_h1]:mb-6',
   '[&_h2]:text-xl [&_h2]:font-semibold [&_h2]:mt-8 [&_h2]:mb-3',
   '[&_h3]:text-lg [&_h3]:font-semibold [&_h3]:mt-6 [&_h3]:mb-2',
@@ -49,7 +26,7 @@ const typography = [
   '[&_strong]:font-semibold',
   '[&_em]:italic',
   '[&_code]:bg-muted [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_code]:text-sm',
-  '[&_blockquote]:border-l-4 [&_blockquote]:border-muted [&_blockquote]:ps-4 [&_blockquote]:my-4 [&_blockquote]:text-muted-foreground',
+  '[&_blockquote]:border-s-4 [&_blockquote]:border-muted [&_blockquote]:ps-4 [&_blockquote]:my-4 [&_blockquote]:text-muted-foreground',
   '[&_hr]:my-8 [&_hr]:border-muted',
 ].join(' ')
 

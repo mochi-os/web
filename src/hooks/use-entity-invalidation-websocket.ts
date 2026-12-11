@@ -30,7 +30,10 @@ export function useEntityInvalidationWebsocket({
   const queryClient = useQueryClient()
   const authReady = useAuthStore((state) => state.isInitialized)
   const signedIn = useAuthStore((state) => state.isAuthenticated)
-  const authToken = useAuthStore((state) => state.token)
+  // The account, not the token: a token refresh every ten minutes would
+  // close the socket and lose what was sent in the gap; the manager reads the
+  // current token whenever it connects.
+  const identity = useAuthStore((state) => state.identity)
 
   useEffect(() => {
     if (!authReady) return
@@ -50,7 +53,7 @@ export function useEntityInvalidationWebsocket({
   }, [
     authReady,
     signedIn,
-    authToken,
+    identity,
     fingerprint,
     queryClient,
     eventTypes,

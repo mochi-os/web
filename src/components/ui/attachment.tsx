@@ -259,11 +259,36 @@ function AttachmentGroup({
   )
 }
 
+/**
+ * Width of one cell of a tile grid. The column count follows the grid's own
+ * width (the composer makes it a size container), about 6rem a cell and three
+ * at the fewest, so a row of photos fills the composer instead of leaving a
+ * gutter at its end. The gap it subtracts is the grid's `gap-2`, read through
+ * `--spacing` because a theme scales that unit: change the two together.
+ */
+const tileCellClass =
+  '[--columns:3] @min-[21.5rem]:[--columns:4] @min-[32rem]:[--columns:5] @min-[38.5rem]:[--columns:6] @min-[45rem]:[--columns:7] @min-[51.5rem]:[--columns:8] @min-[58rem]:[--columns:9] @min-[64.5rem]:[--columns:10] w-[calc((100%_-_(var(--columns)_-_1)_*_var(--spacing)_*_2)_/_var(--columns))]'
+
+/** The round controls and markers over a tile's preview. */
+const tileControlClass =
+  'grid size-6 place-items-center rounded-full backdrop-blur-sm'
+
 type AttachmentTileProps = Omit<React.ComponentProps<'div'>, 'children'> & {
-  /** File name, shown under the preview and used as the image's alt text. */
+  /**
+   * File name: the preview's alt text and the tile's tooltip, and printed in
+   * the square when there is no preview to show.
+   */
   name: string
-  /** Second line: the formatted size, or an error in its place. */
+  /**
+   * Printed under the name on a tile without a preview: the formatted size, or
+   * what the caller put in its place.
+   */
   meta?: React.ReactNode
+  /**
+   * Printed over a preview, which otherwise carries no text: something the
+   * caller flagged, such as an error, or the bytes of a file on the wire.
+   */
+  notice?: React.ReactNode
   /** Object URL or thumbnail. Falls back to `icon` when absent. */
   previewUrl?: string | null
   /** A video preview needs a <video>; an <img> renders nothing for one. */
@@ -294,15 +319,23 @@ type AttachmentTileProps = Omit<React.ComponentProps<'div'>, 'children'> & {
   onCaption?: () => void
   /** Translated; the tile holds no copy of its own. */
   captionLabel?: string
+  /**
+   * The attachment has a caption. Its marker then stays shown, filled, since
+   * a tile prints no caption text; without `onCaption` it is a marker only.
+   */
+  captioned?: boolean
 }
 
 /**
- * One attachment as a gallery tile: a square preview with the name and size
- * beneath it, and the remove button over the top corner.
+ * One attachment as a square gallery cell, sized to the tile grid's columns.
+ * A preview fills the whole square, with the remove button over the top corner
+ * and the caption button under it; without one, the icon and name are drawn in
+ * its place.
  */
 function AttachmentTile({
   name,
   meta,
+  notice,
   previewUrl,
   previewKind = 'image',
   icon,
@@ -316,18 +349,26 @@ function AttachmentTile({
   removeLabel,
   onCaption,
   captionLabel,
+  captioned = false,
   className,
   ...props
 }: AttachmentTileProps) {
   // Files still queued behind the one on the wire are dimmed, so the order the
   // upload is working through is legible without reading a single number.
   const waiting = progress?.state === 'waiting'
+  // Revealed on hover where there is a pointer, always visible where there is
+  // not — a tap has no hover state to reveal it with.
+  const revealedClass =
+    'bg-black/55 text-white opacity-0 transition hover:bg-black/80 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-white group-hover/tile:opacity-100 [@media(hover:none)]:opacity-100'
+  const filledClass = 'bg-primary text-primary-foreground'
   return (
     <div
       data-slot='attachment-tile'
       data-state={state}
+      title={name}
       className={cn(
-        'group/tile bg-card text-card-foreground relative flex w-24 shrink-0 flex-col overflow-hidden rounded-xl border transition-[transform,box-shadow,border-color] focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none sm:w-32',
+        'group/tile bg-card text-card-foreground relative flex shrink-0 flex-col overflow-hidden rounded-xl border transition-[transform,box-shadow,border-color] focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none',
+        tileCellClass,
         state === 'error' && 'border-destructive/40',
         dragging && 'ring-primary z-10 scale-[1.04] shadow-lg ring-2',
         className
@@ -346,6 +387,7 @@ function AttachmentTile({
             muted
             playsInline
             draggable={false}
+            aria-label={name}
             className={cn(
               'absolute inset-0 size-full object-contain',
               // The blanket dim is the indeterminate signal. With a real slice
@@ -383,13 +425,45 @@ function AttachmentTile({
             />
           </>
         ) : (
+          // No picture to say which file this is, so the name says it, a
+          // little below centre to clear the grip chip over the top corner.
           <div
             className={cn(
-              'text-muted-foreground absolute inset-0 flex items-center justify-center [&_svg]:size-7',
+              'text-muted-foreground absolute inset-0 flex flex-col items-center justify-center gap-0.5 px-2 pt-3 text-center [&_svg]:size-6',
               state === 'error' && 'text-destructive'
             )}
           >
             {icon}
+            <p
+              className={cn(
+                'text-foreground w-full truncate text-xs leading-tight font-medium',
+                state === 'uploading' && !progress && 'animate-pulse'
+              )}
+            >
+              {name}
+            </p>
+            {meta && (
+              <p
+                className={cn(
+                  'text-muted-foreground w-full truncate text-[11px] leading-tight',
+                  state === 'error' && 'text-destructive'
+                )}
+              >
+                {meta}
+              </p>
+            )}
+          </div>
+        )}
+        {previewUrl && notice && (
+          <div className='pointer-events-none absolute inset-x-1.5 top-1/2 flex -translate-y-1/2 justify-center'>
+            <span
+              className={cn(
+                'max-w-full truncate rounded-full px-2 py-0.5 text-[11px] leading-tight font-medium text-white backdrop-blur-sm',
+                state === 'error' ? 'bg-destructive' : 'bg-black/60'
+              )}
+            >
+              {notice}
+            </span>
           </div>
         )}
         {/* Grip and position marker: the grab cursor is invisible on touch.
@@ -410,53 +484,56 @@ function AttachmentTile({
             type='button'
             onClick={onRemove}
             aria-label={removeLabel}
-            // Revealed on hover where there is a pointer, always visible where
-            // there is not — a tap has no hover state to reveal it with.
-            className='absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition hover:bg-black/80 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-white group-hover/tile:opacity-100 [@media(hover:none)]:opacity-100'
+            className={cn(
+              tileControlClass,
+              revealedClass,
+              'absolute top-1.5 right-1.5'
+            )}
           >
             <X className='size-3.5' strokeWidth={2.5} />
           </button>
         )}
-        {onCaption && (
+        {/* Bottom corner so the caption and remove buttons never crowd each
+         * other, opposite the badge. */}
+        {onCaption ? (
           <button
             type='button'
             onClick={onCaption}
             aria-label={captionLabel}
-            // Same reveal rules as the remove button; bottom corner so the two
-            // never crowd each other, opposite the badge.
-            className='absolute right-1.5 bottom-1.5 grid size-6 place-items-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition hover:bg-black/80 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-white group-hover/tile:opacity-100 [@media(hover:none)]:opacity-100'
+            className={cn(
+              tileControlClass,
+              captioned
+                ? cn(
+                    filledClass,
+                    'hover:bg-primary/85 focus-visible:outline-2 focus-visible:outline-white'
+                  )
+                : revealedClass,
+              'absolute right-1.5 bottom-1.5'
+            )}
           >
             <Captions className='size-3.5' />
           </button>
+        ) : (
+          captioned && (
+            <span
+              aria-hidden
+              className={cn(
+                tileControlClass,
+                filledClass,
+                'absolute right-1.5 bottom-1.5'
+              )}
+            >
+              <Captions className='size-3.5' />
+            </span>
+          )
         )}
         {progress && (
           <AttachmentProgress
             fraction={progress.fraction}
-            // Square preview, square corners: the tile's own radius is on the
-            // card below it, not on this edge.
+            // Square preview, square corners: the tile's own radius is on its
+            // border, not on this edge.
             className='rounded-none'
           />
-        )}
-      </div>
-      <div className='min-w-0 px-2 py-1.5'>
-        <p
-          className={cn(
-            'truncate text-xs leading-tight font-medium',
-            state === 'uploading' && !progress && 'animate-pulse'
-          )}
-          title={name}
-        >
-          {name}
-        </p>
-        {meta && (
-          <p
-            className={cn(
-              'text-muted-foreground mt-0.5 truncate text-[11px]',
-              state === 'error' && 'text-destructive'
-            )}
-          >
-            {meta}
-          </p>
         )}
       </div>
     </div>
@@ -464,9 +541,8 @@ function AttachmentTile({
 }
 
 /**
- * The "add files" cell at the end of a tile grid, with the same footprint as a
- * tile. `label` is a node the app supplies, so this file adds no catalog
- * strings.
+ * The "add files" cell of a tile grid, with the same footprint as a tile.
+ * `label` is a node the app supplies, so this file adds no catalog strings.
  */
 function AttachmentAddTile({
   label,
@@ -478,13 +554,18 @@ function AttachmentAddTile({
       type='button'
       data-slot='attachment-add-tile'
       className={cn(
-        'text-muted-foreground hover:border-ring hover:text-foreground focus-visible:ring-ring flex aspect-square w-24 shrink-0 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed transition-colors focus-visible:ring-2 focus-visible:outline-none active:translate-y-px disabled:pointer-events-none disabled:opacity-50 sm:w-32',
+        'text-muted-foreground hover:border-ring hover:text-foreground focus-visible:ring-ring flex aspect-square shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-dashed transition-colors focus-visible:ring-2 focus-visible:outline-none active:translate-y-px disabled:pointer-events-none disabled:opacity-50',
+        tileCellClass,
         className
       )}
       {...props}
     >
       <Plus className='size-5' />
-      {label && <span className='px-2 text-xs font-medium'>{label}</span>}
+      {label && (
+        <span className='px-1.5 text-xs leading-tight font-medium break-words hyphens-auto'>
+          {label}
+        </span>
+      )}
     </button>
   )
 }

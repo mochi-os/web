@@ -3,7 +3,11 @@
 
 import { t } from '@lingui/core/macro'
 import { toast } from './toast-utils'
-import { detectHtmlResponse, translatable } from './error-normalizer'
+import {
+  detectHtmlResponse,
+  extractMessage,
+  translatable,
+} from './error-normalizer'
 import { useAuthStore } from '../stores/auth-store'
 import {
   isHttpError,
@@ -302,11 +306,12 @@ function makeHandleApiResponseError(opts: Required<AttachInterceptorOptions>) {
         break
       }
 
+      // A toast describes a failure with the server's own message, which core
+      // writes in the user's language beside the code (respond_error's
+      // { error, message }); the code is for programs, never the toast.
       case 409: {
         logDevError('[API] 409 Conflict', error)
-        const responseData = error.response?.data as
-          { error?: string; message?: string } | undefined
-        const serverMessage = responseData?.message ?? responseData?.error
+        const serverMessage = extractMessage(error.response?.data)
 
         if (serverMessage && translatable()) {
           maybeToastGlobalError({
@@ -322,12 +327,9 @@ function makeHandleApiResponseError(opts: Required<AttachInterceptorOptions>) {
 
       case 500: {
         logDevError('[API] Server error', error)
-        const responseData = error.response?.data as
-          { error?: string; message?: string } | undefined
         if (translatable()) {
           const errorMessage =
-            responseData?.error ??
-            responseData?.message ??
+            extractMessage(error.response?.data) ??
             t`An unexpected error occurred`
           maybeToastGlobalError({
             config: error.config,
@@ -349,12 +351,9 @@ function makeHandleApiResponseError(opts: Required<AttachInterceptorOptions>) {
       case 502:
       case 503: {
         logDevError('[API] Server error', error)
-        const responseData = error.response?.data as
-          { error?: string; message?: string } | undefined
         if (translatable()) {
           const errorMessage =
-            responseData?.error ??
-            responseData?.message ??
+            extractMessage(error.response?.data) ??
             t`Unable to connect to remote server`
           maybeToastGlobalError({
             config: error.config,

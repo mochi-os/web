@@ -3,7 +3,7 @@
 
 import { t } from '@lingui/core/macro'
 import { CSSProperties, memo } from 'react'
-import { cn } from '../lib/utils'
+import { cn, initials } from '../lib/utils'
 
 type FacelessAvatarProps = {
   seed?: string
@@ -26,15 +26,7 @@ const hashSeed = (value: string) => {
   return Math.abs(hash)
 }
 
-const getInitials = (value?: string) => {
-  if (!value) return '?'
-  const trimmed = value.trim()
-  if (!trimmed) return '?'
-  const parts = trimmed.split(' ').filter(Boolean)
-  if (parts.length === 0) return '?'
-  if (parts.length === 1) return parts[0][0]!.toUpperCase()
-  return `${parts[0][0]!.toUpperCase()}${parts[1][0]!.toUpperCase()}`
-}
+const getInitials = (value?: string) => initials(value) || '?'
 
 export const FacelessAvatar = memo(function FacelessAvatar({
   seed,

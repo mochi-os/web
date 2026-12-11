@@ -13,7 +13,8 @@ import {
   initShellBridge,
   onShellMessage,
 } from '../lib/shell-bridge'
-import { applyDocumentDir, isRtlLocale } from '../lib/rtl'
+import { applyDocumentDir, textDirection } from '../lib/rtl'
+import { topShellAnswer } from '../lib/shell-answer'
 import { DirectionProvider as RdxDirProvider } from '@radix-ui/react-direction'
 import {
   formatDate as fmtDate,
@@ -159,24 +160,30 @@ function isAcceptedLocale(catalogs: Catalogs, language: string): boolean {
   )
 }
 
-function pickInitialLanguage(catalogs: Catalogs): string {
+// The interface language, and the direction core gave for it where it came
+// from core (the shell's init data, /_/shell, a language change the shell
+// passes on). A language from anywhere else has none, and the page's own list
+// decides its direction.
+type Choice = { language: string; direction?: string | null }
+
+function pickInitialLanguage(catalogs: Catalogs): Choice {
   // Priority: in-shell init data > localStorage > navigator > 'en'.
   // localStorage covers the login-page picker and anonymous-browsing chrome:
   // pre-login users pick a language, we reload, this fallback honours it.
   const shell = getShellInitData()
   if (shell?.language && isAcceptedLocale(catalogs, shell.language)) {
-    return shell.language
+    return { language: shell.language, direction: shell.direction }
   }
   const stored = readStoredLanguage()
   if (stored && isAcceptedLocale(catalogs, stored)) {
-    return stored
+    return { language: stored }
   }
   if (typeof navigator !== 'undefined' && navigator.language) {
     if (isAcceptedLocale(catalogs, navigator.language)) {
-      return navigator.language
+      return { language: navigator.language }
     }
   }
-  return 'en'
+  return { language: 'en' }
 }
 
 function hasMatchingCatalog(catalogs: Catalogs, language: string): boolean {
@@ -213,7 +220,15 @@ function parentCatalogTag(tag: string): string | null {
   return tag.slice(0, i)
 }
 
+// The latest activation begun. Each change of language starts one, and a
+// catalogue loads in its own time: an earlier activation whose catalogue
+// lands after a later one's would otherwise leave the page in the earlier
+// language (inside the shell the browser's, picked before the user's arrives
+// with the init message), so one that has been overtaken activates nothing.
+let activation = 0
+
 async function activate(catalogs: Catalogs, language: string): Promise<void> {
+  const current = ++activation
   let tag: string | null = resolveCatalogTag(catalogs, language)
   const tried = new Set<string>()
 
@@ -225,6 +240,7 @@ async function activate(catalogs: Catalogs, language: string): Promise<void> {
       continue
     }
     const { messages } = await loader()
+    if (current !== activation) return
     if (!isEmptyCatalog(messages)) {
       i18n.load(tag, messages)
       i18n.activate(tag)
@@ -248,11 +264,15 @@ export function I18nProvider({
   /** Shown while the first catalog loads. Defaults to a centered spinner. */
   bootstrapFallback?: React.ReactNode
 }) {
-  const [language, setLanguage] = useState(() => pickInitialLanguage(catalogs))
+  const [choice, setChoice] = useState(() => pickInitialLanguage(catalogs))
+  const { language, direction } = choice
   const [ready, setReady] = useState(false)
 
   useEffect(() => {
-    applyDocumentDir(language)
+    applyDocumentDir(language, direction)
+  }, [language, direction])
+
+  useEffect(() => {
     let cancelled = false
     activate(catalogs, language).finally(() => {
       if (!cancelled) setReady(true)
@@ -265,14 +285,19 @@ export function I18nProvider({
   useEffect(() => {
     return onShellMessage((msg) => {
       if (msg.type === 'language-change' && typeof msg.language === 'string') {
-        setLanguage(msg.language)
+        setChoice({
+          language: msg.language,
+          direction:
+            typeof msg.direction === 'string' ? msg.direction : undefined,
+        })
       }
     })
   }, [])
 
   // The server-driven language preference always wins on arrival: in-shell apps
-  // get it from initShellBridge, top-window pages must call /_/shell
-  // themselves. pickInitialLanguage() above can only see synchronous sources.
+  // get it from initShellBridge, top-window pages from /_/shell, asked once for
+  // this provider and the locale's together (none on an anonymous page).
+  // pickInitialLanguage() above can only see synchronous sources.
   useEffect(() => {
     let cancelled = false
 
@@ -280,24 +305,13 @@ export function I18nProvider({
       const shell = await initShellBridge()
       if (cancelled) return
       if (shell?.language && isAcceptedLocale(catalogs, shell.language)) {
-        setLanguage(shell.language)
+        setChoice({ language: shell.language, direction: shell.direction })
         return
       }
-      // Top window — fetch /_/shell directly to learn the user preference.
-      try {
-        const res = await fetch('/_/shell', {
-          method: 'POST',
-          credentials: 'same-origin',
-        })
-        if (!res.ok) return
-        const data = (await res.json()) as { language?: string }
-        if (cancelled) return
-        if (data.language && isAcceptedLocale(catalogs, data.language)) {
-          setLanguage(data.language)
-        }
-      } catch {
-        // Network error or anonymous request — leave whatever
-        // pickInitialLanguage() already chose.
+      const answer = await topShellAnswer()
+      if (cancelled) return
+      if (answer?.language && isAcceptedLocale(catalogs, answer.language)) {
+        setChoice({ language: answer.language, direction: answer.direction })
       }
     }
 
@@ -307,7 +321,7 @@ export function I18nProvider({
     }
   }, [catalogs])
 
-  const dir = isRtlLocale(language) ? 'rtl' : 'ltr'
+  const dir = textDirection(language, direction)
 
   if (!ready) {
     return (

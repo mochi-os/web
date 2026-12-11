@@ -30,6 +30,7 @@ import {
 } from '../ui/select'
 import { SortDirectionButton } from '../ui/sort-direction-button'
 import { Switch, SwitchLabel } from '../ui/switch'
+import { EntityDeleteConfirm } from './entity-object-detail-panel'
 import { naturalCompare } from '../../lib/utils'
 import { Check, GripVertical, Minus, MoreHorizontal, Plus } from 'lucide-react'
 import type {
@@ -65,9 +66,16 @@ interface ViewSheetProps {
     sort: string,
     direction: string,
     selectedClasses: string[],
-    border: string
+    border: string,
+    /** The list's own columns to draw: 'class', 'id' (EntityView.show). */
+    show: string[]
   ) => void | Promise<void>
 }
+
+// The list's own columns, beside the design's fields, as EntityView.show
+// names them.
+const SHOW_CLASS = 'class'
+const SHOW_ID = 'id'
 
 export function ViewSheet({
   open,
@@ -93,6 +101,13 @@ export function ViewSheet({
   const [direction, setDirection] = useState<'asc' | 'desc'>('asc')
   const [selectedClasses, setSelectedClasses] = useState<string[]>([])
   const [border, setBorder] = useState('')
+  const [show, setShow] = useState<string[]>([])
+  // While Add view is out: a second click or Enter would add a second view.
+  const [pending, setPending] = useState(false)
+  // A view goes for good, on the owner and every subscriber, so the menu
+  // item asks first. Its label is the question's title.
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const deleteLabel = t`Delete view`
   const [draggedViewFieldId, setDraggedViewFieldId] = useState<string | null>(
     null
   )
@@ -116,6 +131,7 @@ export function ViewSheet({
       setSort('')
       setDirection('asc')
       setSelectedClasses(classes.map((c) => c.id))
+      setShow([])
     } else if (view) {
       setName(view.name)
       setViewtype(view.viewtype)
@@ -126,6 +142,7 @@ export function ViewSheet({
       setSort(view.sort || '')
       setDirection((view.direction as 'asc' | 'desc') || 'asc')
       setSelectedClasses(view.classes?.length ? view.classes : allClassIds)
+      setShow((view.show || '').split(',').filter(Boolean))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, view, mode])
@@ -239,9 +256,22 @@ export function ViewSheet({
     setViewFieldDropIndicator(null)
   }
 
+  const toggleShow = (column: string) => {
+    const next = show.includes(column)
+      ? show.filter((c) => c !== column)
+      : [...show, column]
+    setShow(next)
+    if (mode === 'edit' && onUpdate) {
+      onUpdate({ show: next.join(',') })
+    }
+  }
+
   const toggleClass = (classId: string) => {
     let newClasses: string[]
     if (selectedClasses.includes(classId)) {
+      // An empty list is the stored form of "every class", so the last class
+      // stays on: a view of no classes has no meaning.
+      if (selectedClasses.length === 1) return
       newClasses = selectedClasses.filter((c) => c !== classId)
     } else {
       newClasses = [...selectedClasses, classId]
@@ -257,23 +287,26 @@ export function ViewSheet({
     (viewtype !== 'board' || enumeratedFields.length === 0 || columns)
 
   const handleCreate = async () => {
-    if (onCreate && canSubmit) {
-      try {
-        await onCreate(
-          name.trim(),
-          viewtype,
-          columns,
-          rows,
-          selectedFields,
-          sort,
-          direction,
-          selectedClasses,
-          border
-        )
-        onOpenChange(false)
-      } catch {
-        // Error displayed by caller via toast
-      }
+    if (pending || !onCreate || !canSubmit) return
+    setPending(true)
+    try {
+      await onCreate(
+        name.trim(),
+        viewtype,
+        columns,
+        rows,
+        selectedFields,
+        sort,
+        direction,
+        selectedClasses,
+        border,
+        viewtype === 'list' ? show : []
+      )
+      onOpenChange(false)
+    } catch {
+      // Error displayed by caller via toast
+    } finally {
+      setPending(false)
     }
   }
 
@@ -302,9 +335,9 @@ export function ViewSheet({
                 align='end'
                 onCloseAutoFocus={(e) => e.preventDefault()}
               >
-                <DropdownMenuItem onSelect={onDelete}>
+                <DropdownMenuItem onSelect={() => setConfirmDelete(true)}>
                   <Minus className='size-4' />
-                  <Trans>Delete view</Trans>
+                  {deleteLabel}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -366,14 +399,18 @@ export function ViewSheet({
               <Trans>Show classes</Trans>
             </Label>
             <div className='ps-4 space-y-1'>
-              {classes.map((cls) => (
-                <SwitchLabel key={cls.id} label={cls.name}>
-                  <Switch
-                    checked={selectedClasses.includes(cls.id)}
-                    onCheckedChange={() => toggleClass(cls.id)}
-                  />
-                </SwitchLabel>
-              ))}
+              {classes.map((cls) => {
+                const checked = selectedClasses.includes(cls.id)
+                return (
+                  <SwitchLabel key={cls.id} label={cls.name}>
+                    <Switch
+                      checked={checked}
+                      disabled={checked && selectedClasses.length === 1}
+                      onCheckedChange={() => toggleClass(cls.id)}
+                    />
+                  </SwitchLabel>
+                )
+              })}
             </div>
           </div>
         )}
@@ -485,6 +522,26 @@ export function ViewSheet({
             <Trans>Show fields</Trans>
           </Label>
           <div className='ps-4 space-y-1'>
+            {/* The list's own columns, kept apart from the design's fields:
+                a field a designer names "ID" or "Class" is a field. */}
+            {viewtype === 'list' && (
+              <>
+                <SwitchLabel label={t`Class`} className='px-3 py-1.5'>
+                  <Switch
+                    checked={show.includes(SHOW_CLASS)}
+                    onCheckedChange={() => toggleShow(SHOW_CLASS)}
+                  />
+                </SwitchLabel>
+                {numbered && (
+                  <SwitchLabel label={t`ID`} className='px-3 py-1.5'>
+                    <Switch
+                      checked={show.includes(SHOW_ID)}
+                      onCheckedChange={() => toggleShow(SHOW_ID)}
+                    />
+                  </SwitchLabel>
+                )}
+              </>
+            )}
             {selectedFields
               .map((id) => fields.find((f) => f.id === id))
               .filter(Boolean)
@@ -585,8 +642,13 @@ export function ViewSheet({
       </SidePanelBody>
       <SidePanelFooter>
         {mode === 'create' ? (
-          <Button type='button' onClick={handleCreate} disabled={!canSubmit}>
-            <Plus className='size-4' />
+          <Button
+            type='button'
+            onClick={handleCreate}
+            disabled={!canSubmit}
+            loading={pending}
+            icon={<Plus className='size-4' />}
+          >
             <Trans>Add view</Trans>
           </Button>
         ) : (
@@ -596,6 +658,18 @@ export function ViewSheet({
           </Button>
         )}
       </SidePanelFooter>
+      {mode === 'edit' && onDelete && (
+        <EntityDeleteConfirm
+          open={confirmDelete}
+          onOpenChange={setConfirmDelete}
+          title={deleteLabel}
+          name={view?.name ?? ''}
+          onConfirm={() => {
+            setConfirmDelete(false)
+            onDelete()
+          }}
+        />
+      )}
     </SidePanel>
   )
 }

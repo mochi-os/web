@@ -7,7 +7,6 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatWebsocketManager } from './realtime-websocket-manager'
-import { websocketTokenReset } from './websocket-token'
 
 class MockWebSocket {
   static CONNECTING = 0
@@ -239,6 +238,32 @@ describe('ChatWebsocketManager readiness', () => {
     expect(manager.ready()).toBe(false)
   })
 
+  // A socket that survives a short drop went on carrying messages while the
+  // page said "Disconnected" and ready() said false for as long as it stayed
+  // open.
+  it('keeps an open socket ready through a drop, and opens a fresh one when the network returns', async () => {
+    const statuses: string[] = []
+    manager.subscribe('c1', {
+      chatKey: 'k1',
+      onMessage: () => {},
+      onStatusChange: (snapshot) => statuses.push(snapshot.status),
+    })
+    await flush()
+    MockWebSocket.instances[0].open()
+
+    window.dispatchEvent(new Event('offline'))
+    expect(manager.ready()).toBe(true)
+
+    statuses.length = 0
+    window.dispatchEvent(new Event('online'))
+    await flush()
+    expect(MockWebSocket.instances[0].closeCalled).toBe(true)
+    expect(MockWebSocket.instances).toHaveLength(2)
+    MockWebSocket.instances[1].open()
+    expect(manager.ready()).toBe(true)
+    expect(statuses.at(-1)).toBe('ready')
+  })
+
   it('stops telling a watcher that has let go', async () => {
     const changed = vi.fn()
     const unwatch = manager.watch(changed)
@@ -250,17 +275,13 @@ describe('ChatWebsocketManager readiness', () => {
   })
 })
 
-// The socket URL carries the session JWT in its query string, because a browser
-// cannot set a header on a WebSocket handshake, so it needs the same
+// The handshake carries the app token in its subprotocol, so it needs the same
 // same-origin gate api-client.ts applies to the Authorization header.
 describe('ChatWebsocketManager token scoping', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     MockWebSocket.instances = []
     vi.stubGlobal('WebSocket', MockWebSocket)
-    // Page-scoped state: a fallback recorded by another test would move the
-    // token back into the URL and make these assertions measure that instead.
-    websocketTokenReset()
   })
   afterEach(() => {
     vi.unstubAllGlobals()

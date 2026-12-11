@@ -165,6 +165,7 @@ describe('TimeGrid dragging with a mouse', () => {
       key: 'e1',
       start: at('2026-09-22', 570),
       finish: at('2026-09-22', 630),
+      reading: { day: '2026-09-22', minutes: 570 },
       copy: false,
     })
     expect(ghost()).toBeNull()
@@ -185,6 +186,7 @@ describe('TimeGrid dragging with a mouse', () => {
       key: 'e1',
       start: at('2026-09-24', 540),
       finish: at('2026-09-24', 600),
+      reading: { day: '2026-09-24', minutes: 540 },
       copy: false,
     })
   })
@@ -296,6 +298,7 @@ describe('TimeGrid dragging with a finger', () => {
       key: 'e1',
       start: at('2026-09-23', 600),
       finish: at('2026-09-23', 660),
+      reading: { day: '2026-09-23', minutes: 600 },
       copy: false,
     })
   })
@@ -353,6 +356,7 @@ describe('TimeGrid dragging between the band and the grid', () => {
       key: 'e2',
       start: at('2026-09-22', 540),
       finish: at('2026-09-22', 600),
+      reading: { day: '2026-09-22', minutes: 540 },
       copy: false,
     })
   })
@@ -482,6 +486,190 @@ describe('TimeGrid dragging between the band and the grid', () => {
   })
 })
 
+describe("TimeGrid moving an occurrence crossing midnight by a later day's block", () => {
+  // 22:00 on Tuesday to 02:00 on Wednesday: a block on each day, the second
+  // running from 00:00.
+  const overnight: CalendarEvent = {
+    key: 'e6',
+    title: 'Night shift',
+    colour: '#2563eb',
+    start: at('2026-09-22', 1320),
+    finish: at('2026-09-23', 120),
+    allday: false,
+  }
+  const blocks = () =>
+    [
+      ...screen.getByTestId('hours').querySelectorAll('[data-key="e6"]'),
+    ] as HTMLElement[]
+
+  it('moves the occurrence by as much as the block was moved, from its own start', () => {
+    const { onMove } = show([overnight])
+    const [, second] = blocks()
+    fireEvent.pointerDown(second, pointer('mouse', x('2026-09-23'), y(60)))
+    fireEvent.pointerMove(window, pointer('mouse', x('2026-09-23'), y(120)))
+    expect(ghost()!.textContent).toMatch(/23:00 to 03:00/)
+    fireEvent.pointerUp(window, pointer('mouse', x('2026-09-23'), y(120)))
+    expect(onMove).toHaveBeenCalledWith({
+      key: 'e6',
+      start: at('2026-09-22', 1380),
+      finish: at('2026-09-23', 180),
+      reading: { day: '2026-09-22', minutes: 1380 },
+      copy: false,
+    })
+  })
+
+  it('moves the occurrence a day sideways by its later block, keeping its times', () => {
+    const { onMove } = show([overnight])
+    const [, second] = blocks()
+    fireEvent.pointerDown(second, pointer('mouse', x('2026-09-23'), y(60)))
+    fireEvent.pointerMove(window, pointer('mouse', x('2026-09-24'), y(60)))
+    fireEvent.pointerUp(window, pointer('mouse', x('2026-09-24'), y(60)))
+    expect(onMove).toHaveBeenCalledWith({
+      key: 'e6',
+      start: at('2026-09-23', 1320),
+      finish: at('2026-09-24', 120),
+      reading: { day: '2026-09-23', minutes: 1320 },
+      copy: false,
+    })
+  })
+
+  it('resizes from the last day alone, keeping the occurrence own start', () => {
+    const { onMove } = show([overnight])
+    const [first, second] = blocks()
+    expect(first.querySelector('[role="presentation"]')).toBeNull()
+    const handle = second.querySelector('[role="presentation"]') as HTMLElement
+    fireEvent.pointerDown(handle, pointer('mouse', x('2026-09-23'), y(119)))
+    fireEvent.pointerMove(window, pointer('mouse', x('2026-09-23'), y(180)))
+    expect(ghost()!.textContent).toMatch(/22:00 to 03:00/)
+    // The block on the first day stays while the last day's is resized.
+    expect(blocks()).toHaveLength(1)
+    fireEvent.pointerUp(window, pointer('mouse', x('2026-09-23'), y(180)))
+    expect(onMove).toHaveBeenCalledWith({
+      key: 'e6',
+      start: at('2026-09-22', 1320),
+      finish: at('2026-09-23', 180),
+    })
+  })
+
+  it('moves the occurrence by a step from its later block with the arrows', () => {
+    const { onMove } = show([overnight])
+    const [, second] = blocks()
+    fireEvent.keyDown(second, { key: 'ArrowDown' })
+    expect(ghost()!.textContent).toMatch(/22:15 to 02:15/)
+    fireEvent.keyDown(ghost()!, { key: 'Enter' })
+    expect(onMove).toHaveBeenCalledWith({
+      key: 'e6',
+      start: at('2026-09-22', 1335),
+      finish: at('2026-09-23', 135),
+      reading: { day: '2026-09-22', minutes: 1335 },
+      copy: false,
+    })
+  })
+
+  it('moves the occurrence earlier by a step from its later block with Up', () => {
+    const { onMove } = show([overnight])
+    const [, second] = blocks()
+    fireEvent.keyDown(second, { key: 'ArrowUp' })
+    expect(ghost()!.textContent).toMatch(/21:45 to 01:45/)
+    // Drawn from the top of the day, as much of it as is still on the day.
+    expect(ghost()!.style.top).toBe('0px')
+    expect(ghost()!.style.height).toBe(`${(105 / 60) * 80 - 1}px`)
+    fireEvent.keyDown(ghost()!, { key: 'Enter' })
+    expect(onMove).toHaveBeenCalledWith({
+      key: 'e6',
+      start: at('2026-09-22', 1305),
+      finish: at('2026-09-23', 105),
+      reading: { day: '2026-09-22', minutes: 1305 },
+      copy: false,
+    })
+  })
+
+  describe('one starting just after midnight and running into the next day', () => {
+    // 00:30 on Tuesday to 01:00 on Wednesday.
+    const long: CalendarEvent = {
+      ...overnight,
+      start: at('2026-09-22', 30),
+      finish: at('2026-09-23', 60),
+    }
+
+    it('lifts into the band by Up from its later block only once it starts at 00:00', () => {
+      const { onMove } = show([long])
+      const [, second] = blocks()
+      fireEvent.keyDown(second, { key: 'ArrowUp' })
+      fireEvent.keyDown(ghost()!, { key: 'ArrowUp' })
+      expect(ghost()!.textContent).toMatch(/00:00 to 00:30/)
+      fireEvent.keyDown(ghost()!, { key: 'ArrowUp' })
+      fireEvent.keyDown(ghost()!, { key: 'Enter' })
+      expect(onMove).toHaveBeenCalledWith({
+        key: 'e6',
+        start: at('2026-09-22', 0),
+        finish: at('2026-09-23', 0),
+        allday: true,
+        copy: false,
+      })
+    })
+
+    it('comes down from the band to start at the first working hour', () => {
+      const { onMove } = show([long])
+      const [, second] = blocks()
+      for (let step = 0; step < 3; step++)
+        fireEvent.keyDown(ghost() ?? second, { key: 'ArrowUp' })
+      fireEvent.keyDown(ghost()!, { key: 'ArrowDown' })
+      fireEvent.keyDown(ghost()!, { key: 'Enter' })
+      expect(onMove).toHaveBeenCalledWith({
+        key: 'e6',
+        start: at('2026-09-22', 480),
+        finish: at('2026-09-23', 510),
+        reading: { day: '2026-09-22', minutes: 480 },
+        copy: false,
+      })
+    })
+  })
+
+  it('moves the end with Shift and the arrows from the last day alone', () => {
+    const { onMove } = show([overnight])
+    const [first, second] = blocks()
+    fireEvent.keyDown(first, { key: 'ArrowDown', shiftKey: true })
+    expect(ghost()).toBeNull()
+    fireEvent.keyDown(second, { key: 'ArrowDown', shiftKey: true })
+    expect(ghost()!.textContent).toMatch(/22:00 to 02:15/)
+    fireEvent.keyDown(ghost()!, { key: 'Enter' })
+    expect(onMove).toHaveBeenCalledWith({
+      key: 'e6',
+      start: at('2026-09-22', 1320),
+      finish: at('2026-09-23', 135),
+    })
+  })
+
+  it('makes the occurrence all-day from its own first day when its later block lands in the band', () => {
+    const { onMove } = show([overnight])
+    const [, second] = blocks()
+    fireEvent.pointerDown(second, pointer('mouse', x('2026-09-23'), y(60)))
+    fireEvent.pointerMove(window, pointer('mouse', x('2026-09-23'), 50))
+    // Two days wide from Tuesday's column.
+    expect(ghost()!.style.width).toMatch(/^calc\(28\.57\d*% - 2px\)$/)
+    expect(ghost()!.style.insetInlineStart).toMatch(/^14\.28\d*%$/)
+    fireEvent.pointerUp(window, pointer('mouse', x('2026-09-23'), 50))
+    expect(onMove).toHaveBeenCalledWith({
+      key: 'e6',
+      start: at('2026-09-22', 0),
+      finish: at('2026-09-23', 0),
+      allday: true,
+      copy: false,
+    })
+  })
+
+  it('tells a screen reader the day the occurrence would begin on', () => {
+    show([overnight])
+    const [, second] = blocks()
+    fireEvent.keyDown(second, { key: 'ArrowDown' })
+    const live = document.querySelector('[aria-live="polite"]')!
+    expect(live.textContent).toContain('Tuesday')
+    expect(live.textContent).not.toContain('Wednesday')
+    expect(live.textContent).toMatch(/22:15 to 02:15/)
+  })
+})
+
 describe('TimeGrid copying and dropping elsewhere', () => {
   it('copies rather than moves while Alt is held, and says so on the block', () => {
     const { onMove } = show([meeting])
@@ -504,6 +692,7 @@ describe('TimeGrid copying and dropping elsewhere', () => {
       key: 'e1',
       start: at('2026-09-22', 600),
       finish: at('2026-09-22', 660),
+      reading: { day: '2026-09-22', minutes: 600 },
       copy: true,
     })
   })
@@ -537,6 +726,49 @@ describe('TimeGrid copying and dropping elsewhere', () => {
       row.remove()
       delete (document as { elementFromPoint?: unknown }).elementFromPoint
     }
+  })
+})
+
+describe('TimeGrid dropping on a time the clocks skip', () => {
+  it('gives the reading of the row a block is dropped on, which names the instant an hour later does', () => {
+    // 09:00 in New York on 10 March 2024, when its clocks go from 02:00 to
+    // 03:00, dropped on the 02:30 row: 07:30Z, as 03:30 is.
+    const YORK = 'America/New_York'
+    const days = Array.from({ length: 7 }, (_, index) => `2024-03-1${index}`)
+    const at = (text: string) => Date.parse(text) / 1000
+    const shift: CalendarEvent = {
+      key: 'e7',
+      title: 'Shift',
+      colour: '#2563eb',
+      start: at('2024-03-10T13:00:00Z'),
+      finish: at('2024-03-10T14:00:00Z'),
+      allday: false,
+      zone: { start: YORK, finish: YORK },
+    }
+    const { onMove } = show([shift], { days, today: '2024-03-10' })
+    const column = LEFT + 50
+    fireEvent.pointerDown(block('Shift'), pointer('mouse', column, y(540)))
+    fireEvent.pointerMove(window, pointer('mouse', column, y(150)))
+    fireEvent.pointerUp(window, pointer('mouse', column, y(150)))
+    expect(onMove).toHaveBeenCalledWith({
+      key: 'e7',
+      start: at('2024-03-10T07:30:00Z'),
+      finish: at('2024-03-10T08:30:00Z'),
+      reading: { day: '2024-03-10', minutes: 150, zone: YORK },
+      copy: false,
+    })
+  })
+
+  it("names no zone for the reading of a block placed on the user's clock", () => {
+    const { onMove } = show([meeting])
+    const column = x('2026-09-22')
+    fireEvent.pointerDown(block('Standup'), pointer('mouse', column, y(540)))
+    fireEvent.pointerMove(window, pointer('mouse', column, y(600)))
+    fireEvent.pointerUp(window, pointer('mouse', column, y(600)))
+    expect(onMove.mock.lastCall?.[0].reading).toEqual({
+      day: '2026-09-22',
+      minutes: 600,
+    })
   })
 })
 
@@ -604,6 +836,7 @@ describe('TimeGrid keyboard', () => {
       key: 'e1',
       start: at('2026-09-23', 555),
       finish: at('2026-09-23', 615),
+      reading: { day: '2026-09-23', minutes: 555 },
       copy: false,
     })
     expect(ghost()).toBeNull()

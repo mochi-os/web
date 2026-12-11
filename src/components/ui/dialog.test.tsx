@@ -53,6 +53,14 @@ function press(target: Element) {
   fireEvent.click(target)
 }
 
+// Pressing a toast's copy ends in two timers: the pressed toast's removal and
+// the toast saying how the copy went. Both run while the page is still here;
+// one left over fires after the test environment is gone and fails the run.
+async function copied() {
+  await screen.findByText(/^(Copied|Failed to copy)$/)
+  await waitFor(() => expect(screen.queryByText('Boom')).toBeNull())
+}
+
 describe('DialogContent beside a toast', () => {
   it('stays open when the pointer lands on the toast', async () => {
     const onOpenChange = vi.fn()
@@ -63,6 +71,7 @@ describe('DialogContent beside a toast', () => {
     press(copy)
 
     expect(onOpenChange).not.toHaveBeenCalled()
+    await copied()
   })
 
   it('still closes on a pointer anywhere else outside', async () => {
@@ -98,5 +107,6 @@ describe('DialogContent beside a toast', () => {
 
     expect(onPointerDownOutside).toHaveBeenCalledTimes(1)
     expect(onOpenChange).not.toHaveBeenCalled()
+    await copied()
   })
 })

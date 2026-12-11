@@ -47,11 +47,30 @@ export function isDomainEntityRouting(): boolean {
   return !!init?.domain
 }
 
+/**
+ * The entity a domain route names: its id and fingerprint, or null when the
+ * page is not on a domain route or the route names an app, not an entity. On
+ * such a host core answers every entity action for this entity, whatever the
+ * path names. In the shell the route arrives with the init message, so this
+ * answers null until it has.
+ */
+export function getDomainEntity(): { id: string; fingerprint: string } | null {
+  if (hasMeta('mochi:domain')) {
+    const id = getMeta('mochi:entity')
+    const fingerprint = getMeta('mochi:fingerprint')
+    return id && fingerprint ? { id, fingerprint } : null
+  }
+  // Core names an entity in the init's route only for an entity route.
+  const domain = getShellInitData()?.domain
+  if (!domain?.entity || !domain.fingerprint) return null
+  return { id: domain.entity, fingerprint: domain.fingerprint }
+}
+
 // For domain routing: the matched route path with a trailing slash.
 // '/' for whole-domain routes, '/feed/' for subpath routes like
 // acunningham.org/feed → feed entity. Falls back to '/' for shell mode
 // where route info isn't passed through (shell apps aren't on subpath routes).
-function getDomainRoutePath(): string {
+export function getDomainRoutePath(): string {
   const meta = getMeta('mochi:domain')
   if (meta && meta !== '/') {
     return meta.endsWith('/') ? meta : meta + '/'
@@ -85,17 +104,33 @@ export function getEntityFingerprint(): string | null {
   return getShellInitData()?.domain?.fingerprint ?? entitySegmentFromPath()
 }
 
-// Get the app path (e.g. "/wikis"). Empty string when not path-routed.
+// The app that served the page, as a path (e.g. "/wikis"). Core names the app
+// in its mochi:app meta on every route it serves an app's page from, an
+// entity domain route included, where the address itself names no app: so
+// this answers "/people" on example.org too, and a page there must not build
+// a request from it (the route answers at getAppBasepath(), and core reads a
+// "/people/-/..." path on that host as a page, not an action). Empty only
+// when no meta names the app and the address cannot: a domain or direct
+// entity route served without one, or a path that names no app.
 export function getAppPath(): string {
   const app = getMeta('mochi:app')
   if (app !== null) return '/' + app
-  // Domain routing or direct entity routing — no app in URL
+  // A domain or direct entity route served without the meta: the address
+  // names the entity, not an app.
   if (isDomainEntityRouting() || hasMeta('mochi:fingerprint')) return ''
   // Derive from URL path: the first segment, unless it is the entity itself
   // (a direct entity URL in the menu shell, whose document carries no metas)
   const match = window.location.pathname.match(/^\/([^/]+)/)
   if (!match || isEntitySegment(match[1])) return ''
   return '/' + match[1]
+}
+
+// The id of the app that served the page, which core names in its
+// mochi:app:identifier meta: the id /_/token answers the shell for the app's
+// frames. Null from a core that names none, and in the shell's frame, whose
+// page carries no metas.
+export function getAppIdentifier(): string | null {
+  return getMeta('mochi:app:identifier') || null
 }
 
 // Get the router basepath for TanStack Router
@@ -141,12 +176,28 @@ export function getApiBasepath(): string {
 
 // Normalize an entity-scoped URL for the current routing context. API responses
 // carry absolute paths like /feeds/<entity>/-/...; a whole-domain route drops
-// that prefix, a subpath route replaces it with the route path.
+// that prefix, a subpath route replaces it with the route path. Only a path on
+// this site is rewritten: an address on another origin (an avatar quoted from
+// another network, another server's /people/<id>/-/avatar) names nothing of
+// this entity's and is returned as given, as is a value that is not a URL.
 export function normalizeEntityUrl(url: string): string {
   if (!isDomainEntityRouting()) return url
-  const idx = url.indexOf('/-/')
+  let resolved: URL
+  try {
+    resolved = new URL(url, document.baseURI)
+  } catch {
+    return url
+  }
+  if (
+    resolved.protocol !== window.location.protocol ||
+    resolved.origin !== window.location.origin
+  ) {
+    return url
+  }
+  const path = resolved.pathname + resolved.search + resolved.hash
+  const idx = path.indexOf('/-/')
   if (idx < 0) return url
-  const suffix = url.slice(idx)
+  const suffix = path.slice(idx)
   const base = getDomainRoutePath()
   if (base === '/') return suffix
   return base.slice(0, -1) + suffix

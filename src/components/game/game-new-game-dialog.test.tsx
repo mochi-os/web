@@ -47,7 +47,6 @@ const labels: GameNewGameDialogLabels = {
   emptyMessage: 'No friends found',
   cancel: 'Cancel',
   submit: 'Start game',
-  submitting: 'Creating...',
 }
 
 const base = {
@@ -93,10 +92,11 @@ describe('GameNewGameDialog', () => {
     expect(shellNavigateExternal).toHaveBeenCalledWith('/people/?action=add')
   })
 
-  it('renders the picker once friends have arrived', () => {
+  it('renders the picker once friends have arrived', async () => {
     renderDialog(<GameNewGameDialog {...base} />)
 
-    expect(screen.getByTestId('picker')).toBeInTheDocument()
+    // The picker loads when the dialog first opens
+    expect(await screen.findByTestId('picker')).toBeInTheDocument()
     expect(pickerProps).toHaveBeenCalledWith(
       expect.objectContaining({
         mode: 'single',
@@ -143,6 +143,9 @@ describe('GameNewGameDialog', () => {
     expect(submit).toBeDisabled()
     expect(submit).toHaveAttribute('aria-busy', 'true')
     expect(submit?.querySelector('[data-slot="button-spinner"]')).not.toBeNull()
+    // The label stays while busy, so the labels carry no busy wording: the
+    // fixture above, typed against them, holds none.
+    expect(submit).toHaveTextContent(/^Start game$/)
   })
 
   it('closes from the cancel button', () => {

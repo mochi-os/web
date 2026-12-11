@@ -31,7 +31,7 @@ const { useAuthStore } = await import('../stores/auth-store')
 const objects = ['objects', 'fp']
 const people = ['people', 'fp']
 
-function setup(age: number) {
+function setup(age: number, onSync?: () => void) {
   const client = new QueryClient()
   const updatedAt = Date.now() - age
   client.setQueryData(objects, { objects: [] }, { updatedAt })
@@ -40,7 +40,7 @@ function setup(age: number) {
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   )
   const { rerender } = renderHook(
-    () => useEntityWebsocket({ entity: 'project', fingerprint: 'fp' }),
+    () => useEntityWebsocket({ entity: 'project', fingerprint: 'fp', onSync }),
     {
       wrapper,
     }
@@ -80,6 +80,33 @@ describe('useEntityWebsocket held lists', () => {
     socket.handler?.({ type: 'socket/reopen' })
     expect(stale(objects)).toBe(true)
     expect(stale(people)).toBe(true)
+  })
+
+  // The shell sends a fresh token every ten minutes; a new socket each time
+  // lost what was sent in the gap.
+  it('keeps the socket through a token refresh', () => {
+    const { rerender } = setup(500)
+    useAuthStore.setState({ token: 't2' } as never)
+    rerender()
+    expect(socket.keys).toEqual(['fp'])
+  })
+
+  // The board and list take the design from the route loader, which no
+  // design event reached: a column another member added never appeared.
+  it('reloads the design once a run of design events ends', () => {
+    vi.useFakeTimers()
+    try {
+      const onSync = vi.fn()
+      setup(500, onSync)
+      socket.handler?.({ type: 'option/create' })
+      socket.handler?.({ type: 'field/update' })
+      socket.handler?.({ type: 'view/delete' })
+      expect(onSync).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1000)
+      expect(onSync).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

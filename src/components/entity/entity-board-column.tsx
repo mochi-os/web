@@ -9,6 +9,7 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import { Plural, Trans } from '@lingui/react/macro'
 import { t } from '@lingui/core/macro'
 import { cn } from '../../lib/utils'
+import { isUnder } from '../../lib/entity-tree'
 import { ConfirmDialog } from '../confirm-dialog'
 import {
   ResponsiveDialog,
@@ -45,7 +46,9 @@ import {
 import { EntityBoardCard } from './entity-board-card'
 import {
   entityBoardDropTarget,
+  entityBoardSlot,
   entityBoardTopAllowed,
+  type EntityBoardDrop,
   type EntityBoardDropTarget,
 } from './entity-board-drop'
 import type {
@@ -54,6 +57,7 @@ import type {
   EntityField,
   EntityFieldOption,
   EntityObject,
+  EntityPlace,
 } from '../../types/entity-object'
 
 export interface EntityBoardColumnRow<TObject extends EntityObject> {
@@ -76,7 +80,6 @@ export interface EntityBoardColumnProps<TObject extends EntityObject> {
   options: Record<string, EntityFieldOption[]>
   objectMap: Record<string, TObject>
   allFields?: Record<string, EntityField[]>
-  allObjects?: TObject[]
   statusField?: string
   rowField?: string
   borderField?: string
@@ -88,15 +91,7 @@ export interface EntityBoardColumnProps<TObject extends EntityObject> {
   onCardDoubleClick?: (object: TObject) => void
   onCreateClick?: () => void
   onCreateInRow?: (rowId: string) => void
-  onDrop?: (
-    objectId: string,
-    columnId: string,
-    newRank?: number,
-    rowId?: string,
-    dropOnCardId?: string,
-    reorderParentId?: string,
-    reorderRank?: number
-  ) => void
+  onDrop?: (objectId: string, columnId: string, drop: EntityBoardDrop) => void
   onDragPreview?: (preview: EntityDragPreview | null) => void
   dragPreview?: EntityDragPreview | null
   onRenameColumn?: (newName: string) => Promise<void>
@@ -113,6 +108,19 @@ export interface EntityBoardColumnProps<TObject extends EntityObject> {
   /** Collapsing is offered only when this and the labels are both passed. */
   onToggleCollapsed?: () => void
   collapseLabels?: EntityBoardCollapseLabels
+  /** The object the page's j/k keys have selected. */
+  selectedObjectId?: string | null
+  /**
+   * How many of the container's objects hold this column's value, whatever
+   * is filtered out or drawn inside a parent elsewhere. Delete is offered
+   * only while none does.
+   */
+  held?: number
+  /**
+   * The other columns a card here may move to from its menu, with no drag:
+   * the keyboard's way, and a touch screen's.
+   */
+  moves?: { id: string; name: string }[]
 }
 
 /** Accessible names for the collapse control, from each app's own catalog. */
@@ -132,7 +140,6 @@ export function EntityBoardColumn<TObject extends EntityObject>({
   options,
   objectMap,
   allFields,
-  allObjects,
   statusField,
   rowField,
   borderField,
@@ -158,6 +165,9 @@ export function EntityBoardColumn<TObject extends EntityObject>({
   collapsedRows,
   onToggleCollapsed,
   collapseLabels,
+  selectedObjectId,
+  moves,
+  held,
 }: EntityBoardColumnProps<TObject>) {
   const [showRenameDialog, setShowRenameDialog] = useState(false)
   const [newName, setNewName] = useState(name)
@@ -169,16 +179,24 @@ export function EntityBoardColumn<TObject extends EntityObject>({
   const totalCount = rows
     ? rows.reduce((sum, r) => sum + r.objects.length, 0)
     : objects.length
+  // Whether the column's value is held by no object at all, which is what
+  // deleting the column asks: the cards drawn here leave out every object
+  // the search, the Watched filter or the view's classes hide, and children
+  // drawn inside parents in other columns. The page's count where it gives
+  // one, else the cards drawn.
+  const unused = (held ?? totalCount) === 0
 
   // Drag state managed via refs + direct DOM manipulation to avoid re-renders
   const columnRef = useRef<HTMLDivElement>(null)
   const cardsContainerRef = useRef<HTMLDivElement>(null)
   const dropIndexRef = useRef(0)
-  const dropRowRef = useRef('')
+  const dropPlaceRef = useRef<EntityPlace>({})
+  // The swimlane row aimed at; none leaves the card in its own row.
+  const dropRowRef = useRef<string | undefined>(undefined)
   const rowsRef = useRef(rows)
   rowsRef.current = rows
-  const objectCountRef = useRef(objects.length)
-  objectCountRef.current = objects.length
+  const objectsRef = useRef(objects)
+  objectsRef.current = objects
   const collapsedRef = useRef(false)
   const collapsedRowsRef = useRef(collapsedRows)
   collapsedRowsRef.current = collapsedRows
@@ -186,9 +204,11 @@ export function EntityBoardColumn<TObject extends EntityObject>({
   const safetyTimeoutRef = useRef<ReturnType<typeof setTimeout>>(undefined)
   const dropModeRef = useRef<'between' | 'on'>('between')
   const dropTargetCardRef = useRef<string>('')
-  const childReorderRef = useRef<{ parentId: string; rank: number } | null>(
-    null
-  )
+  const childReorderRef = useRef<{
+    parentId: string
+    rank: number
+    place: EntityPlace
+  } | null>(null)
   const objectMapRef = useRef(objectMap)
   objectMapRef.current = objectMap
   const hierarchyRef = useRef(hierarchy)
@@ -229,6 +249,11 @@ export function EntityBoardColumn<TObject extends EntityObject>({
     isDragOverRef.current = false
     dropModeRef.current = 'between'
     dropTargetCardRef.current = ''
+    // Nothing of this drag's aim may carry into the next: a drop the next
+    // drag does not aim would send this one's neighbour and row.
+    dropIndexRef.current = 0
+    dropPlaceRef.current = {}
+    dropRowRef.current = undefined
     childReorderRef.current = null
     dragSourceRef.current = null
     columnRef.current?.removeAttribute('data-drag-over')
@@ -278,8 +303,11 @@ export function EntityBoardColumn<TObject extends EntityObject>({
         const draggedObjData = om[draggedId]
         if (draggedObjData) {
           const sourceStatus = draggedObjData.values[statusField || ''] || ''
-          const sourceRow = rowField
-            ? draggedObjData.values[rowField] || ''
+          // The row the card is drawn in: its own, or the one for no value
+          // when no row is drawn for its value.
+          const lane = rowField ? draggedObjData.values[rowField] || '' : ''
+          const sourceRow = rowsRef.current?.some((row) => row.id === lane)
+            ? lane
             : ''
           // Measure card height from the DOM
           const cardEl =
@@ -301,14 +329,8 @@ export function EntityBoardColumn<TObject extends EntityObject>({
         if (!draggedClass || !hr) return true
         return hr[draggedClass]?.includes(parentClass) ?? true
       }
-      const isAncestor = (objId: string, ancestorId: string) => {
-        let cur = om[objId]?.parent
-        while (cur) {
-          if (cur === ancestorId) return true
-          cur = om[cur]?.parent || ''
-        }
-        return false
-      }
+      const isAncestor = (objId: string, ancestorId: string) =>
+        isUnder((id) => om[id]?.parent, objId, ancestorId)
       // Whether a card may take the dragged object as its child
       const accepts = (cardId: string) => {
         const card = om[cardId]
@@ -334,18 +356,21 @@ export function EntityBoardColumn<TObject extends EntityObject>({
             )
           : { kind: 'top' }
 
-      // Calculate drop index for top-level between mode
-      const calculateDropIndex = (cards: NodeListOf<Element>) => {
-        let index = 0
-        for (let i = 0; i < cards.length; i++) {
-          if (cards[i].getAttribute('data-card-id') === draggedId) continue
-          const cardRect = cards[i].getBoundingClientRect()
-          if (mouseY < cardRect.top + cardRect.height / 2) {
-            return index
-          }
-          index++
-        }
-        return index
+      // The slot among a list of cards: its index for the gap, and the cards
+      // either side for the move.
+      const aim = (cards: Iterable<Element>) => {
+        const slot = entityBoardSlot(cards, mouseY, draggedId)
+        dropIndexRef.current = slot.index
+        dropPlaceRef.current = slot.place
+      }
+      // A list that shows no cards to aim at takes a drop at its end, after
+      // its last card.
+      const end = (list: TObject[]) => {
+        const others = list.filter((o) => o.id !== draggedId)
+        dropIndexRef.current = list.length
+        dropPlaceRef.current = others.length
+          ? { after: others[others.length - 1].id }
+          : {}
       }
 
       if (collapsedRef.current) {
@@ -353,32 +378,32 @@ export function EntityBoardColumn<TObject extends EntityObject>({
         // at the end of the card's own row, which it keeps.
         const row = dragSourceRef.current?.row ?? ''
         dropRowRef.current = row
-        dropIndexRef.current = rowsRef.current
-          ? (rowsRef.current.find((r) => r.id === row)?.objects.length ?? 0)
-          : objectCountRef.current
+        end(
+          rowsRef.current
+            ? (rowsRef.current.find((r) => r.id === row)?.objects ?? [])
+            : objectsRef.current
+        )
       } else if (rowsRef.current && columnRef.current) {
+        // The row under the pointer: the first whose bottom is not above it,
+        // so a pointer over the column's header, above every row, aims at
+        // the top of the first.
         const sections = columnRef.current.querySelectorAll('[data-row-id]')
         for (const section of sections) {
-          const rect = section.getBoundingClientRect()
-          if (mouseY >= rect.top && mouseY <= rect.bottom) {
+          if (mouseY <= section.getBoundingClientRect().bottom) {
             const rowId = section.getAttribute('data-row-id') || ''
             dropRowRef.current = rowId
             if (collapsedRowsRef.current?.includes(rowId)) {
-              // A folded row shows no cards, so a drop lands at its end.
-              dropIndexRef.current =
-                rowsRef.current.find((r) => r.id === rowId)?.objects.length ?? 0
+              end(rowsRef.current.find((r) => r.id === rowId)?.objects ?? [])
             } else {
-              const cards = section.querySelectorAll(':scope > [data-card-id]')
-              dropIndexRef.current = calculateDropIndex(cards)
+              aim(section.querySelectorAll(':scope > [data-card-id]'))
             }
             break
           }
         }
       } else if (cardsContainerRef.current) {
-        const cards = cardsContainerRef.current.querySelectorAll(
-          ':scope > [data-card-id]'
+        aim(
+          cardsContainerRef.current.querySelectorAll(':scope > [data-card-id]')
         )
-        dropIndexRef.current = calculateDropIndex(cards)
       }
 
       // Visual feedback
@@ -406,7 +431,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
             sourceColumn: source.column,
             sourceRow: source.row,
             targetColumn: id,
-            targetRow: dropRowRef.current,
+            targetRow: dropRowRef.current ?? source.row,
             targetIndex: dropIndexRef.current,
             mode: 'on',
             dropOnCardId: drop.id,
@@ -416,7 +441,11 @@ export function EntityBoardColumn<TObject extends EntityObject>({
       } else if (drop.kind === 'sibling') {
         dropModeRef.current = 'between'
         dropTargetCardRef.current = ''
-        childReorderRef.current = { parentId: drop.parent, rank: drop.rank }
+        childReorderRef.current = {
+          parentId: drop.parent,
+          rank: drop.rank,
+          place: drop.place,
+        }
 
         // Gap placeholder in BoardCard's children list provides visual feedback
         // Send preview for sibling reorder
@@ -426,7 +455,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
             sourceColumn: source.column,
             sourceRow: source.row,
             targetColumn: id,
-            targetRow: dropRowRef.current,
+            targetRow: dropRowRef.current ?? source.row,
             targetIndex: dropIndexRef.current,
             mode: 'between',
             cardHeight: source.height,
@@ -444,7 +473,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
             sourceColumn: source.column,
             sourceRow: source.row,
             targetColumn: id,
-            targetRow: dropRowRef.current,
+            targetRow: dropRowRef.current ?? source.row,
             targetIndex: dropIndexRef.current,
             mode: 'between',
             cardHeight: source.height,
@@ -488,24 +517,17 @@ export function EntityBoardColumn<TObject extends EntityObject>({
   const handleDrop = useCallback(
     (e: React.DragEvent) => {
       e.preventDefault()
-      const rank = dropIndexRef.current + 1
-      const rowId = rowsRef.current ? dropRowRef.current : undefined
-      const dropOnCardId =
-        dropModeRef.current === 'on' ? dropTargetCardRef.current : undefined
       const childReorder = childReorderRef.current
+      const drop: EntityBoardDrop = {
+        place: childReorder ? childReorder.place : dropPlaceRef.current,
+        row: rowsRef.current ? dropRowRef.current : undefined,
+        on:
+          dropModeRef.current === 'on' ? dropTargetCardRef.current : undefined,
+        parent: childReorder?.parentId,
+      }
       clearDragState()
       const objectId = e.dataTransfer.getData('text/plain')
-      if (objectId && onDrop) {
-        onDrop(
-          objectId,
-          id,
-          rank,
-          rowId,
-          dropOnCardId,
-          childReorder?.parentId,
-          childReorder?.rank
-        )
-      }
+      if (objectId && onDrop) onDrop(objectId, id, drop)
       // Do NOT clear the preview here: the optimistic move's data lands a render
       // later, so clearing now reveals the card in its source column for that
       // gap. board-container tears it down when the data lands, or on a cancelled
@@ -515,7 +537,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
   )
 
   // Render a gap placeholder where the dragged card will land.
-  // For same-column moves, include data-card-id so calculateDropIndex skips it.
+  // For same-column moves, include data-card-id so entityBoardSlot skips it.
   const renderGap = (height: number, cardId?: string) => (
     <div
       key={cardId || '__drag-gap__'}
@@ -538,9 +560,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
         object={object}
         fields={fields}
         options={options}
-        objectMap={objectMap}
         allFields={allFields}
-        allObjects={allObjects}
         statusField={statusField}
         rowField={rowField}
         borderField={borderField}
@@ -553,10 +573,14 @@ export function EntityBoardColumn<TObject extends EntityObject>({
         }
         children={childrenByParent?.[object.id] || []}
         childrenByParent={childrenByParent}
-        hierarchy={hierarchy}
         onChildClick={onCardClick}
         onChildDoubleClick={onCardDoubleClick}
         dragPreview={dragPreview}
+        selectedObjectId={selectedObjectId}
+        moves={onDrop && !preview ? moves : undefined}
+        // Into the other column as a drop at its end would put it, keeping
+        // its swimlane.
+        onMove={(columnId) => onDrop?.(object.id, columnId, { place: {} })}
       />
     </div>
   )
@@ -575,7 +599,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
     const sameColumn = preview.sourceColumn === preview.targetColumn
     if (sameColumn) {
       // Same-column: remove card from list, insert gap with data-card-id at target.
-      // The gap has data-card-id so calculateDropIndex will skip it, keeping
+      // The gap has data-card-id so entityBoardSlot will skip it, keeping
       // index calculations consistent between the first and subsequent dragover events.
       const filtered = cardObjects.filter((o) => o.id !== preview.draggedId)
       const cards = filtered.map((obj) => renderCard(obj))
@@ -714,7 +738,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
             (preview ||
               onCreateClick ||
               onRenameColumn ||
-              (totalCount === 0 && onDeleteColumn)) && (
+              (unused && onDeleteColumn)) && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
@@ -750,7 +774,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
                       <Trans>Rename</Trans>
                     </DropdownMenuItem>
                   )}
-                  {totalCount === 0 && (onDeleteColumn || preview) && (
+                  {unused && (onDeleteColumn || preview) && (
                     <DropdownMenuItem
                       onClick={
                         preview ? undefined : () => setShowDeleteDialog(true)
@@ -838,7 +862,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
         destructive
         isLoading={isDeleting}
         handleConfirm={async () => {
-          if (totalCount > 0) {
+          if (!unused) {
             setShowDeleteDialog(false)
             return
           }

@@ -26,6 +26,8 @@
  * React elements. Nothing here produces HTML.
  */
 
+import { mentionDisplayTokenPattern } from '../components/mention-query'
+
 export type FormattedInline =
   | { type: 'text'; text: string }
   | { type: 'code'; text: string }
@@ -304,13 +306,19 @@ function matchCodeSpan(
   return null
 }
 
-/** End of an `@[Name]` mention token starting at `start`, or -1. */
+// The token pattern, anchored where the scan stands.
+const MENTION_HERE = new RegExp(mentionDisplayTokenPattern.source, 'y')
+
+/**
+ * End of an `@[Name]` mention token starting at `start`, or -1. A `]` escaped
+ * within the name does not end it.
+ */
 function mentionEnd(source: string, start: number): number {
   if (source[start] !== '@' || source[start + 1] !== '[') return -1
-  const close = source.indexOf(']', start + 2)
-  if (close <= start + 2) return -1
-  if (source.slice(start + 2, close).includes('\n')) return -1
-  return close + 1
+  MENTION_HERE.lastIndex = start
+  const match = MENTION_HERE.exec(source)
+  if (!match || match[0].includes('\n')) return -1
+  return start + match[0].length
 }
 
 /** A span the emphasis closer search must step over whole, or -1. */

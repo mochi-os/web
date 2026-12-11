@@ -35,14 +35,22 @@ export function CopyButton({
   size = 'icon',
   ...props
 }: CopyButtonProps) {
-  const [copied, setCopied] = React.useState(false)
+  // The value last copied: the tick shows only beside that one, so a new
+  // value (a regenerated secret) never inherits it.
+  const [copiedValue, setCopiedValue] = React.useState<string | null>(null)
+  const copied = copiedValue !== null && copiedValue === value
+  // One timer, begun again by each copy: a later copy keeps the tick its own
+  // two seconds, a copy of the same value again included.
+  const timer = React.useRef<ReturnType<typeof setTimeout>>(undefined)
+  React.useEffect(() => () => clearTimeout(timer.current), [])
 
   const handleCopy = React.useCallback(async () => {
     const ok = await shellClipboardWrite(value)
     if (ok) {
-      setCopied(true)
+      setCopiedValue(value)
       toast.success(successMessage)
-      setTimeout(() => setCopied(false), 2000)
+      clearTimeout(timer.current)
+      timer.current = setTimeout(() => setCopiedValue(null), 2000)
     } else {
       onCopyError?.()
       toast.error(errorMessage)

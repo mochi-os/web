@@ -4,8 +4,6 @@
 import type { Plugin, Rollup } from 'vite'
 
 export interface MochiPluginOptions {
-  /** Inject theme detection script (default: true) */
-  theme?: boolean
   /**
    * Whether the app's pages load in the shell's frame (default: true). Its
    * bundle is then built as System.register modules for the inline loader,
@@ -25,7 +23,7 @@ export interface MochiPluginOptions {
 export function mochiPlugin(options?: MochiPluginOptions): Plugin
 
 /** The address of menu's folder of shared files, where apps look first. */
-export const MENU_SHARED: string
+export declare const MENU_SHARED: string
 
 export type Manifest = [string[], Array<[number, number[]]>]
 
@@ -49,8 +47,18 @@ export function loaderScript(
     names: Record<string, string>
     files: Record<string, string>
     menu: string
-  } | null
+  } | null,
+  rooted?: boolean
 ): Promise<string>
+
+/** app.json's JWCC text (comments, trailing commas) as plain JSON */
+export function standardJson(text: string): string
+
+/**
+ * Whether app.json's text declares the app's own "assets" action serving
+ * files, the folder the build writes, relative to the app's directory.
+ */
+export function rootAssets(manifest: string, files: string): boolean
 
 /**
  * Drops each font's WOFF file where its WOFF2 is offered beside it, from the

@@ -20,6 +20,62 @@ describe('parseDiff', () => {
     expect(files.map((f) => f.path)).toEqual(['caf\u00e9 one.txt'])
   })
 
+  // Core quotes a path as git does once it holds a control character, a quote
+  // or a backslash, so a name holding a newline cannot spell a section of its
+  // own. A binary file or a mode change has no ---/+++ lines: its paths come
+  // from the header line, and are unescaped there too.
+  it('reads C-quoted paths from the header line of a file with no markers', () => {
+    const quoted =
+      'diff --git "a/two\\nlines \\"q\\" \\\\.png" "b/two\\nlines \\"q\\" \\\\.png"\n' +
+      'index 1..2 100644\nBinary files "a/two\\nlines \\"q\\" \\\\.png" and "b/two\\nlines \\"q\\" \\\\.png" differ\n'
+    const { files } = parseDiff(quoted)
+    expect(files.map((f) => f.path)).toEqual(['two\nlines "q" \\.png'])
+    const accented = parseDiff(
+      'diff --git "a/caf\\303\\251.png" "b/caf\\303\\251.png"\nBinary files differ\n'
+    )
+    expect(accented.files.map((f) => f.path)).toEqual(['café.png'])
+    // Git quotes each path on its own: one bare, one quoted.
+    const mixed = parseDiff(
+      'diff --git a/plain.png "b/new\\"name.png"\nBinary files differ\n'
+    )
+    expect(mixed.files[0]).toMatchObject({
+      path: 'new"name.png',
+      oldPath: 'plain.png',
+    })
+    const reversed = parseDiff(
+      'diff --git "a/old\\\\name.png" b/plain.png\nBinary files differ\n'
+    )
+    expect(reversed.files[0]).toMatchObject({
+      path: 'plain.png',
+      oldPath: 'old\\name.png',
+    })
+  })
+
+  it('reads a quoted rename and its markers', () => {
+    const renamed =
+      'diff --git "a/old\\tname" "b/new\\tname"\nsimilarity index 100%\nrename from "old\\tname"\nrename to "new\\tname"\n'
+    const { files } = parseDiff(renamed)
+    expect(files[0]).toMatchObject({
+      path: 'new\tname',
+      oldPath: 'old\tname',
+      status: 'renamed',
+    })
+  })
+
+  // A plain modification's header ends at its first @@ line, which carries
+  // the enclosing function's text; what follows is content.
+  it("takes a file's status from its header, not from its changed lines", () => {
+    const modified =
+      'diff --git a/notes.md b/notes.md\nindex 1..2 100644\n--- a/notes.md\n+++ b/notes.md\n' +
+      '@@ -1,2 +1,2 @@ rename from the old scheme\n' +
+      '-new file mode for everyone\n+deleted file mode, then\n context\n'
+    expect(parseDiff(modified).files[0].status).toBe('modified')
+    // compareText's four-line header, its text naming a rename.
+    const compared =
+      'diff --git a/text b/text\n--- a/text\n+++ b/text\n@@ -1 +1 @@\n-rename from here\n+rename to there\n'
+    expect(parseDiff(compared).files[0].status).toBe('modified')
+  })
+
   it("does not split a path holding ' b/' at the header", () => {
     const spaced =
       'diff --git a/src/a b/c.ts b/src/a b/c.ts\n--- a/src/a b/c.ts\n+++ b/src/a b/c.ts\n@@ -1 +1 @@\n-x\n+y\n'

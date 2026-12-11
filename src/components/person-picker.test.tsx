@@ -47,6 +47,12 @@ function show(props: Partial<React.ComponentProps<typeof PersonPicker>> = {}) {
   )
 }
 
+// The trigger button. While its list is open the list's search box is a
+// combobox too; the trigger comes first in the document.
+function trigger(): HTMLElement {
+  return screen.getAllByRole('combobox')[0]
+}
+
 afterEach(() => {
   vi.restoreAllMocks()
   vi.mocked(requestHelpers.get).mockReset()
@@ -68,7 +74,7 @@ describe('PersonPicker', () => {
       return original(...(args as [string]))
     })
     show({ value: ['x', 'y', 'z'] })
-    expect(screen.getByRole('combobox')).toHaveTextContent('SELECTED(3)')
+    expect(trigger()).toHaveTextContent('SELECTED(3)')
   })
 
   it('heads the local list with the label the caller gives it', async () => {
@@ -125,9 +131,52 @@ describe('PersonPicker', () => {
     it('the clear control empties the value', () => {
       const onChange = vi.fn()
       show({ mode: 'multiple', value: ['a', 'b'], local: people, onChange })
-      const clear = within(screen.getByRole('combobox')).getByRole('button')
-      fireEvent.click(clear)
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
       expect(onChange).toHaveBeenCalledWith([])
+    })
+
+    it('puts the clear control beside the trigger, as a named button of its own', () => {
+      show({ mode: 'multiple', value: ['a', 'b'], local: people })
+      const clear = screen.getByRole('button', { name: 'Clear' })
+      expect(clear.tagName).toBe('BUTTON')
+      expect(trigger().tagName).toBe('BUTTON')
+      expect(trigger().contains(clear)).toBe(false)
+      expect(within(trigger()).queryByRole('button')).toBeNull()
+    })
+
+    it('chooses with the arrow keys and Enter from the search box', async () => {
+      const onChange = vi.fn()
+      show({ mode: 'single', value: '', local: people, onChange })
+      const search = screen.getByPlaceholderText('Search')
+      expect(screen.getAllByRole('option')).toHaveLength(2)
+      fireEvent.keyDown(search, { key: 'ArrowDown' })
+      fireEvent.keyDown(search, { key: 'Enter' })
+      expect(onChange).toHaveBeenCalledWith('b')
+    })
+
+    it('reaches "None" with the keyboard too', () => {
+      const onChange = vi.fn()
+      show({ mode: 'single', value: 'a', local: people, onChange })
+      const search = screen.getByPlaceholderText('Search')
+      expect(screen.getAllByRole('option')[0]).toHaveTextContent('None')
+      fireEvent.keyDown(search, { key: 'Enter' })
+      expect(onChange).toHaveBeenCalledWith('')
+    })
+
+    it('counts every selected person, named or not, and never "N selected +N"', () => {
+      const known: Person[] = [
+        { id: 'a', name: 'Ann' },
+        { id: 'b', name: 'Bob' },
+        { id: 'c', name: 'Cy' },
+      ]
+      const first = show({ value: ['a', 'ghost', 'phantom'], local: known })
+      expect(trigger()).toHaveTextContent('Ann+2')
+      first.unmount()
+      const second = show({ value: ['a', 'ghost', 'b', 'c'], local: known })
+      expect(trigger()).toHaveTextContent('Ann and Bob+2')
+      second.unmount()
+      show({ value: ['x', 'y', 'z'], local: known })
+      expect(trigger()).toHaveTextContent(/^3 selected$/)
     })
 
     it('searches the directory only from two typed characters', async () => {
@@ -143,6 +192,50 @@ describe('PersonPicker', () => {
       await waitFor(() => expect(directoryFn).toHaveBeenCalledWith('an'), {
         timeout: 2000,
       })
+    })
+  })
+
+  describe('search', () => {
+    const elodie: Person = {
+      id: 'BUdyspADjGXuCxBNA4Hc7NbHBM6WhhFdnD1XJjzBmBHaYpVrn3',
+      name: 'Élodie',
+    }
+    const zed: Person = {
+      id: '1TestEntityAbcdefghijkmnopqrstuvwxyz23456789ABCDEF',
+      name: 'Zed',
+      fingerprint: 'Hq3xZ7pWk',
+    }
+
+    function names(query: string): string[] {
+      const { unmount } = show({ local: [elodie, zed] })
+      fireEvent.change(screen.getByPlaceholderText('Search'), {
+        target: { value: query },
+      })
+      const options = screen.queryAllByRole('option')
+      const shown = [elodie, zed]
+        .filter((person) =>
+          options.some((option) => option.textContent?.includes(person.name))
+        )
+        .map((person) => person.name)
+      unmount()
+      return shown
+    }
+
+    it('matches the name, ignoring case and accents', () => {
+      expect(names('elo')).toEqual(['Élodie'])
+      expect(names('  ZED ')).toEqual(['Zed'])
+    })
+
+    it('does not let a short query through on letters somewhere in an id', () => {
+      // Both ids hold "q" and "e"; neither name does.
+      expect(names('q')).toEqual([])
+      expect(names('hq')).toEqual([])
+    })
+
+    it('finds a person by a pasted fingerprint or id prefix', () => {
+      expect(names('Hq3-xZ7-pWk')).toEqual(['Zed'])
+      expect(names(zed.id.slice(0, 12))).toEqual(['Zed'])
+      expect(names(elodie.id)).toEqual(['Élodie'])
     })
   })
 
@@ -433,7 +526,7 @@ describe('PersonPicker', () => {
 
     it('leaves the default presentation as the button trigger', () => {
       show({ local: people })
-      expect(screen.getByRole('combobox').tagName).toBe('BUTTON')
+      expect(trigger().tagName).toBe('BUTTON')
     })
   })
 })

@@ -1,7 +1,7 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useId, useRef, type ReactNode } from 'react'
 import { Trans } from '@lingui/react/macro'
 import { t } from '@lingui/core/macro'
 import { Plus, Trash2 } from 'lucide-react'
@@ -22,13 +22,19 @@ import {
 import { PersonPicker, type Person } from '../person-picker'
 import { useFormat } from '../../hooks/use-format'
 import { decimalPlaces } from '../../lib/locale-format'
+import { isComposing } from '../../lib/composing'
 import { textUnchanged } from '../../lib/change-detection'
+import { cn } from '../../lib/utils'
 import { checklistItems } from './checklist'
+import { personName } from './entity-queries'
 import type {
   EntityField,
   EntityFieldOption,
   EntityChecklistItem,
 } from '../../types/entity-object'
+
+// The option select's "None": a Select item cannot hold "".
+const NONE_VALUE = '_none_'
 
 interface EntityFieldEditorProps {
   field: EntityField
@@ -51,6 +57,13 @@ interface EntityFieldEditorProps {
     person: Person,
     asset: 'avatar' | 'style'
   ) => string | undefined
+  /**
+   * Where the field's name goes: above the control, or beside it in a
+   * 120px column as the item panel and the new-item form lay fields out.
+   */
+  layout?: 'stack' | 'row'
+  /** Names by entity id for a person field's read-only value (entityPeopleNames). */
+  names?: Record<string, string>
 }
 
 export function EntityFieldEditor({
@@ -60,15 +73,19 @@ export function EntityFieldEditor({
   onChange,
   disabled,
   readOnly,
-  hideLabel,
+  layout = 'stack',
+  names,
   autoFocus,
   immediate,
   localPeople = [],
   onValidationError,
   searchUsers,
   personAsset,
-}: EntityFieldEditorProps & { hideLabel?: boolean }) {
-  const { formatDate, formatNumber } = useFormat()
+}: EntityFieldEditorProps) {
+  const { formatDay, formatNumber } = useFormat()
+  // The name is the editor's own label, tied to whichever control it draws,
+  // so no caller can leave a control unnamed.
+  const controlId = useId()
   const [localValue, setLocalValue] = useState(value)
   const [patternError, setPatternError] = useState(false)
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -199,20 +216,27 @@ export function EntityFieldEditor({
           )
         return (
           <span className='text-sm h-9 flex items-center'>
-            {formatDate(new Date(value + 'T00:00:00'))}
+            {formatDay(value)}
           </span>
         )
       case 'user': {
-        const person = localPeople.find((p) => p.id === value)
-        if (!person)
+        // The page's names reach people who are not members (picked from
+        // the directory, departed, on a replica); the members alone, where
+        // the page passes none.
+        const name = value
+          ? personName(
+              names ??
+                Object.fromEntries(localPeople.map((p) => [p.id, p.name])),
+              value
+            )
+          : undefined
+        if (!name)
           return (
             <span className='text-sm text-muted-foreground h-9 flex items-center'>
               —
             </span>
           )
-        return (
-          <span className='text-sm h-9 flex items-center'>{person.name}</span>
-        )
+        return <span className='text-sm h-9 flex items-center'>{name}</span>
       }
       case 'checkbox':
         return (
@@ -265,27 +289,60 @@ export function EntityFieldEditor({
     }
   }
 
-  if (readOnly) {
-    if (hideLabel) return renderDisplay()
+  // The name beside or above what is drawn: a label tied to the control, or
+  // plain text where there is no one control to tie it to (a read-only
+  // value, a checklist).
+  const frame = (body: ReactNode, tied: boolean) => {
+    const labelClass = cn(
+      'text-sm font-medium text-muted-foreground',
+      layout === 'row' && 'pt-2'
+    )
     return (
-      <div className='space-y-1.5'>
-        <label className='text-sm font-medium text-muted-foreground'>
-          {field.name}
-        </label>
-        {renderDisplay()}
+      <div
+        className={
+          layout === 'row'
+            ? 'grid grid-cols-[120px_1fr] gap-4 items-start'
+            : 'space-y-1.5'
+        }
+      >
+        {tied ? (
+          <label htmlFor={controlId} className={labelClass}>
+            {field.name}
+          </label>
+        ) : (
+          <span className={labelClass}>{field.name}</span>
+        )}
+        {body}
       </div>
     )
   }
 
+  if (readOnly) {
+    return frame(renderDisplay(), false)
+  }
+
   const renderEditor = () => {
     switch (field.fieldtype) {
-      case 'enumerated':
+      case 'enumerated': {
+        // A field that need not hold a value can be cleared again, as the
+        // board's "[not set]" column clears it. A Select cannot hold "" as an
+        // item's value, so "None" goes by a sentinel.
+        const optional = !(field.flags || '').split(',').includes('required')
         return (
-          <Select value={value} onValueChange={onChange} disabled={disabled}>
-            <SelectTrigger className='h-9 w-full' aria-label={field.name}>
+          <Select
+            value={value || (optional ? NONE_VALUE : value)}
+            onValueChange={(next) => onChange(next === NONE_VALUE ? '' : next)}
+            disabled={disabled}
+          >
+            <SelectTrigger id={controlId} className='h-9 w-full'>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
+              {optional && (
+                <SelectItem value={NONE_VALUE}>
+                  <Trans>None</Trans>
+                </SelectItem>
+              )}
               {options.map((opt) => (
                 <SelectItem key={opt.id} value={opt.id}>
                   <div className='flex items-center gap-2'>
@@ -302,6 +359,7 @@ export function EntityFieldEditor({
             </SelectContent>
           </Select>
         )
+      }
 
       case 'text':
         // If rows is 1, render single-line input; otherwise render textarea
@@ -309,6 +367,7 @@ export function EntityFieldEditor({
           return (
             <>
               <Input
+                id={controlId}
                 value={localValue}
                 onChange={(e) => handleTextChange(e.target.value)}
                 onFocus={handleFocus}
@@ -325,6 +384,7 @@ export function EntityFieldEditor({
         return (
           <>
             <Textarea
+              id={controlId}
               value={localValue}
               onChange={(e) => handleTextChange(e.target.value)}
               onFocus={handleFocus}
@@ -340,6 +400,7 @@ export function EntityFieldEditor({
       case 'number':
         return (
           <Input
+            id={controlId}
             type='number'
             value={localValue}
             onChange={(e) => {
@@ -356,6 +417,7 @@ export function EntityFieldEditor({
       case 'date':
         return (
           <DateEditor
+            id={controlId}
             value={value}
             onChange={onChange}
             disabled={disabled}
@@ -375,6 +437,7 @@ export function EntityFieldEditor({
             assetUrl={personAsset}
             disabled={disabled}
             placeholder={t`Select`}
+            label={field.name}
             emptyMessage={t`No people found`}
           />
         )
@@ -383,6 +446,7 @@ export function EntityFieldEditor({
         return (
           <div className='pt-2'>
             <Switch
+              id={controlId}
               checked={value === '1' || value === 'true'}
               onCheckedChange={(checked) => onChange(checked ? '1' : '0')}
               disabled={disabled}
@@ -403,6 +467,7 @@ export function EntityFieldEditor({
       default:
         return (
           <Input
+            id={controlId}
             value={localValue}
             onChange={(e) => handleTextChange(e.target.value)}
             onFocus={handleFocus}
@@ -414,20 +479,15 @@ export function EntityFieldEditor({
     }
   }
 
-  if (hideLabel) return renderEditor()
-
-  return (
-    <div className='space-y-1.5'>
-      <label className='text-sm font-medium text-muted-foreground'>
-        {field.name}
-      </label>
-      {renderEditor()}
-    </div>
+  return frame(
+    renderEditor(),
+    field.fieldtype !== 'checklist' && field.fieldtype !== 'user'
   )
 }
 
 // Date editor component with blur validation
 interface DateEditorProps {
+  id?: string
   value: string
   onChange: (value: string) => void
   disabled?: boolean
@@ -435,6 +495,7 @@ interface DateEditorProps {
 }
 
 function DateEditor({
+  id,
   value,
   onChange,
   disabled,
@@ -449,6 +510,7 @@ function DateEditor({
   return (
     <div className='space-y-1'>
       <DatePicker
+        id={id}
         value={value}
         disabled={disabled}
         onChange={(day) => {
@@ -540,7 +602,7 @@ function ChecklistEditor({
 
   // Handle key press in new item input
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !isComposing(e)) {
       e.preventDefault()
       addItem()
     }
@@ -670,7 +732,7 @@ function ChecklistItemText({
       }}
       onBlur={commit}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') {
+        if (e.key === 'Enter' && !isComposing(e)) {
           e.preventDefault()
           e.currentTarget.blur()
         }

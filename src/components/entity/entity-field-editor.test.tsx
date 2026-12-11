@@ -3,10 +3,12 @@
 
 import { describe, it, expect, vi } from 'vitest'
 import {
+  cleanup,
   render,
   screen,
   fireEvent,
   createMockEntityField,
+  createMockEntityOption,
 } from './entity-test-utils'
 import { EntityFieldEditor } from './entity-field-editor'
 
@@ -56,6 +58,27 @@ describe('EntityFieldEditor', () => {
       fireEvent.change(input, { target: { value: 'Done soon' } })
       fireEvent.keyDown(input, { key: 'Enter' })
       fireEvent.blur(input)
+      expect(onChange).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves an Enter an input method is composing with to the input method', () => {
+      const first = show({ field, value })
+      const item = screen.getByDisplayValue('Draft')
+      item.focus()
+      fireEvent.change(item, { target: { value: 'したがき' } })
+      fireEvent.keyDown(item, { key: 'Enter', isComposing: true })
+      fireEvent.keyDown(item, { key: 'Enter', keyCode: 229 })
+      expect(document.activeElement).toBe(item)
+      expect(first.onChange).not.toHaveBeenCalled()
+      cleanup()
+
+      const { onChange } = show({ field, value })
+      const added = screen.getByPlaceholderText('Add item')
+      fireEvent.change(added, { target: { value: 'あたらしい' } })
+      fireEvent.keyDown(added, { key: 'Enter', isComposing: true })
+      fireEvent.keyDown(added, { key: 'Enter', keyCode: 229 })
+      expect(onChange).not.toHaveBeenCalled()
+      fireEvent.keyDown(added, { key: 'Enter' })
       expect(onChange).toHaveBeenCalledTimes(1)
     })
 
@@ -209,6 +232,131 @@ describe('EntityFieldEditor', () => {
       expect(screen.getByText('Invalid date')).toBeTruthy()
       expect(onValidationError).toHaveBeenLastCalledWith(true)
     })
+
+    // Read as midnight on the device and written in the user's zone, the
+    // stored day read one early where that zone was behind the device's; a
+    // value that is no day threw in render.
+    it('shows the stored day read-only, and text that is no day as it is', () => {
+      const zone = process.env.TZ
+      process.env.TZ = 'Asia/Tokyo'
+      try {
+        show({
+          field: createMockEntityField({ fieldtype: 'date' }),
+          value: '2026-11-17',
+          readOnly: true,
+        })
+        show({
+          field: createMockEntityField({ fieldtype: 'date' }),
+          value: 'soon',
+          readOnly: true,
+        })
+      } finally {
+        if (zone === undefined) delete process.env.TZ
+        else process.env.TZ = zone
+      }
+      expect(screen.getByText('2026-11-17')).toBeInTheDocument()
+      expect(screen.getByText('soon')).toBeInTheDocument()
+    })
+  })
+
+  // The select listed the options and nothing else, so a value once chosen
+  // could not be cleared; a required field keeps no way out of holding one.
+  describe('option select', () => {
+    const options = [
+      createMockEntityOption({ id: 'open', name: 'Open', colour: '' }),
+      createMockEntityOption({ id: 'done', name: 'Done', colour: '' }),
+    ]
+    const choose = (name: string) => {
+      const trigger = screen.getByRole('combobox')
+      fireEvent.pointerDown(
+        trigger,
+        new MouseEvent('pointerdown', { bubbles: true, button: 0 })
+      )
+      fireEvent.click(trigger)
+      fireEvent.click(screen.getByRole('option', { name }))
+    }
+
+    it('offers None, which clears the value', () => {
+      const { onChange } = show({
+        field: createMockEntityField({ id: 'stage', fieldtype: 'enumerated' }),
+        value: 'open',
+        options,
+      })
+      choose('None')
+      expect(onChange).toHaveBeenLastCalledWith('')
+    })
+
+    it('offers no None for a required field', () => {
+      show({
+        field: createMockEntityField({
+          id: 'stage',
+          fieldtype: 'enumerated',
+          flags: 'required',
+        }),
+        value: 'open',
+        options,
+      })
+      const trigger = screen.getByRole('combobox')
+      fireEvent.pointerDown(
+        trigger,
+        new MouseEvent('pointerdown', { bubbles: true, button: 0 })
+      )
+      fireEvent.click(trigger)
+      expect(screen.queryByRole('option', { name: 'None' })).toBeNull()
+      expect(screen.getByRole('option', { name: 'Done' })).toBeInTheDocument()
+    })
+  })
+
+  // A person picked from the directory, a member who left, or anyone on a
+  // replica is not in the members list; the read-only panel showed a dash, as
+  // if the field were empty.
+  describe('person display', () => {
+    const field = createMockEntityField({ id: 'owner', fieldtype: 'user' })
+    it('names a person from the names the page holds, not the members alone', () => {
+      show({
+        field,
+        value: 'p1',
+        readOnly: true,
+        names: { reader: 'Reader', p1: 'Ada' },
+      })
+      expect(screen.getByText('Ada')).toBeInTheDocument()
+    })
+
+    it('says unknown for a person the loaded names lack, never their id', () => {
+      show({ field, value: 'p2', readOnly: true, names: { reader: 'Reader' } })
+      expect(screen.getByText('Unknown')).toBeInTheDocument()
+      expect(screen.queryByText('p2')).toBeNull()
+    })
+  })
+
+  // The item panel and the new-item form drew each name as a label tied to
+  // nothing: a screen reader heard "edit text" for every field, and clicking
+  // the name focused nothing.
+  describe('labels', () => {
+    it.each([
+      ['text', 'Title', { rows: 1 }],
+      ['text', 'Notes', { rows: 3 }],
+      ['number', 'Points', {}],
+      ['checkbox', 'Done', {}],
+      ['date', 'Due', {}],
+      ['enumerated', 'Stage', {}],
+      ['url', 'Link', {}],
+    ] as const)(
+      'names a %s field by its own label',
+      (fieldtype, name, extra) => {
+        show({
+          field: createMockEntityField({
+            id: name.toLowerCase(),
+            name,
+            fieldtype,
+            ...extra,
+          }),
+          layout: 'row',
+        })
+        const control = screen.getByLabelText(name)
+        expect(control.tagName).toMatch(/^(INPUT|TEXTAREA|BUTTON)$/)
+      }
+    )
   })
 
   describe('number display', () => {

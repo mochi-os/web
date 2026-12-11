@@ -14,6 +14,7 @@ import { Header } from './layout/header'
 import { Main } from './layout/main'
 import { GeneralError } from '../features/errors/general-error'
 import { EntityCard, type EntityCardItem } from './entity-card'
+import { isEntityLink } from './inline-entity-search'
 
 interface DirectoryEntry extends EntityCardItem {
   class?: string
@@ -101,12 +102,16 @@ export function FindEntityPage({
   // or a web URL (https://server/<app>/<id>) - is resolved via the app's probe
   // action, not a directory search: the directory can't find a private/unlisted
   // entity, and can't match a raw URL string. Probe parses both link forms.
-  const trimmedQuery = searchQuery.trim()
-  const isLink = /^(mochi:|https?:\/\/)/i.test(trimmedQuery)
+  // One settled query drives the probe, the directory search and the
+  // supplement: the probe connects to the server a link names, so it waits
+  // for the typing to stop like the search does, rather than going out for
+  // every character of a link typed by hand.
+  const settled = debouncedSearch.trim()
+  const isLink = isEntityLink(settled)
 
   const { data: resolvedEntry, isLoading: isResolving } = useQuery({
-    queryKey: [entityClass, 'resolve-link', trimmedQuery],
-    queryFn: () => resolveUri!(trimmedQuery),
+    queryKey: [entityClass, 'resolve-link', settled],
+    queryFn: () => resolveUri!(settled),
     enabled: isLink && !!resolveUri,
     retry: false,
     refetchOnWindowFocus: false,
@@ -114,7 +119,6 @@ export function FindEntityPage({
 
   // The settled query the supplement has a result for: a late answer for a
   // query since changed names that one, so it holds back no empty message.
-  const settled = debouncedSearch.trim()
   const [supplied, setSupplied] = useState('')
   const found = useCallback(
     (yes: boolean) =>
@@ -133,21 +137,21 @@ export function FindEntityPage({
 
   // Search query
   const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: [entityClass, 'directory-search', debouncedSearch],
+    queryKey: [entityClass, 'directory-search', settled],
     queryFn: async () => {
       // Build an absolute URL so the client ignores the entity-context baseURL set by apiClient.
       // Without this, getApiBasepath() (e.g. /forums/va7kZSfKM/-/) gets prepended to the
       // relative searchEndpoint, producing double /-/-/ when a fingerprint is in the page meta.
       const base = `${window.location.origin}${getAppPath()}/`
       const url = new URL(searchEndpoint, base)
-      url.searchParams.set('search', debouncedSearch)
+      url.searchParams.set('search', settled)
       // method-ok: searchEndpoint is each app's directory search, all marked read
       const response = await requestHelpers.get<
         DirectoryEntry[] | { results: DirectoryEntry[] }
       >(url.href)
       return Array.isArray(response) ? response : response.results || []
     },
-    enabled: debouncedSearch.length > 0 && !isLink,
+    enabled: settled.length > 0 && !isLink,
   })
 
   const results = data || []
@@ -232,7 +236,7 @@ export function FindEntityPage({
               </div>
             )}
 
-            {!isLink && isLoading && debouncedSearch && (
+            {!isLink && isLoading && settled && (
               <div className='flex flex-col items-center justify-center py-12 gap-2'>
                 <Loader2 className='text-primary size-8 animate-spin' />
                 <p className='text-sm text-muted-foreground'>
@@ -255,7 +259,7 @@ export function FindEntityPage({
             {!isLink &&
               !isLoading &&
               !isError &&
-              debouncedSearch &&
+              settled &&
               !answered &&
               filteredResults.length === 0 && (
                 <div className='py-12 text-center'>
@@ -269,9 +273,9 @@ export function FindEntityPage({
                 </div>
               )}
 
-            {!debouncedSearch && aside}
+            {!settled && aside}
 
-            {!debouncedSearch && (
+            {!settled && (
               <div>
                 {isLoadingRecommendations ? (
                   <div className='flex items-center justify-center py-8'>

@@ -16,6 +16,7 @@ import {
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { ENTITY_LIMIT } from '../../lib/entity-api'
+import { isComposing } from '../../lib/composing'
 import { Label } from '../ui/label'
 import {
   DropdownMenu,
@@ -24,7 +25,16 @@ import {
   DropdownMenuItem,
 } from '../ui/dropdown-menu'
 import { ColourPicker, PRESET_COLOURS } from '../colour-picker'
+import { EntityDeleteConfirm } from './entity-object-detail-panel'
 import type { EntityFieldOption } from '../../types/entity-object'
+
+/**
+ * The words for deleting an option: the action, and the title of the question
+ * asked before it, here and in the field dialog's option list.
+ */
+export function OptionDeleteLabel() {
+  return t`Delete option`
+}
 
 interface EntityOptionDialogProps {
   open: boolean
@@ -53,6 +63,7 @@ export function EntityOptionDialog({
   const isEdit = !!option
   const [name, setName] = useState('')
   const [colour, setColour] = useState(PRESET_COLOURS[1])
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   useEffect(() => {
     if (!open) return
@@ -67,10 +78,19 @@ export function EntityOptionDialog({
     }
   }, [open, option])
 
+  // While Add is out: a second click or Enter would add a second option.
+  const [pending, setPending] = useState(false)
+
   const handleAdd = async () => {
-    if (name.trim() && onAdd) {
+    if (pending || !name.trim() || !onAdd) return
+    setPending(true)
+    try {
       await onAdd(name.trim(), colour)
       onOpenChange(false)
+    } catch {
+      // The caller has said what failed; the form stays for another try.
+    } finally {
+      setPending(false)
     }
   }
 
@@ -106,9 +126,9 @@ export function EntityOptionDialog({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align='end'>
-                <DropdownMenuItem onClick={onDelete}>
+                <DropdownMenuItem onClick={() => setConfirmDelete(true)}>
                   <Minus className='size-4' />
-                  <Trans>Delete option</Trans>
+                  <OptionDeleteLabel />
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -126,7 +146,7 @@ export function EntityOptionDialog({
               maxLength={ENTITY_LIMIT.name}
               autoFocus
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && name.trim()) {
+                if (e.key === 'Enter' && !isComposing(e) && name.trim()) {
                   e.preventDefault()
                   if (isEdit) {
                     handleSave()
@@ -186,13 +206,26 @@ export function EntityOptionDialog({
                 type='button'
                 onClick={() => void handleAdd()}
                 disabled={!name.trim()}
+                loading={pending}
+                icon={<Plus className='size-4' />}
               >
-                <Plus className='size-4' />
                 <Trans>Add option</Trans>
               </Button>
             </>
           )}
         </ResponsiveDialogFooter>
+        {isEdit && onDelete && (
+          <EntityDeleteConfirm
+            open={confirmDelete}
+            onOpenChange={setConfirmDelete}
+            title={<OptionDeleteLabel />}
+            name={option?.name ?? ''}
+            onConfirm={() => {
+              setConfirmDelete(false)
+              onDelete()
+            }}
+          />
+        )}
       </ResponsiveDialogContent>
     </ResponsiveDialog>
   )

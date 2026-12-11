@@ -7,7 +7,11 @@
 // happens via postMessage.
 
 import { isSameOriginResource } from './safe-navigation'
-import { getAppPath, isDomainEntityRouting } from './app-path'
+import {
+  getAppPath,
+  getDomainRoutePath,
+  isDomainEntityRouting,
+} from './app-path'
 import { RELOAD_PARAM } from './page-load-recovery'
 import { shellErrorMessage } from './shell-errors'
 
@@ -98,8 +102,8 @@ type ShellInitData = {
   token: string
   /**
    * The short-lived, read-only token for URL-borne use: an image or attachment
-   * source, which a browser fetches with no header of ours on it. Absent from
-   * an older shell, and authenticatedUrl then falls back to `token`.
+   * source, which a browser fetches with no header of ours on it. Without one
+   * authenticatedUrl adds no token at all.
    */
   asset?: string
   theme?: string
@@ -135,6 +139,12 @@ type ShellInitData = {
    * preference, else the request's Accept-Language, else "en".
    */
   language?: string | null
+  /**
+   * "rtl" or "ltr": the direction `language` is written in, as core decides
+   * it. Absent from an older shell or core, and the page then judges by its
+   * own list (isRtlLocale).
+   */
+  direction?: string | null
   /**
    * The signed-in identity, so the page need not ask /_/identity. Absent from
    * an older shell or core, and the page then asks as before.
@@ -220,6 +230,25 @@ export function fromShell(event: MessageEvent): boolean {
     return false
   const origin = shellOrigin()
   return origin === '*' || event.origin === origin
+}
+
+/**
+ * Ask the shell for what only the page its frame was made for may ask: the
+ * app's storage, the clipboard, downloads, passkeys, the microphone, the
+ * camera, a grant and push. On the page's own channel, which core's frame
+ * shim offers the shell (menu's iframe-shim.js); the shell refuses these
+ * through the frame's window. A shell from before the channel provides no
+ * way to it, and hears them through the window as it did.
+ */
+export function shellRequest(message: Record<string, unknown>): void {
+  const send = (
+    window as unknown as { __mochi_send?: (message: unknown) => void }
+  ).__mochi_send
+  if (typeof send === 'function') {
+    send(message)
+    return
+  }
+  window.parent.postMessage(message, shellOrigin())
 }
 
 /** Initialize the shell bridge. Sends 'ready' and waits for 'init' from shell. */
@@ -535,10 +564,7 @@ export function shellClipboardWrite(text: string): Promise<boolean> {
       clearTimeout(timer)
       resolve(ok)
     })
-    window.parent.postMessage(
-      { type: 'clipboard.write', text, id },
-      shellOrigin()
-    )
+    shellRequest({ type: 'clipboard.write', text, id })
   })
 }
 
@@ -557,6 +583,20 @@ function saveBlob(blob: Blob, name: string): void {
     document.body.removeChild(a)
     URL.revokeObjectURL(objectUrl)
   }, 1000)
+}
+
+/** Follow a link that saves `url` as `name`, within the caller's tap: the
+ * browser fetches and saves the file itself, so a browser embedded in an app
+ * (an Android WebView) hands the download to that app by its address, which
+ * a blob's address never is. The name holds only for this origin's files. */
+function linkDownload(url: string, name: string): void {
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.style.display = 'none'
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
 }
 
 /** Fetch a URL and save it to disk via a blob — only safe where this document
@@ -587,7 +627,13 @@ export function shellDownload(url: string, name: string): Promise<boolean> {
   // iframe, so the parent receives an unambiguous absolute URL.
   const absolute = new URL(url, document.baseURI).href
   if (!isInShell()) {
-    return directBlobDownload(absolute, name)
+    // A link to another origin's file opens it in place of the page, so that
+    // one is fetched and saved as a blob, as far as its origin allows.
+    if (new URL(absolute).origin !== window.location.origin) {
+      return directBlobDownload(absolute, name)
+    }
+    linkDownload(absolute, name)
+    return Promise.resolve(true)
   }
   const id = ++downloadIdCounter
   return new Promise((resolve) => {
@@ -603,10 +649,7 @@ export function shellDownload(url: string, name: string): Promise<boolean> {
       clearTimeout(timer)
       resolve(ok)
     })
-    window.parent.postMessage(
-      { type: 'download', url: absolute, name, id },
-      shellOrigin()
-    )
+    shellRequest({ type: 'download', url: absolute, name, id })
   })
 }
 
@@ -633,10 +676,7 @@ export function shellSaveBlob(blob: Blob, name: string): Promise<boolean> {
       clearTimeout(timer)
       resolve(ok)
     })
-    window.parent.postMessage(
-      { type: 'download.content', blob, name, id },
-      shellOrigin()
-    )
+    shellRequest({ type: 'download.content', blob, name, id })
   })
 }
 
@@ -752,14 +792,11 @@ function webauthnThroughShell(
       }
       resolve(result.credential)
     })
-    window.parent.postMessage(
-      {
-        type: create ? 'webauthn.create' : 'webauthn.get',
-        requestId: id,
-        optionsJSON,
-      },
-      shellOrigin()
-    )
+    shellRequest({
+      type: create ? 'webauthn.create' : 'webauthn.get',
+      requestId: id,
+      optionsJSON,
+    })
   })
 }
 
@@ -874,7 +911,7 @@ export function shellMicProbe(): Promise<boolean> {
     }, SHELL_MIC_PROBE_TIMEOUT_MS)
 
     micProbeCallbacks.set(requestId, { resolve, timer })
-    window.parent.postMessage({ type: 'mic.probe', requestId }, shellOrigin())
+    shellRequest({ type: 'mic.probe', requestId })
   })
 }
 
@@ -890,15 +927,12 @@ export function shellMicStart(): Promise<number> {
       micStartCallbacks.delete(requestId)
       // Best-effort cancel so the shell discards a still-pending permission
       // request. Do not await shellMicCancel() — that adds another timeout.
-      window.parent.postMessage(
-        { type: 'mic.cancel', requestId },
-        shellOrigin()
-      )
+      shellRequest({ type: 'mic.cancel', requestId })
       reject(shellMicFailure('TimeoutError'))
     }, SHELL_MIC_START_TIMEOUT_MS)
 
     micStartCallbacks.set(requestId, { resolve, reject, timer })
-    window.parent.postMessage({ type: 'mic.start', requestId }, shellOrigin())
+    shellRequest({ type: 'mic.start', requestId })
   })
 }
 
@@ -915,7 +949,7 @@ export function shellMicStop(requestId: number): Promise<ShellMicResult> {
     }, SHELL_MIC_STOP_TIMEOUT_MS)
 
     micStopCallbacks.set(requestId, { resolve, reject, timer })
-    window.parent.postMessage({ type: 'mic.stop', requestId }, shellOrigin())
+    shellRequest({ type: 'mic.stop', requestId })
   })
 }
 
@@ -934,10 +968,7 @@ export function shellMicCancel(requestId?: number): Promise<void> {
     }, SHELL_MIC_CANCEL_TIMEOUT_MS)
 
     callbacks.set(id, { resolve, reject, timer })
-    window.parent.postMessage(
-      { type: 'mic.cancel', requestId: requestId ?? null },
-      shellOrigin()
-    )
+    shellRequest({ type: 'mic.cancel', requestId: requestId ?? null })
   })
 }
 
@@ -960,15 +991,6 @@ export function onShellMessage(
 
   return () => {
     messageListeners = messageListeners.filter((l) => l !== listener)
-  }
-}
-
-/** Safely read document.cookie (returns '' in sandboxed iframes) */
-export function safeCookieGet(): string {
-  try {
-    return document.cookie
-  } catch {
-    return ''
   }
 }
 
@@ -1062,12 +1084,13 @@ export function installShellNavigationSync(): void {
   // and pushing for both turns every URL canonicalization and filter
   // replaceState into a back-stack entry that buries the app's own home.
   const notifyShell = (location: URL | Location, replace: boolean) => {
-    // Shed the shell's private _shell marker: the relayed path re-enters the
+    // Shed the shell's private _shell and _frame markers: the relayed path re-enters the
     // iframe src from the top history, where re-tagging plus the router's
     // search serialization nests duplicate keys. Shed page-load-recovery's
     // _reload too: a page opened from an address carrying it gets no reload.
     const params = new URLSearchParams(location.search)
     params.delete('_shell')
+    params.delete('_frame')
     params.delete(RELOAD_PARAM)
     const query = params.toString()
     const path = location.pathname + (query ? `?${query}` : '') + location.hash
@@ -1138,11 +1161,11 @@ export function authenticatedUrl(url: string): string {
   // to it. Only this app's own route gets the token.
   if (!isOwnResource(url)) return url
 
-  // The asset token in preference to the app token: this one ends up in the
-  // DOM, in a copied image address and in anything that keeps a URL, so it is
-  // minted read-only and expires in half an hour rather than a year. An older
-  // shell sends none, and the app token is then all there is.
-  const token = shellInitData.asset || shellInitData.token
+  // The asset token and never the app token: this one ends up in the DOM, in a
+  // copied image address and in anything that keeps a URL, so it is minted
+  // read-only and expires in half an hour rather than a year. Without one the
+  // URL goes as it is, and its load fails where it needs a credential.
+  const token = shellInitData.asset
   if (!token) return url
 
   const rawToken = token.startsWith('Bearer ') ? token.slice(7) : token
@@ -1157,14 +1180,16 @@ export function authenticatedUrl(url: string): string {
 export function isOwnResource(url: string): boolean {
   if (!isSameOriginResource(url)) return false
   const prefix = ownResourcePrefix()
-  return !!prefix && new URL(url, document.baseURI).pathname.startsWith(prefix)
+  const path = new URL(url, document.baseURI).pathname
+  // Core's own routes are no app's, whatever the prefix.
+  return !!prefix && path.startsWith(prefix) && !path.startsWith('/_/')
 }
 
-// The path prefix this document's own resources live under: the whole
-// origin on a domain route (the host names the entity), else the app segment
-// the page was served from.
+// The path prefix this document's own resources live under: on a domain
+// route the path the route matched ('/' for a whole-domain route, '/shop/'
+// beside it on the same host), else the app segment the page was served from.
 function ownResourcePrefix(): string {
-  if (isDomainEntityRouting()) return '/'
+  if (isDomainEntityRouting()) return getDomainRoutePath()
   const app = getAppPath()
   return app ? app + '/' : ''
 }
@@ -1199,10 +1224,7 @@ export function shellRequestPermission(
     // app from __mochi_shell.appId and looks `restricted` up on the server. It
     // must never be the caller that names which app is being granted, and a
     // parameter the receiver discards implies otherwise.
-    window.parent.postMessage(
-      { type: 'request-permission', id, permission },
-      shellOrigin()
-    )
+    shellRequest({ type: 'request-permission', id, permission })
   })
 }
 
@@ -1220,8 +1242,11 @@ if (typeof window !== 'undefined') {
     if (data.type === 'token-refresh' && shellInitData) {
       shellInitData.token = data.token as string
       // The asset token expires far sooner than the app token, so the refresh
-      // is what keeps later image URLs working.
-      if (typeof data.asset === 'string') shellInitData.asset = data.asset
+      // is what keeps later image URLs working. A refresh whose asset mint
+      // failed carries none, and the one held stays.
+      if (typeof data.asset === 'string' && data.asset) {
+        shellInitData.asset = data.asset
+      }
     }
 
     // Handle clipboard result

@@ -56,6 +56,7 @@ import {
   entityAttachmentsQuery,
   entityCommentsQuery,
   entityObjectsQuery,
+  entityPeopleNames,
   entityPeopleQuery,
 } from './entity-queries'
 import {
@@ -324,6 +325,12 @@ export function EntityObjectDetailPanel<
     entityObjectsQuery(api.listObjects, containerId)
   )
   const objectsData = objectListData?.objects
+  // Everyone a person field may name: the members, and the names the item
+  // list carries for anyone else.
+  const names = useMemo(
+    () => entityPeopleNames(peopleData, objectListData),
+    [peopleData, objectListData]
+  )
 
   // Edits show in the panel and on the list behind it at once, and go back if
   // refused. Each patches only what its onSuccess refetches.
@@ -784,24 +791,20 @@ export function EntityObjectDetailPanel<
                 className='max-w-2xl space-y-6'
               >
                 {titleField && (
-                  <div className='grid grid-cols-[120px_1fr] gap-4 items-start'>
-                    <label className='text-sm font-medium text-muted-foreground pt-2'>
-                      {titleField.name}
-                    </label>
-                    <EntityFieldEditor
-                      field={titleField}
-                      value={data.values[titleField.id] || ''}
-                      options={classOptions[titleField.id] || []}
-                      onChange={(value) =>
-                        handleFieldChange(titleField.id, value)
-                      }
-                      readOnly={!canWrite(access)}
-                      hideLabel
-                      localPeople={peopleData}
-                      searchUsers={searchUsers}
-                      personAsset={personAsset}
-                    />
-                  </div>
+                  <EntityFieldEditor
+                    field={titleField}
+                    value={data.values[titleField.id] || ''}
+                    options={classOptions[titleField.id] || []}
+                    onChange={(value) =>
+                      handleFieldChange(titleField.id, value)
+                    }
+                    readOnly={!canWrite(access)}
+                    layout='row'
+                    names={names}
+                    localPeople={peopleData}
+                    searchUsers={searchUsers}
+                    personAsset={personAsset}
+                  />
                 )}
 
                 {(validParentOptions.length > 0 || currentParent) && (
@@ -854,25 +857,19 @@ export function EntityObjectDetailPanel<
                 {classFields
                   .filter((f) => f.id !== cls?.title)
                   .map((field) => (
-                    <div
+                    <EntityFieldEditor
                       key={field.id}
-                      className='grid grid-cols-[120px_1fr] gap-4 items-start'
-                    >
-                      <label className='text-sm font-medium text-muted-foreground pt-2'>
-                        {field.name}
-                      </label>
-                      <EntityFieldEditor
-                        field={field}
-                        value={data.values[field.id] || ''}
-                        options={classOptions[field.id] || []}
-                        onChange={(value) => handleFieldChange(field.id, value)}
-                        readOnly={!canWrite(access)}
-                        hideLabel
-                        localPeople={peopleData}
-                        searchUsers={searchUsers}
-                        personAsset={personAsset}
-                      />
-                    </div>
+                      field={field}
+                      value={data.values[field.id] || ''}
+                      options={classOptions[field.id] || []}
+                      onChange={(value) => handleFieldChange(field.id, value)}
+                      readOnly={!canWrite(access)}
+                      layout='row'
+                      names={names}
+                      localPeople={peopleData}
+                      searchUsers={searchUsers}
+                      personAsset={personAsset}
+                    />
                   ))}
 
                 <EntityObjectAttachments
@@ -937,21 +934,67 @@ export function EntityObjectDetailPanel<
         </SidePanelBody>
       </Tabs>
 
-      <ConfirmDialog
+      <EntityDeleteConfirm
         open={showDeleteDialog}
         onOpenChange={setShowDeleteDialog}
         title={t`Delete item`}
+        name={title}
         desc={
           descendantCount > 0 && labels?.deleteWithChildren
             ? labels.deleteWithChildren(title, descendantCount)
-            : t`Are you sure you want to delete "${title}"? This action cannot be undone.`
+            : undefined
         }
-        confirmText={t`Delete`}
-        icon={<Trash2 className='size-4' />}
-        destructive
         isLoading={deleteMutation.isPending}
-        handleConfirm={() => deleteMutation.mutate()}
+        onConfirm={() => deleteMutation.mutate()}
       />
     </SidePanel>
   )
+}
+
+interface EntityDeleteConfirmProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  title: ReactNode
+  /** What is deleted, as the user named it. */
+  name: string
+  /** The question, when it is other than whether to delete name. */
+  desc?: string
+  isLoading?: boolean
+  /** Runs the delete; the caller closes the dialog. */
+  onConfirm: () => void
+}
+
+/**
+ * The question asked before an item, or a class, a field, an option or a view
+ * of a design, is deleted: each goes for good, on the owner and every
+ * subscriber. It lives beside the item delete that asked it first, so its
+ * words keep the one place every app's catalogue names for them.
+ */
+export function EntityDeleteConfirm({
+  open,
+  onOpenChange,
+  title,
+  name,
+  desc,
+  isLoading,
+  onConfirm,
+}: EntityDeleteConfirmProps) {
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={title}
+      desc={desc ?? deleteQuestion(name)}
+      confirmText={t`Delete`}
+      icon={<Trash2 className='size-4' />}
+      destructive
+      isLoading={isLoading}
+      handleConfirm={onConfirm}
+    />
+  )
+}
+
+// The parameter is named title: the placeholder the message has always had.
+function deleteQuestion(title: string) {
+  return t`Are you sure you want to delete "${title}"? This action cannot be undone.`
 }

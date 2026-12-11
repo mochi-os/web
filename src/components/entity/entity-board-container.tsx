@@ -17,20 +17,25 @@ import {
 import { useLingui } from '@lingui/react/macro'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { cn } from '../../lib/utils'
-import { rankCompare } from '../../lib/rank'
 import { sortEntityObjects } from '../../lib/entity-sort'
+import { entityDrawnParents } from '../../lib/entity-tree'
 import {
   EntityBoardColumn,
   type EntityBoardCollapseLabels,
   type EntityBoardColumnRow,
 } from './entity-board-column'
-import { entityBoardDropAction } from './entity-board-drop'
+import {
+  entityBoardDropAction,
+  entityBoardOrdered,
+  type EntityBoardDrop,
+} from './entity-board-drop'
 import type {
   EntityClass,
   EntityDesign,
   EntityFieldOption,
   EntityObject,
   EntityDragPreview,
+  EntityPlace,
   EntitySortState,
 } from '../../types/entity-object'
 
@@ -51,14 +56,20 @@ export interface EntityBoardContainerProps<TObject extends EntityObject> {
   onCardClick?: (object: TObject) => void
   onCardDoubleClick?: (object: TObject) => void
   onCreateClick?: (statusId: string, rowId?: string) => void
+  /**
+   * A drop that moves `objectId`. An empty `newStatus` keeps its column, and
+   * `clear` empties it: a drop on the column for no value. `scope` is the
+   * parent whose children a reorder among them moves within.
+   */
   onMoveObject?: (
     objectId: string,
     newStatus: string,
-    newRank?: number,
+    place?: EntityPlace,
     newRow?: string,
-    scopeParent?: string,
     promote?: boolean,
-    parent?: string
+    parent?: string,
+    clear?: boolean,
+    scope?: string
   ) => void
   onReparentObject?: (objectId: string, newParentId: string | null) => void
   onRenameColumn?: (
@@ -82,6 +93,16 @@ export interface EntityBoardContainerProps<TObject extends EntityObject> {
   collapsedRows?: string[]
   onToggleRowCollapsed?: (rowId: string) => void
   collapseLabels?: EntityBoardCollapseLabels
+  /** The object the page's j/k keys have selected, drawn with a ring. */
+  selectedObjectId?: string | null
+  /**
+   * How many of the container's objects hold each value of `statusField`,
+   * counted over all of them: `objects` is what the page draws, less what
+   * its search, Watched filter or view leave out. A column is offered for
+   * deletion only while no object holds its value; without counts, only
+   * while it draws no card.
+   */
+  columnCounts?: Record<string, number>
 }
 
 export function EntityBoardContainer<TObject extends EntityObject>({
@@ -111,6 +132,8 @@ export function EntityBoardContainer<TObject extends EntityObject>({
   collapsedRows,
   onToggleRowCollapsed,
   preview,
+  selectedObjectId,
+  columnCounts,
 }: EntityBoardContainerProps<TObject>) {
   const { t } = useLingui()
   // Get the effective class — use the view's class filter if set, otherwise first class
@@ -164,12 +187,17 @@ export function EntityBoardContainer<TObject extends EntityObject>({
   }, [design.classes])
 
   // Build children-by-parent map for nested card rendering
+  // The parent each card is drawn inside: none for one whose parent is not
+  // on the board, or whose parents lead back to it (a cycle an import or a
+  // sync delivered), which is drawn in its column instead of nowhere.
+  const drawnParents = useMemo(() => entityDrawnParents(objects), [objects])
   const childrenByParent = useMemo(() => {
     const map: Record<string, TObject[]> = {}
     for (const obj of objects) {
-      if (obj.parent && objectMap[obj.parent]) {
-        if (!map[obj.parent]) map[obj.parent] = []
-        map[obj.parent].push(obj)
+      const parent = drawnParents.get(obj.id)
+      if (parent) {
+        if (!map[parent]) map[parent] = []
+        map[parent].push(obj)
       }
     }
     for (const key of Object.keys(map)) {
@@ -179,7 +207,7 @@ export function EntityBoardContainer<TObject extends EntityObject>({
       })
     }
     return map
-  }, [objects, objectMap])
+  }, [objects, drawnParents])
 
   // Get status options for columns
   const statusOptions = useMemo(() => {
@@ -195,6 +223,18 @@ export function EntityBoardContainer<TObject extends EntityObject>({
   }, [classOptions, rowField])
 
   const hasRows = rowField && rowOptions.length > 0
+
+  // Every column a card can be moved to from its menu, the one for no value
+  // last, as the board draws them; each column offers the others.
+  const moveTargets = useMemo(
+    () => [
+      ...statusOptions.map((option) => ({ id: option.id, name: option.name })),
+      { id: '', name: t`[not set]` },
+    ],
+    [statusOptions, t]
+  )
+  const movesFrom = (columnId: string) =>
+    moveTargets.filter((target) => target.id !== columnId)
 
   // Exact height, not min-height, so a tall column cannot grow the board past
   // the viewport: headers stay visible and cards scroll inside each column.
@@ -359,7 +399,7 @@ export function EntityBoardContainer<TObject extends EntityObject>({
 
     // Group objects — skip nested children (they render inside parent cards)
     objects.forEach((obj) => {
-      if (obj.parent && objectMap[obj.parent]) return
+      if (drawnParents.get(obj.id)) return
       const status = obj.values[statusField] || ''
       if (grouped[status]) {
         grouped[status].push(obj)
@@ -374,7 +414,7 @@ export function EntityBoardContainer<TObject extends EntityObject>({
     })
 
     return grouped
-  }, [objects, objectMap, statusOptions, statusField, sort])
+  }, [objects, drawnParents, statusOptions, statusField, sort])
 
   // Group top-level objects by row then column (swimlane mode)
   const objectsByRowAndStatus = useMemo(() => {
@@ -399,7 +439,7 @@ export function EntityBoardContainer<TObject extends EntityObject>({
 
     // Group objects — skip nested children
     objects.forEach((obj) => {
-      if (obj.parent && objectMap[obj.parent]) return
+      if (drawnParents.get(obj.id)) return
       const status = obj.values[statusField] || ''
       const row = obj.values[rowField!] || ''
 
@@ -420,7 +460,7 @@ export function EntityBoardContainer<TObject extends EntityObject>({
     return grouped
   }, [
     objects,
-    objectMap,
+    drawnParents,
     statusOptions,
     rowOptions,
     statusField,
@@ -437,7 +477,7 @@ export function EntityBoardContainer<TObject extends EntityObject>({
       if (!dragPreview || dragPreview.mode === 'on') return list
       if (dragPreview.childReorder)
         return list.filter((o) => o.id !== dragPreview.draggedId)
-      // Same-column: keep the card in the list so it stays in the DOM for calculateDropIndex to skip
+      // Same-column: keep the card in the list so it stays in the DOM for entityBoardSlot to skip
       if (dragPreview.sourceColumn === dragPreview.targetColumn) return list
       // Cross-column: remove from source
       return list.filter((o) => o.id !== dragPreview.draggedId)
@@ -445,9 +485,21 @@ export function EntityBoardContainer<TObject extends EntityObject>({
     [dragPreview]
   )
 
+  // Only the Manual sort draws top-level cards in their keys' order. Under
+  // any other a drop between two of them could not land there, so no gap is
+  // drawn for one and the move names no neighbour (entityBoardPlace).
+  const ordered = entityBoardOrdered(sort)
+
   // Handle drag preview updates from columns
   const handleDragPreview = useCallback(
-    (preview: EntityDragPreview | null) => {
+    (offered: EntityDragPreview | null) => {
+      const preview =
+        offered &&
+        !ordered &&
+        offered.mode === 'between' &&
+        !offered.childReorder
+          ? null
+          : offered
       if (!preview) {
         dragPreviewRef.current = null
         setDragPreview(null)
@@ -472,7 +524,7 @@ export function EntityBoardContainer<TObject extends EntityObject>({
       dragPreviewRef.current = preview
       setDragPreview(preview)
     },
-    [capturePositions]
+    [capturePositions, ordered]
   )
 
   // Tear the preview down when the moved row's data lands, not on dragend: the
@@ -492,99 +544,59 @@ export function EntityBoardContainer<TObject extends EntityObject>({
     prevObjectsRef.current = objects
   }, [objects, handleDragPreview])
 
-  // Count descendants of a card that have the same status value (the server
-  // includes these in its scope but the board only shows top-level cards)
-  const countDescendantsInStatus = useCallback(
-    (parentId: string, statusValue: string): number => {
-      const children = childrenByParent[parentId] || []
-      let count = 0
-      for (const child of children) {
-        if ((child.values[statusField] || '') === statusValue) count++
-        count += countDescendantsInStatus(child.id, statusValue)
-      }
-      return count
-    },
-    [childrenByParent, statusField]
-  )
-
-  // A place among a column's top-level cards as the rank the server expects.
-  // The server renumbers ALL objects with the matching status, including the
-  // children the board nests inside parent cards, whose ranks can fall
-  // anywhere in the flat list - so count preceding non-top-level objects.
-  const topRank = (
-    objectId: string,
-    columnId: string,
-    newRank?: number
-  ): number | undefined => {
-    if (!newRank) return newRank
-    const topLevel = (objectsByStatus[columnId] || []).filter(
-      (o) => o.id !== objectId
-    )
-    // Build flat list of all objects in scope (same status), sorted by rank
-    const allInScope = objects
-      .filter(
-        (o) =>
-          o.id !== objectId && (o.values[statusField] || '') === columnId
-      )
-      .sort((a, b) => rankCompare(a.rank, b.rank))
-    const topLevelIds = new Set(topLevel.map((o) => o.id))
-    // Walk the flat list until we reach the newRank-th top-level card,
-    // then insert just before it. flatPos counts items we've passed.
-    let topCount = 0
-    let flatPos = 0
-    for (const obj of allInScope) {
-      if (topLevelIds.has(obj.id)) {
-        topCount++
-        if (topCount >= newRank) break
-      }
-      flatPos++
-    }
-    return flatPos + 1
-  }
-
-  // Handle drop events: into a card's children at a place, onto a card, or
-  // between top-level cards. entityBoardDropAction decides; this dispatches.
+  // Handle drop events: into a card's children beside one of them, onto a
+  // card, or between top-level cards beside one of them.
+  // entityBoardDropAction decides; this dispatches.
   const handleDrop =
     onMoveObject || onReparentObject
-      ? (
-          objectId: string,
-          columnId: string,
-          newRank?: number,
-          rowId?: string,
-          dropOnCardId?: string,
-          reorderParentId?: string,
-          reorderRank?: number
-        ) => {
+      ? (objectId: string, columnId: string, drop: EntityBoardDrop) => {
           const draggedObj = objectMap[objectId]
           if (!draggedObj) return
+          const columns = statusOptions.map((option) => option.id)
           const action = entityBoardDropAction(
             draggedObj,
             objectMap,
             design,
             statusField,
-            {
-              column: columnId,
-              rank: newRank,
-              row: rowId,
-              on: dropOnCardId,
-              parent: reorderParentId,
-              place: reorderRank,
-            },
-            (rank) => topRank(objectId, columnId, rank)
+            columnId,
+            drop,
+            sort,
+            columns,
+            rowField,
+            rowOptions.map((option) => option.id)
           )
           if (!action) return
           if (action.kind === 'reparent') {
             onReparentObject?.(objectId, action.parent)
             return
           }
+          // A card dropped back in the column and row it is drawn in with no
+          // place, as any drop between cards is under a sort other than
+          // Manual, stays where it is: there is nothing to write. A value no
+          // column is drawn for is drawn in the column for no value, and a
+          // drop in the row it is drawn in names no row. A child dropped back
+          // among its parent's children beside none of them, its only one,
+          // stays too.
+          const own = draggedObj.values[statusField] || ''
+          if (
+            !action.place?.after &&
+            !action.place?.before &&
+            !action.parent &&
+            !action.promote &&
+            (action.scope !== undefined ||
+              action.value === (columns.includes(own) ? own : '')) &&
+            action.row === undefined
+          )
+            return
           onMoveObject?.(
             objectId,
             action.value,
-            action.rank,
+            action.place,
             action.row,
-            action.scope,
             action.promote,
-            action.parent
+            action.parent,
+            action.clear,
+            action.scope
           )
         }
       : undefined
@@ -815,7 +827,6 @@ export function EntityBoardContainer<TObject extends EntityObject>({
           fallbackTitle={fallbackTitle}
           objectMap={objectMap}
           allFields={design.fields}
-          allObjects={objects}
           statusField={statusField}
           rowField={rowField}
           borderField={borderField}
@@ -864,6 +875,9 @@ export function EntityBoardContainer<TObject extends EntityObject>({
               : undefined
           }
           collapseLabels={collapseLabels}
+          selectedObjectId={selectedObjectId}
+          moves={movesFrom(status.id)}
+          held={columnCounts ? (columnCounts[status.id] ?? 0) : undefined}
         />
       </div>
     )
@@ -1015,7 +1029,6 @@ export function EntityBoardContainer<TObject extends EntityObject>({
               fallbackTitle={fallbackTitle}
               objectMap={objectMap}
               allFields={design.fields}
-              allObjects={objects}
               statusField={statusField}
               rowField={rowField}
               borderField={borderField}
@@ -1028,6 +1041,8 @@ export function EntityBoardContainer<TObject extends EntityObject>({
               onDrop={isReordering ? undefined : handleDrop}
               onDragPreview={handleDragPreview}
               dragPreview={dragPreview}
+              selectedObjectId={selectedObjectId}
+              moves={movesFrom('')}
               rows={swimlaneRows.map((row) => ({
                 id: row.id,
                 label: row.label,
@@ -1066,7 +1081,6 @@ export function EntityBoardContainer<TObject extends EntityObject>({
           fallbackTitle={fallbackTitle}
           objectMap={objectMap}
           allFields={design.fields}
-          allObjects={objects}
           statusField={statusField}
           rowField={rowField}
           borderField={borderField}
@@ -1079,6 +1093,8 @@ export function EntityBoardContainer<TObject extends EntityObject>({
           onDrop={handleDrop}
           onDragPreview={handleDragPreview}
           dragPreview={dragPreview}
+          selectedObjectId={selectedObjectId}
+          moves={movesFrom('')}
         />
       )}
     </div>

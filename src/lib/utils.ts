@@ -59,3 +59,47 @@ export function compareVersions(a: string, b: string): number {
   }
   return 0
 }
+
+// The apps compile against an ES2020 library, which has no Segmenter type;
+// the runtime has had it since 2023, so it is looked up structurally.
+const graphemeSegmenter = (() => {
+  const Segmenter = (
+    Intl as unknown as {
+      Segmenter?: new (
+        language: undefined,
+        options: { granularity: 'grapheme' }
+      ) => { segment(text: string): Iterable<{ segment: string }> }
+    }
+  ).Segmenter
+  return Segmenter
+    ? new Segmenter(undefined, { granularity: 'grapheme' })
+    : null
+})()
+
+// The first character of a word as a reader sees it: a whole emoji, a letter
+// with its marks, a character outside the basic plane - never half of one.
+function firstGrapheme(word: string): string {
+  if (graphemeSegmenter) {
+    for (const { segment } of graphemeSegmenter.segment(word)) return segment
+    return ''
+  }
+  return Array.from(word)[0] ?? ''
+}
+
+/**
+ * A name's initials for an avatar drawn without a picture: the first
+ * character of each of its first `count` words, upper-cased, split on any
+ * whitespace. Words that start with no letter or digit (an emoji, a
+ * punctuation mark) are passed over while another word has one; a name of
+ * nothing else gives its first character. Empty for an empty name.
+ */
+export function initials(name: string | undefined, count = 2): string {
+  const words = (name ?? '').trim().split(/\s+/u).filter(Boolean)
+  if (words.length === 0) return ''
+  const lettered = words.filter((word) => /^[\p{L}\p{N}]/u.test(word))
+  const chosen = lettered.length > 0 ? lettered : words.slice(0, 1)
+  return chosen
+    .slice(0, count)
+    .map((word) => firstGrapheme(word).toUpperCase())
+    .join('')
+}

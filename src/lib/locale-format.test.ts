@@ -4,24 +4,31 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { i18n } from '@lingui/core'
 import names from '../data/timezone-names.json'
+import configuration from '../configuration/lingui.js'
 import {
   currentZone,
   dayPeriods,
   formatClock,
   formatClockRange,
   formatDate,
+  formatDay,
   formatHour,
   formatTime,
   formatRange,
   formatDateTime,
+  formatList,
   formatRelativeTime,
   formatUserTimestamp,
   formatWeekdayDay,
+  formatWeekdayNarrow,
+  formatWeekdayShort,
   formatLongDate,
   formatMonthName,
   formatMonthShort,
   parseClock,
   parseDate,
+  timestampAt,
+  zonedDay,
 } from './locale-format'
 
 // A date whose month abbreviation differs visibly between languages.
@@ -148,6 +155,46 @@ describe("a column header puts the weekday and the day in the language's order",
     const japanese = formatWeekdayDay(TUESDAY, 'UTC')
     expect(japanese).toContain('22')
     expect(japanese).toContain('火')
+  })
+})
+
+describe("a calendar's column heading takes the weekday's narrow form", () => {
+  // Sunday to Saturday, at noon UTC and read in UTC.
+  const week = Array.from(
+    { length: 7 },
+    (_, index) => new Date(Date.UTC(2026, 8, 20 + index, 12))
+  )
+  const headings = () => week.map((day) => formatWeekdayNarrow(day, 'UTC'))
+
+  it('tells every day apart where a cut short name would not', () => {
+    // Arabic's short names all begin "ال", Cantonese's "星期", Gaelic's "Di".
+    for (const language of ['ar', 'yue', 'gd', 'vi']) {
+      load(language)
+      expect(new Set(headings()).size).toBe(7)
+    }
+  })
+
+  it("keeps the language's own narrow form whole", () => {
+    load('vi')
+    expect(headings()).toEqual(['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'])
+    load('he')
+    expect(headings()[1]).toBe('ב׳')
+  })
+
+  it("keeps English's own initials, repeated letters and all", () => {
+    load('en')
+    expect(headings()).toEqual(['S', 'M', 'T', 'W', 'T', 'F', 'S'])
+  })
+
+  it('takes the abbreviated name whole where the language has no narrow form of its own', () => {
+    for (const language of ['sw', 'ur', 'yi', 'ps', 'bho']) {
+      load(language)
+      expect(headings()).toEqual(
+        week.map((day) => formatWeekdayShort(day, 'UTC'))
+      )
+      // Not the English initials Intl answers in their place.
+      expect(headings()).not.toEqual(['S', 'M', 'T', 'W', 'T', 'F', 'S'])
+    }
   })
 })
 
@@ -403,6 +450,64 @@ describe('the timezone preference reaches every timestamp display', () => {
   })
 })
 
+describe('a time in the future is a date and time under every preference', () => {
+  beforeEach(() => load('en'))
+
+  const now = () => Math.floor(Date.now() / 1000)
+  const preferences = (timestampDisplay: 'absolute' | 'relative' | 'auto') => ({
+    dateFormat: 'YYYY-MM-DD' as const,
+    timeFormat: '24h' as const,
+    timestampDisplay,
+    timezone: 'UTC',
+  })
+
+  it('writes a renewal a month ahead, or an hour ahead, as a date and time', () => {
+    for (const ahead of [30 * 86400, 3600]) {
+      const later = now() + ahead
+      const written = formatDateTime(
+        new Date(later * 1000),
+        'YYYY-MM-DD',
+        '24h',
+        'UTC'
+      )
+      for (const display of ['relative', 'auto', 'absolute'] as const) {
+        expect([display, formatUserTimestamp(later, preferences(display))]).toEqual(
+          [display, written]
+        )
+      }
+    }
+  })
+
+  it('reads a time a few seconds ahead, clock skew, as now', () => {
+    expect(formatUserTimestamp(now() + 5, preferences('relative'))).toBe(
+      'Just now'
+    )
+    expect(formatUserTimestamp(now() + 5, preferences('auto'))).toBe('Just now')
+  })
+})
+
+describe('a calendar day is written in the date format, with no zone', () => {
+  beforeEach(() => load('en'))
+
+  it('writes the stored day in every format', () => {
+    expect(formatDay('2026-11-07', 'YYYY-MM-DD')).toBe('2026-11-07')
+    expect(formatDay('2026-11-07', 'DD/MM/YYYY')).toBe('07/11/2026')
+    expect(formatDay('2026-11-07', 'DD.MM.YYYY')).toBe('07.11.2026')
+    expect(formatDay('2026-11-07', 'MM/DD/YYYY')).toBe('11/07/2026')
+    expect(formatDay('2026-11-07', 'D MMM YYYY')).toBe('7 Nov 2026')
+    load('fr')
+    expect(formatDay('2026-03-14', 'D MMM YYYY')).toBe(
+      formatDate(new Date(2026, 2, 14), 'D MMM YYYY')
+    )
+  })
+
+  it('returns text that is not a day as it is, rather than throwing', () => {
+    expect(formatDay('next week', 'DD/MM/YYYY')).toBe('next week')
+    expect(formatDay('2026-02-30', 'DD/MM/YYYY')).toBe('2026-02-30')
+    expect(formatDay('', 'D MMM YYYY')).toBe('')
+  })
+})
+
 describe("parseDate reads the user's own format", () => {
   beforeEach(() => load('en'))
 
@@ -433,6 +538,32 @@ describe("parseDate reads the user's own format", () => {
     load('fr')
     expect(parseDate('14 mars 2026', 'D MMM YYYY')).toBe('2026-03-14')
     expect(parseDate('14 Mar 2026', 'D MMM YYYY')).toBeNull()
+  })
+
+  it('reads back the short-month form formatDate writes, in every shipped language', () => {
+    // Names holding marks (Hindi), inner full stops (Thai), a geresh (Hebrew)
+    // or a space (Vietnamese) once split into more than three parts.
+    const failed: string[] = []
+    for (const locale of configuration().locales) {
+      load(locale)
+      for (let month = 0; month < 12; month++) {
+        const day = new Date(2026, month, month + 9, 12)
+        const written = formatDate(day, 'D MMM YYYY')
+        if (parseDate(written, 'D MMM YYYY') !== zonedDay(day)) {
+          failed.push(`${locale}: ${written}`)
+        }
+      }
+    }
+    expect(failed).toEqual([])
+  })
+
+  it('reads the short-month form by position, so the year and day stay whole', () => {
+    load('en')
+    expect(parseDate('22 Sep 202', 'D MMM YYYY')).toBeNull()
+    expect(parseDate('22 Sep 20261', 'D MMM YYYY')).toBeNull()
+    expect(parseDate('122 Sep 2026', 'D MMM YYYY')).toBeNull()
+    expect(parseDate('22  2026', 'D MMM YYYY')).toBeNull()
+    expect(parseDate('22-Sep-2026', 'D MMM YYYY')).toBe('2026-09-22')
   })
 
   it('refuses a day that does not exist', () => {
@@ -619,5 +750,122 @@ describe('a span of time is written as the language writes a range', () => {
     expect(formatRange('Tue 22', 'Thu 24', true)).toMatch(/^Tue 22\s–\nThu 24$/)
     load('ja')
     expect(formatRange('22日', '24日', true)).toBe('22日～\n24日')
+  })
+})
+
+describe('a wall-clock time outside its day', () => {
+  const utc = (day: number, hour: number, minute: number) =>
+    Date.UTC(2026, 2, day, hour, minute) / 1000
+
+  it('reads minutes before midnight as the evening before', () => {
+    expect(timestampAt('2026-03-14', -30, 'UTC')).toBe(utc(13, 23, 30))
+    expect(timestampAt('2026-03-14', -90, 'UTC')).toBe(utc(13, 22, 30))
+  })
+
+  it('reads minutes past midnight as the morning after', () => {
+    expect(timestampAt('2026-03-14', 1470, 'UTC')).toBe(utc(15, 0, 30))
+  })
+
+  it("carries the minutes in the zone's own wall clock", () => {
+    // 23:30 on the 13th in Tokyo is 14:30 UTC.
+    expect(timestampAt('2026-03-14', -30, 'Asia/Tokyo')).toBe(utc(13, 14, 30))
+    expect(timestampAt('2026-03-14', 750, 'Asia/Tokyo')).toBe(utc(14, 3, 30))
+  })
+})
+
+describe('a wall-clock time across a change of clocks', () => {
+  // The instant as ISO text, in UTC.
+  const iso = (day: string, minutes: number, zone: string) =>
+    new Date(timestampAt(day, minutes, zone) * 1000).toISOString()
+  const YORK = 'America/New_York'
+
+  it('reads a time the clocks skip with the offset before the gap', () => {
+    // New York goes from 02:00 to 03:00 on 10 March 2024.
+    expect(iso('2024-03-10', 150, YORK)).toBe('2024-03-10T07:30:00.000Z')
+    expect(iso('2024-03-10', 120, YORK)).toBe('2024-03-10T07:00:00.000Z')
+    // Havana goes from midnight to 01:00 that day.
+    expect(iso('2024-03-10', 0, 'America/Havana')).toBe(
+      '2024-03-10T05:00:00.000Z'
+    )
+    // London goes from 01:00 to 02:00 on 31 March 2024, east of UTC.
+    expect(iso('2024-03-31', 90, 'Europe/London')).toBe(
+      '2024-03-31T01:30:00.000Z'
+    )
+  })
+
+  it('reads a time the clocks repeat as the first of the two west of UTC', () => {
+    // New York's 01:00 to 02:00 comes round twice on 3 November 2024, and
+    // São Paulo's 23:00 to midnight on 17 February 2018.
+    expect(iso('2024-11-03', 90, YORK)).toBe('2024-11-03T05:30:00.000Z')
+    expect(iso('2018-02-17', 1410, 'America/Sao_Paulo')).toBe(
+      '2018-02-18T01:30:00.000Z'
+    )
+  })
+
+  it('reads a time the clocks repeat as the first of the two east of UTC', () => {
+    // London's 01:00 to 02:00 comes round twice on 27 October 2024, and
+    // Berlin's 02:00 to 03:00; Sydney's 02:00 to 03:00 on 7 April 2024.
+    expect(iso('2024-10-27', 90, 'Europe/London')).toBe(
+      '2024-10-27T00:30:00.000Z'
+    )
+    expect(iso('2024-10-27', 150, 'Europe/Berlin')).toBe(
+      '2024-10-27T00:30:00.000Z'
+    )
+    expect(iso('2024-04-07', 150, 'Australia/Sydney')).toBe(
+      '2024-04-06T15:30:00.000Z'
+    )
+    // London's 01:00 that day, whose second occurrence is the change itself,
+    // 01:00Z: the first is an hour before.
+    expect(iso('2024-10-27', 60, 'Europe/London')).toBe(
+      '2024-10-27T00:00:00.000Z'
+    )
+  })
+
+  it('reads a time repeated across a change of more than half a day as the first of the two', () => {
+    // Kwajalein went from +11 to -12 at midnight on 1 October 1969, back to
+    // 01:00 on 30 September: 13:00 that day came round twice, first at
+    // 02:00Z, then at 01:00Z on 1 October.
+    expect(iso('1969-09-30', 780, 'Pacific/Kwajalein')).toBe(
+      '1969-09-30T02:00:00.000Z'
+    )
+    // Just after the change, and just before it, read once.
+    expect(iso('1969-09-30', 30, 'Pacific/Kwajalein')).toBe(
+      '1969-09-29T13:30:00.000Z'
+    )
+    expect(iso('1969-10-01', 60, 'Pacific/Kwajalein')).toBe(
+      '1969-10-01T13:00:00.000Z'
+    )
+  })
+
+  it('reads any other time as its zone does', () => {
+    expect(iso('2024-03-10', 90, YORK)).toBe('2024-03-10T06:30:00.000Z')
+    expect(iso('2024-03-10', 180, YORK)).toBe('2024-03-10T07:00:00.000Z')
+    expect(iso('2024-03-11', 150, YORK)).toBe('2024-03-11T06:30:00.000Z')
+    // London's 02:30 and 00:30 on the day its 01:00 to 02:00 repeats.
+    expect(iso('2024-10-27', 150, 'Europe/London')).toBe(
+      '2024-10-27T02:30:00.000Z'
+    )
+    expect(iso('2024-10-27', 30, 'Europe/London')).toBe(
+      '2024-10-26T23:30:00.000Z'
+    )
+  })
+})
+
+describe('a list in a language the runtime has no list data for', () => {
+  it('is joined with that language’s own words, not English', () => {
+    expect(formatList(['A', 'B', 'C'], 'ht')).toBe('A, B ak C')
+    expect(formatList(['A', 'B', 'C'], 'ht', 'disjunction')).toBe('A, B oswa C')
+    expect(formatList(['A', 'B'], 'gn')).toBe('A ha B')
+    expect(formatList(['A', 'B', 'C'], 'ckb')).toBe('A، B و C')
+    expect(formatList(['A', 'B'], 'om', 'disjunction')).toBe('A ykn B')
+    expect(formatList(['A', 'B'], 'bho')).toBe('A आ B')
+    expect(formatList(['A', 'B'], 'ay', 'disjunction')).toBe('A jan ukax B')
+    expect(formatList(['A'], 'ay')).toBe('A')
+    expect(formatList([], 'ay')).toBe('')
+  })
+
+  it('leaves the languages the runtime knows to it', () => {
+    expect(formatList(['A', 'B', 'C'], 'fr')).toBe('A, B et C')
+    expect(formatList(['A', 'B', 'C'], 'en')).toBe('A, B, and C')
   })
 })

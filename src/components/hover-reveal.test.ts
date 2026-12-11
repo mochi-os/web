@@ -24,10 +24,16 @@ const KEYBOARD_REVEAL = /focus-visible:|focus-within:|group-focus-within/
 const EXEMPT: Record<string, string> = {
   // A tap sets data-active on the bubble, which reveals the labels.
   'components/action-pill.tsx': 'touch reveal via group-data-[active=true]',
-  // Message times: decoration, nothing to press.
-  'components/game/game-chat-message-list.tsx': 'decoration only',
   // The drag grip: decoration, and its touch reveal is a separate cn() argument.
   'components/tree-row.tsx': 'decoration only',
+}
+
+// Files whose hover reveals still need a touch reveal but have nothing to
+// focus: a keyboard reveal there would be a class that can never fire.
+const KEYBOARD_EXEMPT: Record<string, string> = {
+  // Message times: the row holds text only, and a screen reader reads the time
+  // whatever its opacity.
+  'components/game/game-chat-message-list.tsx': 'no control in the row',
 }
 
 interface Reveal {
@@ -81,7 +87,11 @@ describe('hover reveals', () => {
 
   it('also reveal on keyboard focus', () => {
     const missing = checked
-      .filter((reveal) => !KEYBOARD_REVEAL.test(reveal.classes))
+      .filter(
+        (reveal) =>
+          !KEYBOARD_REVEAL.test(reveal.classes) &&
+          !(reveal.file in KEYBOARD_EXEMPT)
+      )
       .map((reveal) => `${reveal.file}:${reveal.line}`)
     expect(missing).toEqual([])
   })

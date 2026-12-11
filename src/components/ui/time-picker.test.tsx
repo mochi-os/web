@@ -175,6 +175,20 @@ describe('TimePicker', () => {
     expect(onChange).toHaveBeenCalledTimes(1)
   })
 
+  // Typing with an input method, Enter confirms the candidate it offers; the
+  // time is read on the Enter after, or when the field is left.
+  it('leaves an Enter that confirms an input method candidate to it', () => {
+    const { input, onChange } = show(9 * 60)
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: '1430' } })
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    expect(onChange).not.toHaveBeenCalled()
+    expect(input.value).toBe('1430')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onChange).toHaveBeenCalledWith(14 * 60 + 30)
+  })
+
   it('moves along a grid with the arrow keys', () => {
     const { open } = show(9 * 60)
     open()
