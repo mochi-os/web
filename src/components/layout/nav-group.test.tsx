@@ -71,3 +71,32 @@ describe('NavGroup sub-items', () => {
     expect(await screen.findByText('Leaf')).toBeInTheDocument()
   })
 })
+
+describe('NavGroup links', () => {
+  // Feeds keeps the feed picked in its sidebar as the one it opens on, and
+  // only a pick: a link the row is not followed by leaves it alone.
+  it('tells the app a link was followed, as a link, not an action', () => {
+    const picked = vi.fn()
+    render(
+      <I18nProvider i18n={i18n}>
+        <SidebarProvider defaultOpen>
+          <NavGroup
+            title='Group'
+            items={[
+              { title: 'Feed', url: '/feed', onSelect: picked },
+              { title: 'Other', url: '/other' },
+            ]}
+          />
+        </SidebarProvider>
+      </I18nProvider>
+    )
+    const feed = screen.getByText('Feed').closest('a')!
+    expect(feed.hasAttribute('data-router-link')).toBe(true)
+    expect(feed.getAttribute('href')).toBe('/feed')
+    expect(picked).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Other'))
+    expect(picked).not.toHaveBeenCalled()
+    fireEvent.click(feed)
+    expect(picked).toHaveBeenCalledTimes(1)
+  })
+})

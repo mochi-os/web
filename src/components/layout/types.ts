@@ -37,6 +37,8 @@ type NavLink = BaseNavItem & {
   external?: boolean // For cross-app navigation
   isActive?: boolean // Override active state for external links
   onClick?: never
+  /** Called when the reader follows the link, as it navigates. */
+  onSelect?: () => void
   menu?: NavMenuItem[]
   /** Show title tooltip even when the sidebar is expanded (truncated labels). */
   tooltipAlways?: boolean
