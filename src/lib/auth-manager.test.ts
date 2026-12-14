@@ -88,3 +88,85 @@ describe('authManager', () => {
     expect(initialize).not.toHaveBeenCalled()
   })
 })
+
+// The login page keeps the Mastodon server or Bluesky handle a network
+// sign-in began with under mochi:login:<provider>, which would name the
+// account to whoever signs in next at this browser.
+describe('signing out', () => {
+  const original = window.location
+  let replace: ReturnType<typeof vi.fn>
+
+  // A manager of its own for each test: one that has signed out stays
+  // signed out, as the page it leaves for is a new one.
+  async function manager() {
+    vi.resetModules()
+    return (await import('./auth-manager')).authManager
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    replace = vi.fn()
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        ...original,
+        href: original.href,
+        origin: original.origin,
+        replace,
+      },
+    })
+    localStorage.clear()
+  })
+  afterEach(() => {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: original,
+    })
+    localStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  it('forgets what each network sign-in began with, before it leaves', async () => {
+    localStorage.setItem('mochi:login:mastodon', 'mastodon.social')
+    localStorage.setItem('mochi:login:bluesky', 'alice.bsky.social')
+    localStorage.setItem('mochi:shell:theme', 'dark')
+    let held: (string | null)[] = []
+    replace.mockImplementation(() => {
+      held = [
+        localStorage.getItem('mochi:login:mastodon'),
+        localStorage.getItem('mochi:login:bluesky'),
+      ]
+    })
+    await (await manager()).logout()
+    expect(replace).toHaveBeenCalledWith('/')
+    // THE POINT: gone by the time the browser leaves.
+    expect(held).toEqual([null, null])
+    expect(localStorage.getItem('mochi:shell:theme')).toBe('dark')
+  })
+
+  it('keeps them through a logout the session forced', async () => {
+    localStorage.setItem('mochi:login:mastodon', 'mastodon.social')
+    await (await manager()).logout('Session expired')
+    expect(replace).toHaveBeenCalled()
+    // THE POINT: the user did not sign out.
+    expect(localStorage.getItem('mochi:login:mastodon')).toBe('mastodon.social')
+  })
+
+  it('signs out where storage is refused', async () => {
+    const storage = Object.getOwnPropertyDescriptor(window, 'localStorage')
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('The operation is insecure.', 'SecurityError')
+      },
+    })
+    try {
+      await (await manager()).logout()
+    } finally {
+      if (storage) Object.defineProperty(window, 'localStorage', storage)
+      else Reflect.deleteProperty(window, 'localStorage')
+    }
+    // THE POINT: the refusal stops nothing.
+    expect(replace).toHaveBeenCalledWith('/')
+  })
+})
