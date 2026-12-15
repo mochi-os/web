@@ -123,6 +123,20 @@ export function loadPageAgain(router: AnyRouter, shell: boolean) {
   window.location.replace(page.href)
 }
 
+// The router startPageLoadRecovery is watching, for reloadPage
+let watched: AnyRouter | null = null
+
+/**
+ * Load the page in view again from the server, for a caller with no router to
+ * hand, such as a part of the page whose file a deploy removed. `shell` as for
+ * loadPageAgain. Without a watched router (an app that never started the
+ * recovery) the document reloads at its own address.
+ */
+export function reloadPage(shell: boolean) {
+  if (watched) loadPageAgain(watched, shell)
+  else window.location.reload()
+}
+
 // Take the reload mark off the router's address, and so off the browser's.
 // Run before the first draw: the router reads its history's address again as
 // it loads, so a later navigation cannot carry the mark back.
@@ -184,8 +198,10 @@ export function startPageLoadRecovery(router: AnyRouter): () => void {
   }
   router.options.defaultOnCatch = onCatch
   const restoreStorage = spendTanStackReload()
+  watched = router
 
   return () => {
+    if (watched === router) watched = null
     restoreStorage()
     window.removeEventListener('online', online)
     if (router.options.defaultOnCatch === onCatch)

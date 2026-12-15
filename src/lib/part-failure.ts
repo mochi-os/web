@@ -1,0 +1,68 @@
+// Copyright © 2026 Mochisoft OÜ
+// SPDX-License-Identifier: Apache-2.0
+
+// What to tell the user when a part of a page (a dialog's form, a picker) did
+// not load. A part comes from a file built with the app and named by its
+// content. A deploy replaces those files, so a page opened before it asks for
+// a file the server no longer has, and asks again on every open: only a
+// reload, which loads the new build, brings the part back. "Check your
+// connection" sends the user after a fault they do not have. So the server is
+// asked whether the file is still there. Gone means the app was updated, and
+// the message says so with a Reload button; anything else is the connection,
+// as before.
+
+import { t } from '@lingui/core/macro'
+import { connectionErrorMessage } from './error-normalizer'
+import { isLoadFailure, reloadPage } from './page-load-recovery'
+import { isInShell } from './shell-bridge'
+import { shellGet } from './shell-fetch'
+import { toast } from './toast-utils'
+
+// As long as an error toast stays, so there is time to press Reload
+const SHOWN_FOR = 10000
+
+// The address of the file a failed load names. The loader's message, and
+// Chrome's and Firefox's, end with it; Safari's names no file.
+function failedFile(error: unknown): string | null {
+  if (!isLoadFailure(error)) return null
+  const last = (error as Error).message.trim().split(/\s+/).pop() ?? ''
+  if (!last.includes('/')) return null
+  try {
+    return new URL(last, document.baseURI).href
+  } catch {
+    return null
+  }
+}
+
+// True only when the server answers that the file is not there. Asked through
+// the shell where it carries the request, as the loader asked, and direct
+// otherwise. No answer, or any other answer, is no proof of a deploy.
+async function fileGone(url: string): Promise<boolean> {
+  if (navigator.onLine === false) return false
+  const carried = await shellGet(url, [], { revalidate: true })
+  if (carried) return carried.status === 404
+  try {
+    const response = await fetch(url, { cache: 'no-store' })
+    return response.status === 404
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Tells the user why a part did not load: the app was updated, with a Reload
+ * button, when the server no longer has the part's file, and otherwise the
+ * connection. For useLazyPart's onError, beside closing what asked for the
+ * part. Resolves once the message is shown.
+ */
+export async function reportPartFailure(error: unknown): Promise<void> {
+  const file = failedFile(error)
+  if (!file || !(await fileGone(file))) {
+    toast.error(connectionErrorMessage())
+    return
+  }
+  toast.info(t`This app has been updated. Reload to get the new version.`, {
+    duration: SHOWN_FOR,
+    action: { label: t`Reload`, onClick: () => reloadPage(isInShell()) },
+  })
+}
