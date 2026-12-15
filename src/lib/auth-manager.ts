@@ -48,8 +48,15 @@ export function logoutRedirectTarget(
 // forgets them, so they name nothing of the account to whoever signs in next.
 const NETWORK_SIGN_IN_PREFIX = 'mochi:login:'
 
-// Forget what network sign-ins began with. Storage may be refused, as it is
-// in a sandboxed frame; there is then nothing of this origin's to forget.
+// The login page also holds, for the tab, the network of a sign-in whose
+// account the login under way should add, to say if it did not. A sign-out
+// follows a login that spent it, so one still held is stale, and would be
+// named to whoever signs in next in the tab.
+const NETWORK_SIGN_IN_HELD = 'mochi:network'
+
+// Forget what network sign-ins began with, and the one the tab held. Storage
+// may be refused, as it is in a sandboxed frame; there is then nothing of
+// this origin's to forget.
 function forgetNetworkSignIns(): void {
   try {
     const keys: string[] = []
@@ -60,6 +67,11 @@ function forgetNetworkSignIns(): void {
     for (const key of keys) localStorage.removeItem(key)
   } catch {
     // Refused: nothing kept.
+  }
+  try {
+    sessionStorage.removeItem(NETWORK_SIGN_IN_HELD)
+  } catch {
+    // Refused: nothing held.
   }
 }
 

@@ -123,6 +123,7 @@ describe('signing out', () => {
       value: original,
     })
     localStorage.clear()
+    sessionStorage.clear()
     vi.restoreAllMocks()
   })
 
@@ -130,17 +131,20 @@ describe('signing out', () => {
     localStorage.setItem('mochi:login:mastodon', 'mastodon.social')
     localStorage.setItem('mochi:login:bluesky', 'alice.bsky.social')
     localStorage.setItem('mochi:shell:theme', 'dark')
+    sessionStorage.setItem('mochi:network', 'mastodon')
     let held: (string | null)[] = []
     replace.mockImplementation(() => {
       held = [
         localStorage.getItem('mochi:login:mastodon'),
         localStorage.getItem('mochi:login:bluesky'),
+        sessionStorage.getItem('mochi:network'),
       ]
     })
     await (await manager()).logout()
     expect(replace).toHaveBeenCalledWith('/')
-    // THE POINT: gone by the time the browser leaves.
-    expect(held).toEqual([null, null])
+    // THE POINT: gone by the time the browser leaves, the network the tab
+    // held included.
+    expect(held).toEqual([null, null, null])
     expect(localStorage.getItem('mochi:shell:theme')).toBe('dark')
   })
 
