@@ -10,6 +10,7 @@ import {
   fireEvent,
   waitFor,
   createMockEntityDesign,
+  createMockEntityField,
   createMockEntityObject,
 } from './entity-test-utils'
 import { EntityTreeView } from './entity-tree-view'
@@ -87,6 +88,36 @@ describe('EntityTreeView', () => {
         onCardClick={vi.fn()}
       />
     )
+
+  // An object field holds another object's id, which a row drew as its text.
+  it("shows an object field as the object's title, and empty for one the tree does not hold", async () => {
+    const design = createMockEntityDesign()
+    design.fields.task = [
+      ...design.fields.task,
+      createMockEntityField({ id: 'blocker', name: 'Blocker', fieldtype: 'object' }),
+    ]
+    const missing = 'x'.repeat(32)
+    render(
+      <EntityTreeView
+        design={design}
+        containerId='objects'
+        storagePrefix='tests'
+        objects={[
+          createMockEntityObject({ id: 'a'.repeat(32), rank: 'A', values: { title: 'Fix the roof' } }),
+          createMockEntityObject({ id: 'b'.repeat(32), rank: 'B', values: { title: 'Order slates', blocker: 'a'.repeat(32) } }),
+          createMockEntityObject({ id: 'c'.repeat(32), rank: 'C', values: { title: 'Paint', blocker: missing } }),
+        ]}
+        peopleMap={{}}
+        viewFields='title,blocker'
+        onCardClick={vi.fn()}
+      />
+    )
+    await screen.findByText('Paint')
+    expect(row('b'.repeat(32)).textContent).toContain('Fix the roof')
+    expect(row('c'.repeat(32)).textContent).not.toContain(missing)
+    expect(row('c'.repeat(32)).textContent).toContain('—')
+    expect(document.body.textContent).not.toContain('a'.repeat(32))
+  })
 
   it('opens a row clicked before the open rows are read, and keeps those open', async () => {
     setItem(stored, JSON.stringify(['p2']))

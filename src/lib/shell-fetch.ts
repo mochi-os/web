@@ -209,8 +209,12 @@ function carried(config: HttpRequestConfig): Carried | null {
 function decode(
   buffer: ArrayBuffer,
   config: HttpRequestConfig,
-  headers: Record<string, string>
+  headers: Record<string, string>,
+  status: number
 ): string | Blob | ArrayBuffer {
+  // A failure's bytes are the server's account of it, which settle reads as
+  // text whatever type was asked for.
+  if (status < 200 || status >= 300) return new TextDecoder().decode(buffer)
   if (config.responseType === 'arraybuffer') return buffer
   if (config.responseType === 'blob') {
     return new Blob([buffer], { type: headers['content-type'] ?? '' })
@@ -283,7 +287,12 @@ export function shellAdapter(config: HttpRequestConfig): Promise<HttpResponse> {
             reply.status,
             reply.statusText ?? '',
             headers,
-            decode(reply.body ?? new ArrayBuffer(0), config, headers)
+            decode(
+              reply.body ?? new ArrayBuffer(0),
+              config,
+              headers,
+              reply.status
+            )
           )
         )
       } catch (error) {

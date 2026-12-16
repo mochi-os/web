@@ -548,25 +548,48 @@ describe('authenticatedUrl', () => {
 
   // A host can carry several routes: example.org/ for one entity and
   // example.org/shop for another app. The page's own are under the path its
-  // route matched, which core names in the mochi:domain meta.
-  it('on a route beside others on its host, only that route qualifies', async () => {
+  // route matched, which core names in the mochi:domain meta of a page it
+  // serves outside the shell, where no token is added to anything.
+  it('outside the shell, on a route beside others on its host, only that route is its own', async () => {
+    Object.defineProperty(window, 'parent', {
+      configurable: true,
+      get() {
+        return window
+      },
+    })
     const route = document.createElement('meta')
     route.name = 'mochi:domain'
     route.content = '/shop'
     document.head.append(route)
     try {
       window.history.replaceState(null, '', '/shop/')
-      const { authenticatedUrl } = await loadInShell('test-token', {
-        domain: { fingerprint: '9AbCdEfGh' },
-      })
-      expect(authenticatedUrl('/shop/-/attachments/1')).toBe(
-        '/shop/-/attachments/1?token=test-token'
+      const { authenticatedUrl, isInShell, isOwnResource } = await import(
+        './shell-bridge'
       )
-      expect(authenticatedUrl('/-/attachments/1')).toBe('/-/attachments/1')
-      expect(authenticatedUrl('/blog/-/x')).toBe('/blog/-/x')
+      expect(isInShell()).toBe(false)
+      expect(isOwnResource('/shop/-/attachments/1')).toBe(true)
+      expect(isOwnResource('/-/attachments/1')).toBe(false)
+      expect(isOwnResource('/blog/-/x')).toBe(false)
+      expect(authenticatedUrl('/shop/-/attachments/1')).toBe(
+        '/shop/-/attachments/1'
+      )
     } finally {
       route.remove()
     }
+  })
+
+  // A core that names no path in the init leaves the frame taking the whole
+  // host as its route, so another route's resources on that host pass as its
+  // own and are given its token.
+  it('in the frame, with no path in the init, takes the whole host as the route', async () => {
+    window.history.replaceState(null, '', '/shop/')
+    const { authenticatedUrl, isOwnResource } = await loadInShell(
+      'test-token',
+      { domain: { fingerprint: '9AbCdEfGh' } }
+    )
+    expect(isOwnResource('/shop/-/attachments/1')).toBe(true)
+    expect(isOwnResource('/blog/-/x')).toBe(true)
+    expect(authenticatedUrl('/blog/-/x')).toBe('/blog/-/x?token=test-token')
   })
 
   // The shell's frame carries no metas: the route's path comes in the init.

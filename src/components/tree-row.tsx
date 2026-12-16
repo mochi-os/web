@@ -57,6 +57,12 @@ export interface TreeRowProps {
   options: Record<string, TreeRowFieldOption[]>
   /** Names by entity id; empty while loading, absent where none will come. */
   peopleMap?: Record<string, string>
+  /**
+   * The tree's objects' titles by id. An object field holds another object's
+   * id, which is shown as that object's title, and as empty where the tree
+   * does not hold it: an id is no name.
+   */
+  titles?: ReadonlyMap<string, string>
   classMap: Record<string, string>
   titleFieldId?: string
   /** Optional prefix for object number display (e.g. "PROJ"). Enables the ID column when set. */
@@ -159,6 +165,7 @@ export const TreeRow = memo(function TreeRow({
   fields,
   options,
   peopleMap,
+  titles,
   classMap,
   titleFieldId,
   prefix,
@@ -331,6 +338,12 @@ export const TreeRow = memo(function TreeRow({
               : value}
           </span>
         )
+      }
+
+      case 'object': {
+        const named = titles?.get(value)
+        if (!named) return <span className='text-muted-foreground'>—</span>
+        return withTruncationTooltip(named, 80, 'text-muted-foreground')
       }
 
       case 'text':

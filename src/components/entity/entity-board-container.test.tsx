@@ -129,6 +129,39 @@ describe('EntityBoardContainer', () => {
     dragAt('dragOver', card, 20, 'b', 'task')
   })
 
+  // An object field holds another object's id, which a card drew as its text.
+  it("shows an object field as the object's title, and nothing for one the board does not hold", async () => {
+    const design = createMockEntityDesign()
+    design.fields.task = [
+      ...design.fields.task,
+      createMockEntityField({ id: 'blocker', name: 'Blocker', fieldtype: 'object' }),
+    ]
+    const missing = 'x'.repeat(32)
+    const objects = [
+      createMockEntityObject({ id: 'a'.repeat(32), values: { title: 'Fix the roof', status: 'todo' } }),
+      createMockEntityObject({ id: 'b'.repeat(32), values: { status: 'todo', blocker: 'a'.repeat(32) } }),
+      createMockEntityObject({ id: 'c'.repeat(32), values: { title: 'Paint', status: 'todo', blocker: missing } }),
+    ]
+    render(
+      <EntityBoardContainer
+        design={design}
+        containerId='c1'
+        fallbackTitle={() => 'Untitled'}
+        objects={objects}
+        statusField='status'
+        viewFields='title,blocker'
+      />
+    )
+    await screen.findByText('Paint')
+    const card = (id: string) =>
+      document.querySelector(`[data-card-id="${id}"]`) as HTMLElement
+    // The untitled card's blocker is named by its title, as its card heads it.
+    expect(card('b'.repeat(32)).textContent).toContain('Untitled')
+    expect(card('b'.repeat(32)).textContent).toContain('Fix the roof')
+    expect(card('c'.repeat(32)).textContent).not.toContain(missing)
+    expect(document.body.textContent).not.toContain('a'.repeat(32))
+  })
+
   it('names that column "[not set]" in swimlanes too', async () => {
     const objects = [
       createMockEntityObject({

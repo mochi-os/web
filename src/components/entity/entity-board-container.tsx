@@ -186,6 +186,18 @@ export function EntityBoardContainer<TObject extends EntityObject>({
     return map
   }, [design.classes])
 
+  // Each object's title by id, its class's title field or else the fallback:
+  // an object field names another object by id, and a card shows this in its
+  // place.
+  const titles = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const obj of objects) {
+      const field = classMap[obj.class]?.title
+      map.set(obj.id, (field && obj.values[field]) || fallbackTitle(obj))
+    }
+    return map
+  }, [objects, classMap, fallbackTitle])
+
   // Build children-by-parent map for nested card rendering
   // The parent each card is drawn inside: none for one whose parent is not
   // on the board, or whose parents lead back to it (a cycle an import or a
@@ -832,6 +844,7 @@ export function EntityBoardContainer<TObject extends EntityObject>({
           borderField={borderField}
           classMap={classMap}
           peopleMap={peopleMap}
+          titles={titles}
           childrenByParent={childrenByParent}
           hierarchy={design.hierarchy}
           onCardClick={isReordering ? undefined : onCardClick}
@@ -1034,6 +1047,7 @@ export function EntityBoardContainer<TObject extends EntityObject>({
               borderField={borderField}
               classMap={classMap}
               peopleMap={peopleMap}
+              titles={titles}
               childrenByParent={childrenByParent}
               hierarchy={design.hierarchy}
               onCardClick={onCardClick}
@@ -1086,6 +1100,7 @@ export function EntityBoardContainer<TObject extends EntityObject>({
           borderField={borderField}
           classMap={classMap}
           peopleMap={peopleMap}
+          titles={titles}
           childrenByParent={childrenByParent}
           hierarchy={design.hierarchy}
           onCardClick={onCardClick}

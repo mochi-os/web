@@ -477,6 +477,19 @@ export function EntityTreeView<TObject extends EntityObject>({
     return map
   }, [objects])
 
+  // Each object's title by id, as its row shows it: an object field names
+  // another object by id, and the row shows this in its place.
+  const titles = useMemo(() => {
+    const fields = new Map(design.classes.map((c) => [c.id, c.title]))
+    const map = new Map<string, string>()
+    for (const obj of objects) {
+      const field = fields.get(obj.class)
+      const title = field ? obj.values[field] : ''
+      if (title) map.set(obj.id, title)
+    }
+    return map
+  }, [objects, design.classes])
+
   // Check if reparenting is allowed by hierarchy rules
   const isReparentAllowed = useCallback(
     (childId: string, parentId: string | null) => {
@@ -933,6 +946,7 @@ export function EntityTreeView<TObject extends EntityObject>({
           fields={rowFields}
           options={design.options[node.object.class] || options}
           peopleMap={peopleMap}
+          titles={titles}
           classMap={classMap}
           titleFieldId={
             design.classes.find((c) => c.id === node.object.class)?.title

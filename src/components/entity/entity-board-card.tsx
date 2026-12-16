@@ -49,6 +49,12 @@ export interface EntityBoardCardProps<TObject extends EntityObject> {
   borderField?: string
   classMap?: Record<string, EntityClass>
   peopleMap?: Record<string, string>
+  /**
+   * The board's objects' titles by id. An object field holds another
+   * object's id, which is shown as that object's title, and not at all where
+   * the board does not hold it: an id is no name.
+   */
+  titles?: ReadonlyMap<string, string>
   draggable?: boolean
   onClick?: () => void
   onDoubleClick?: () => void
@@ -94,6 +100,7 @@ export function EntityBoardCard<TObject extends EntityObject>({
   borderField,
   classMap,
   peopleMap,
+  titles,
   draggable: canDrag = true,
   onClick,
   onDoubleClick,
@@ -262,6 +269,19 @@ export function EntityBoardCard<TObject extends EntityObject>({
         )
       }
 
+      case 'object': {
+        const named = titles?.get(value)
+        if (!named) return null
+        return (
+          <span
+            key={field.id}
+            className='text-[10px] text-muted-foreground truncate max-w-[200px]'
+          >
+            {truncate(named, 80)}
+          </span>
+        )
+      }
+
       case 'text':
       default:
         return (
@@ -282,6 +302,7 @@ export function EntityBoardCard<TObject extends EntityObject>({
       const value = object.values[f.id]
       if (!value) return false
       if (f.fieldtype === 'checkbox' && !isChecked(value)) return false
+      if (f.fieldtype === 'object' && !titles?.get(value)) return false
       return true
     })
 
@@ -312,6 +333,7 @@ export function EntityBoardCard<TObject extends EntityObject>({
           borderField={borderField}
           classMap={classMap}
           peopleMap={peopleMap}
+          titles={titles}
           draggable={canDrag}
           onClick={() => onChildClick?.(child)}
           onDoubleClick={

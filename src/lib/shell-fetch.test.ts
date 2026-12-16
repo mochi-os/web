@@ -221,6 +221,26 @@ describe('requests through the shell', () => {
     expect(blob.type).toBe('image/png')
     expect(blob.size).toBe(1)
   })
+
+  // A refused download carries the server's reason, not a Blob no one reads.
+  it("reads a failure's body as the server's reason whatever type was asked for", async () => {
+    const { client } = await boot()
+    const result = client
+      .request({ url: 'export', responseType: 'blob' })
+      .catch((e: unknown) => e)
+    await answer({
+      status: 403,
+      headers: [['content-type', 'application/json']],
+      body: new TextEncoder().encode(
+        JSON.stringify({ error: 'access_denied', message: 'Access denied' })
+      ).buffer,
+    })
+    const error = (await result) as { data?: unknown }
+    expect(error.data).toEqual({
+      error: 'access_denied',
+      message: 'Access denied',
+    })
+  })
 })
 
 describe('a GET carried for bytes the page uses', () => {

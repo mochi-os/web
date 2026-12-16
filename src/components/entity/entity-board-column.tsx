@@ -85,6 +85,8 @@ export interface EntityBoardColumnProps<TObject extends EntityObject> {
   borderField?: string
   classMap?: Record<string, EntityClass>
   peopleMap?: Record<string, string>
+  /** The board's objects' titles by id, naming an object field's value. */
+  titles?: ReadonlyMap<string, string>
   childrenByParent?: Record<string, TObject[]>
   hierarchy?: Record<string, string[]>
   onCardClick?: (object: TObject) => void
@@ -145,6 +147,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
   borderField,
   classMap,
   peopleMap,
+  titles,
   childrenByParent,
   hierarchy,
   onCardClick,
@@ -566,6 +569,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
         borderField={borderField}
         classMap={classMap}
         peopleMap={peopleMap}
+        titles={titles}
         draggable={!!onDrop}
         onClick={() => onCardClick?.(object)}
         onDoubleClick={
