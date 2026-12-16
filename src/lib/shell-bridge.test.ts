@@ -265,6 +265,96 @@ describe('shellNavigateBack', () => {
   })
 })
 
+// What moves the shell's chrome goes on the page's own channel once the shell
+// says it takes it there: through the frame's window, it could come from any
+// page the frame holds later.
+describe('shellChrome', () => {
+  const ready = async (init: Record<string, unknown>) => {
+    const bridge = await import('./shell-bridge')
+    const waiting = bridge.initShellBridge()
+    dispatchFromParent({ type: 'init', token: 't', inShell: true, ...init })
+    await waiting
+    parentPostMessage.mockClear()
+    return bridge
+  }
+
+  it('sends on the channel to a shell that takes it there', async () => {
+    const send = vi.fn()
+    Object.defineProperty(window, '__mochi_send', {
+      configurable: true,
+      value: send,
+    })
+    try {
+      const bridge = await ready({ chrome: true })
+      bridge.shellSetTitle('Feeds')
+      bridge.shellNavigateExternal('/settings/')
+      bridge.shellSetImmersive(true)
+      expect(send.mock.calls.map(([message]) => message.type)).toEqual([
+        'title',
+        'navigate-external',
+        'immersive',
+      ])
+      expect(parentPostMessage).not.toHaveBeenCalled()
+    } finally {
+      delete (window as unknown as { __mochi_send?: unknown }).__mochi_send
+    }
+  })
+
+  it('sends through the window to a shell that does not say so', async () => {
+    const send = vi.fn()
+    Object.defineProperty(window, '__mochi_send', {
+      configurable: true,
+      value: send,
+    })
+    try {
+      const bridge = await ready({})
+      bridge.shellSetTitle('Feeds')
+      expect(send).not.toHaveBeenCalled()
+      expect(parentPostMessage).toHaveBeenCalledWith(
+        { type: 'title', title: 'Feeds' },
+        window.location.origin
+      )
+    } finally {
+      delete (window as unknown as { __mochi_send?: unknown }).__mochi_send
+    }
+  })
+})
+
+// A page running as the top window, opened straight from a link: the tab
+// holds no page before it, and history.back() does nothing there.
+describe('shellNavigateBack in the top window', () => {
+  beforeEach(() => {
+    Object.defineProperty(window, 'parent', {
+      configurable: true,
+      get() {
+        return window
+      },
+    })
+  })
+
+  it("takes the page's way out where the tab has nowhere to go back to", async () => {
+    const { shellNavigateBack } = await import('./shell-bridge')
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
+    const length = vi.spyOn(window.history, 'length', 'get')
+    try {
+      const otherwise = vi.fn()
+      length.mockReturnValue(1)
+      shellNavigateBack(otherwise)
+      expect(otherwise).toHaveBeenCalledTimes(1)
+      expect(back).not.toHaveBeenCalled()
+
+      length.mockReturnValue(3)
+      shellNavigateBack(otherwise)
+      expect(back).toHaveBeenCalledTimes(1)
+      expect(otherwise).toHaveBeenCalledTimes(1)
+      expect(parentPostMessage).not.toHaveBeenCalled()
+    } finally {
+      back.mockRestore()
+      length.mockRestore()
+    }
+  })
+})
+
 describe('isInShell', () => {
   it('returns true when in a sandboxed iframe', async () => {
     const { isInShell } = await import('./shell-bridge')
@@ -477,6 +567,24 @@ describe('authenticatedUrl', () => {
     } finally {
       route.remove()
     }
+  })
+
+  // The shell's frame carries no metas: the route's path comes in the init.
+  it('in the frame, takes the route from the init', async () => {
+    window.history.replaceState(null, '', '/shop/')
+    const { authenticatedUrl, isOwnResource } = await loadInShell(
+      'test-token',
+      { domain: { method: 'app', path: '/shop' } }
+    )
+    expect(isOwnResource('/shop/-/attachments/1')).toBe(true)
+    expect(isOwnResource('/-/attachments/1')).toBe(false)
+    expect(authenticatedUrl('/-/attachments/1')).toBe('/-/attachments/1')
+    expect(authenticatedUrl('/shop/-/attachments/1')).toBe(
+      '/shop/-/attachments/1?token=test-token'
+    )
+    const paths = await import('./app-path')
+    expect(paths.getRouterBasepath()).toBe('/shop/')
+    expect(paths.getApiBasepath()).toBe('/shop/-/')
   })
 
   it("never adds the token to core's own routes on a whole-domain route", async () => {
@@ -817,6 +925,19 @@ describe('installShellLinkInterceptor', () => {
     ['tab inside the slashes', '/\t/evil.example/settings/'],
     ['absolute', 'https://evil.example/settings/'],
   ])('sends a %s link to another host to a new tab', async (_name, href) => {
+    const { link, event, routed } = await click(href)
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(event.defaultPrevented).toBe(false)
+    expect(routed).toEqual([])
+  })
+
+  // A link to this server written out whole, as remote HTML carries it,
+  // would otherwise load inside the frame: the scheme's case is the
+  // author's, and the browser follows HTTPS:// as https://.
+  it.each([
+    ['lower case', `${window.location.origin}/feeds/x`],
+    ['upper case', `${window.location.origin.toUpperCase()}/feeds/x`],
+  ])('sends an absolute link to this server in %s to a new tab', async (_name, href) => {
     const { link, event, routed } = await click(href)
     expect(link.getAttribute('target')).toBe('_blank')
     expect(event.defaultPrevented).toBe(false)

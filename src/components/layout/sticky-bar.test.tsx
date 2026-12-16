@@ -1,7 +1,7 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { render } from '@testing-library/react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs'
 import { PageHeader } from './page-header'
@@ -29,6 +29,44 @@ describe('StickyBar', () => {
     )
     expect(bar.className).toContain('bg-background')
     expect(bar.className).toContain('pb-4')
+  })
+
+  // A diff's file header pins inside a column whose own bar (the repository's
+  // tabs and diff controls) is pinned above it; at the same top it sat
+  // wholly behind that bar.
+  it('publishes its height on its column for a nested bar to pin under', () => {
+    const height = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue({ height: 110 } as DOMRect)
+    try {
+      const { container, unmount } = render(
+        <div data-testid='column'>
+          <StickyBar>Tabs</StickyBar>
+          <div>
+            <StickyBar nested>File</StickyBar>
+          </div>
+        </div>
+      )
+      const column = container.firstElementChild as HTMLElement
+      expect(column.style.getPropertyValue('--sticky-bar-height')).toBe(
+        '110px'
+      )
+      const nested = column.querySelectorAll<HTMLElement>(
+        '[data-slot=sticky-bar]'
+      )[1]
+      // The nested bar publishes nothing, or it would push itself down by
+      // its own height.
+      expect(
+        nested.parentElement!.style.getPropertyValue('--sticky-bar-height')
+      ).toBe('')
+      expect(nested.className).toContain(
+        'top-[calc(var(--sticky-top,0px)+var(--page-header-height,0px)+var(--sticky-bar-height,0px))]'
+      )
+      unmount()
+      expect(column.style.getPropertyValue('--sticky-bar-height')).toBe('')
+    } finally {
+      height.mockRestore()
+    }
   })
 })
 

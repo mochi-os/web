@@ -86,6 +86,10 @@ export function createSavedStore<TItem, TInput>({
   let log: Entry[] = []
   let first = 0
   const asks: number[] = []
+  // The mirror is `base` with the changes from number `baseAt` on replayed
+  // over it, so a failed write can be taken out of it as if never made.
+  let base: TItem[] = []
+  let baseAt = 0
 
   // How many changes have been made.
   const count = () => first + log.length
@@ -96,10 +100,17 @@ export function createSavedStore<TItem, TInput>({
     return first + (index === -1 ? log.length : index)
   }
 
-  // Drop the changes no list could still need replayed.
+  // Drop the changes no list could still need replayed, folding those made
+  // after the base into it: they are settled, made or taken out.
   const trim = () => {
     const keep = Math.min(oldest(), ...asks) - first
     if (keep <= 0) return
+    if (baseAt < first + keep) {
+      base = log
+        .slice(Math.max(baseAt - first, 0), keep)
+        .reduce((rows, entry) => entry.change(rows), base)
+      baseAt = first + keep
+    }
     log = log.slice(keep)
     first += keep
   }
@@ -132,13 +143,20 @@ export function createSavedStore<TItem, TInput>({
   const replay = (items: TItem[], from: number): TItem[] =>
     log.slice(from - first).reduce((rows, entry) => entry.change(rows), items)
 
+  // The mirror built on a list the server answered, asked for at `from`.
+  const rebase = (items: TItem[], from: number) => {
+    base = items
+    baseAt = from
+    cache = replay(items, from)
+    emit()
+  }
+
   // Take the list a write answered, unless another change has followed it.
   const adopt = (result: unknown, at: number, from: number) => {
     if (!answered || count() !== at) return
     const items = answered(result)
     if (!items) return
-    cache = replay(items, from)
-    emit()
+    rebase(items, from)
   }
 
   const without = (id: string) => (items: TItem[]) =>
@@ -159,10 +177,7 @@ export function createSavedStore<TItem, TInput>({
     const from = ask()
     inflight = api
       .list()
-      .then((items) => {
-        cache = replay(items, from)
-        emit()
-      })
+      .then((items) => rebase(items, from))
       .catch(() => {})
       .finally(() => {
         inflight = null
@@ -172,10 +187,11 @@ export function createSavedStore<TItem, TInput>({
   }
 
   // Make a change and send the write that makes it on the server, which may
-  // answer the saved list as it then stands; a failure makes `undo`.
+  // answer the saved list as it then stands. A failed write's change is taken
+  // out: of the mirror now, and of any list replayed later, which a recorded
+  // inverse would get wrong over a list that already differs.
   const write = (
     change: Change,
-    undo: Change,
     send: () => Promise<unknown>,
     toasts: { loading: string; success: string; failed: string }
   ) => {
@@ -191,12 +207,21 @@ export function createSavedStore<TItem, TInput>({
       success: toasts.success,
       error: (e) => getErrorMessage(e, toasts.failed),
     })
-      .then((result) => adopt(result, at, from))
-      .catch(() => {
-        cache = undo(cache)
-        record(undo, false)
-        emit()
-      })
+      .then(
+        (result) => {
+          try {
+            adopt(result, at, from)
+          } catch {
+            // The server made the change; it stands, as when the answer
+            // holds no list.
+          }
+        },
+        () => {
+          entry.change = (rows) => rows
+          cache = replay(base, baseAt)
+          emit()
+        }
+      )
       .finally(() => {
         settle(entry)
         release(from)
@@ -206,7 +231,7 @@ export function createSavedStore<TItem, TInput>({
   const addSaved = (input: TInput): void => {
     const id = inputId(input)
     if (isSaved(id)) return
-    write(including(toItem(input)), without(id), () => api.add(input), {
+    write(including(toItem(input)), () => api.add(input), {
       loading: i18n._(messages.saving),
       success: i18n._(messages.saved),
       failed: i18n._(messages.addFailed),
@@ -214,9 +239,8 @@ export function createSavedStore<TItem, TInput>({
   }
 
   const removeSaved = (id: string): void => {
-    const previous = cache.find((item) => itemId(item) === id)
-    if (!previous) return
-    write(without(id), including(previous), () => api.remove(id), {
+    if (!isSaved(id)) return
+    write(without(id), () => api.remove(id), {
       loading: i18n._(messages.removing),
       success: i18n._(messages.removed),
       failed: i18n._(messages.removeFailed),
@@ -234,10 +258,8 @@ export function createSavedStore<TItem, TInput>({
   }
 
   const clearSaved = (): void => {
-    const previous = cache
     write(
       () => [],
-      () => previous,
       () => api.clear(),
       {
         loading: i18n._(messages.clearing),

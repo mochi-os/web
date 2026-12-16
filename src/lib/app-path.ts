@@ -68,11 +68,14 @@ export function getDomainEntity(): { id: string; fingerprint: string } | null {
 
 // For domain routing: the matched route path with a trailing slash.
 // '/' for whole-domain routes, '/feed/' for subpath routes like
-// acunningham.org/feed → feed entity. Falls back to '/' for shell mode
-// where route info isn't passed through (shell apps aren't on subpath routes).
+// acunningham.org/feed → feed entity. In the shell's frame, which carries no
+// metas, the route arrives with the init message; a core that names no path
+// there leaves '/'.
 export function getDomainRoutePath(): string {
-  const meta = getMeta('mochi:domain')
-  if (meta && meta !== '/') {
+  const meta = hasMeta('mochi:domain')
+    ? getMeta('mochi:domain')
+    : getShellInitData()?.domain?.path
+  if (meta && meta !== '/' && meta.startsWith('/')) {
     return meta.endsWith('/') ? meta : meta + '/'
   }
   return '/'

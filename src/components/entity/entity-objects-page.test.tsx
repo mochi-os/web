@@ -1908,6 +1908,91 @@ describe('EntityObjectsPage moves', () => {
     )
   })
 
+  // The page stays mounted when the reader opens another container, and a
+  // write waiting its turn takes the new render's options: one that read its
+  // container from the render was sent to the container opened.
+  it('sends a waiting move to the container it was made in after another is opened', async () => {
+    const initial = four()
+    const api = makeApi(initial)
+    const move = answered()
+    api.moveObject = move.fn as never
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    })
+    const invalidated = vi.spyOn(client, 'invalidateQueries')
+    const { rerender, props } = renderPage(
+      { api, design, renderBoard: two },
+      initial,
+      client
+    )
+    fireEvent.click(await screen.findByText('first'))
+    fireEvent.click(screen.getByText('second'))
+    await waitFor(() => expect(move.fn).toHaveBeenCalledTimes(1))
+    rerender(
+      <EntityObjectsPage
+        {...props}
+        containerId='c2'
+        container={{ ...container, id: 'c2', fingerprint: 'def456' }}
+      />
+    )
+    move.calls[0].resolve()
+    await waitFor(() => expect(move.fn).toHaveBeenCalledTimes(2))
+    expect(move.fn).toHaveBeenLastCalledWith(
+      'c1',
+      'y',
+      expect.objectContaining({ value: 'todo' })
+    )
+    move.calls[1].resolve()
+    await waitFor(() =>
+      expect(
+        invalidated.mock.calls.filter(
+          ([filters]) =>
+            JSON.stringify(filters?.queryKey) === JSON.stringify(['objects', 'c1'])
+        )
+      ).toHaveLength(2)
+    )
+    expect(
+      invalidated.mock.calls.some(
+        ([filters]) =>
+          JSON.stringify(filters?.queryKey) === JSON.stringify(['objects', 'c2'])
+      )
+    ).toBe(false)
+  })
+
+  // Add column fired the create and returned at once, so the dialog closed
+  // before the server answered: a double click added the column twice, and a
+  // refusal arrived after the name typed was gone.
+  it('holds the add column dialog open until the server answers, and keeps the name it refused', async () => {
+    const error = vi.spyOn(toast, 'error').mockImplementation(() => 'toast')
+    const api = makeApi(four())
+    let refuse: (error: Error) => void = () => {}
+    ;(api.createOption as ReturnType<typeof vi.fn>).mockImplementation(
+      () => new Promise((_resolve, reject) => (refuse = reject))
+    )
+    renderPage({ api, design }, four())
+    await openPageMenu()
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'addColumn' }))
+    const name = await screen.findByLabelText('Name')
+    fireEvent.change(name, { target: { value: 'Blocked' } })
+    const add = screen.getByRole('button', { name: 'Add option' })
+    fireEvent.click(add)
+    await waitFor(() => expect(api.createOption).toHaveBeenCalledTimes(1))
+    // Still out: the dialog is open, its button pending, a second click lost.
+    expect(add).toBeDisabled()
+    fireEvent.click(add)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(api.createOption).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('Name')).toBeInTheDocument()
+    refuse(new Error('name taken'))
+    await waitFor(() => expect(error).toHaveBeenCalledWith('name taken'))
+    await waitFor(() => expect(add).not.toBeDisabled())
+    expect(screen.getByLabelText('Name')).toHaveValue('Blocked')
+    error.mockRestore()
+  })
+
   it('keeps a later move where it was dropped when an earlier one is refused, and puts the refused one back', async () => {
     const error = vi.spyOn(toast, 'error').mockImplementation(() => 'toast')
     const initial = four()

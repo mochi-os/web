@@ -3,7 +3,7 @@
 
 import { useEffect } from 'react'
 
-import { isInShell, shellOrigin } from '../lib/shell-bridge'
+import { isInShell, shellChrome } from '../lib/shell-bridge'
 
 // The shell releases the overlay on its own a while after the last assertion,
 // so a panel that stays open keeps re-asserting it. A frame that crashes or
@@ -15,7 +15,7 @@ let shellOverlayHeartbeat: number | null = null
 
 function setShellOverlay(open: boolean) {
   if (typeof window === 'undefined' || !isInShell()) return
-  window.parent.postMessage({ type: 'overlay', open }, shellOrigin())
+  shellChrome({ type: 'overlay', open })
 }
 
 export function useShellOverlay(open = true) {

@@ -20,6 +20,12 @@ type DomainRouteInfo = {
   entity: string
   fingerprint: string
   class: string
+  /**
+   * The path the route matched, as the page's mochi:domain meta carries it
+   * outside the shell: '/' for a whole-domain route, '/shop' beside it on
+   * the same host. Absent from an older core, and the page then takes '/'.
+   */
+  path?: string
 }
 
 export type ColorTheme = {
@@ -126,6 +132,12 @@ type ShellInitData = {
    * from an older shell, and requests then go to the frame's window.
    */
   port?: boolean
+  /**
+   * Whether the shell takes what moves its chrome (the top URL, the title,
+   * the menu) on the page's own channel (shellChrome). Absent from an older
+   * shell, which takes it through the frame's window only.
+   */
+  chrome?: boolean
   sidebarOpen?: boolean
   domain?: DomainRouteInfo | null
   locale?: LocalePreferences | null
@@ -246,6 +258,24 @@ export function shellRequest(message: Record<string, unknown>): void {
   window.parent.postMessage(message, shellOrigin())
 }
 
+/**
+ * Send what moves the shell's chrome: the top URL, the title, the menu, the
+ * leave prompt, the theme and language. On the page's own channel once the
+ * shell's init says it takes them there, so no page the frame holds later
+ * can send them in this page's name; before that, and to an older shell,
+ * through the window, as they always went.
+ */
+export function shellChrome(message: Record<string, unknown>): void {
+  const send = (
+    window as unknown as { __mochi_send?: (message: unknown) => void }
+  ).__mochi_send
+  if (shellInitData?.chrome === true && typeof send === 'function') {
+    send(message)
+    return
+  }
+  window.parent.postMessage(message, shellOrigin())
+}
+
 /** Initialize the shell bridge. Sends 'ready' and waits for 'init' from shell. */
 export function initShellBridge(): Promise<ShellInitData> {
   if (shellInitPromise) return shellInitPromise
@@ -334,15 +364,18 @@ let backOtherwise: (() => void) | null = null
  * past the page it first loaded, so the site cannot walk the user off it;
  * there it answers 'navigate-back-refused', and `otherwise` runs, the page's
  * own way out (its app's home, say). A shell that predates the answer stays
- * silent, and nothing happens, as before.
+ * silent, and nothing happens, as before. Outside the shell the tab decides:
+ * back where it holds a page before this one, else `otherwise`, since a tab
+ * opened straight on a link has nowhere to go back to.
  */
 export function shellNavigateBack(otherwise?: () => void): void {
   if (!isInShell()) {
-    window.history.back()
+    if (window.history.length > 1 || !otherwise) window.history.back()
+    else otherwise()
     return
   }
   backOtherwise = otherwise ?? null
-  window.parent.postMessage({ type: 'navigate-back' }, shellOrigin())
+  shellChrome({ type: 'navigate-back' })
 }
 
 /**
@@ -352,13 +385,13 @@ export function shellNavigateBack(otherwise?: () => void): void {
  */
 export function shellSetUnsaved(unsaved: boolean): void {
   if (!isInShell()) return
-  window.parent.postMessage({ type: 'unsaved', value: unsaved }, shellOrigin())
+  shellChrome({ type: 'unsaved', value: unsaved })
 }
 
 /** Answer the shell's 'leave-request': leave, or stay on the page. */
 export function shellAnswerLeave(proceed: boolean): void {
   if (!isInShell()) return
-  window.parent.postMessage({ type: 'leave-answer', proceed }, shellOrigin())
+  shellChrome({ type: 'leave-answer', proceed })
 }
 
 /** Send a cross-app navigation event to the shell */
@@ -367,7 +400,7 @@ export function shellNavigateExternal(url: string): void {
     window.location.href = url
     return
   }
-  window.parent.postMessage({ type: 'navigate-external', url }, shellOrigin())
+  shellChrome({ type: 'navigate-external', url })
 }
 
 /**
@@ -389,21 +422,21 @@ export function shellNavigateTop(url: string): void {
     window.location.href = url
     return
   }
-  window.parent.postMessage({ type: 'navigate-top', url }, shellOrigin())
+  shellChrome({ type: 'navigate-top', url })
 }
 
 /** Update the document title (syncs to shell) */
 export function shellSetTitle(title: string): void {
   document.title = title
   if (isInShell()) {
-    window.parent.postMessage({ type: 'title', title }, shellOrigin())
+    shellChrome({ type: 'title', title })
   }
 }
 
 /** Notify the shell of sidebar state changes */
 export function shellSetSidebarState(open: boolean): void {
   if (isInShell()) {
-    window.parent.postMessage({ type: 'sidebar-state', open }, shellOrigin())
+    shellChrome({ type: 'sidebar-state', open })
   }
 }
 
@@ -412,10 +445,7 @@ export function shellSetSidebarState(open: boolean): void {
  * persisted collapse state. */
 export function shellSetSidebarPresent(present: boolean): void {
   if (isInShell()) {
-    window.parent.postMessage(
-      { type: 'sidebar-present', present },
-      shellOrigin()
-    )
+    shellChrome({ type: 'sidebar-present', present })
   }
 }
 
@@ -425,14 +455,14 @@ export function shellSetSidebarPresent(present: boolean): void {
  * menu hidden. Prefer the `useShellImmersive` hook. */
 export function shellSetImmersive(on: boolean): void {
   if (isInShell()) {
-    window.parent.postMessage({ type: 'immersive', on }, shellOrigin())
+    shellChrome({ type: 'immersive', on })
   }
 }
 
 /** Broadcast locale preference changes to the shell (which forwards to all iframes) */
 export function shellSetLocale(locale: LocalePreferences): void {
   if (isInShell()) {
-    window.parent.postMessage({ type: 'locale-set', locale }, shellOrigin())
+    shellChrome({ type: 'locale-set', locale })
   }
 }
 
@@ -442,7 +472,7 @@ export function shellSetLocale(locale: LocalePreferences): void {
  */
 export function shellSetLanguage(language: string): void {
   if (isInShell()) {
-    window.parent.postMessage({ type: 'language-set', language }, shellOrigin())
+    shellChrome({ type: 'language-set', language })
   }
 }
 
@@ -1006,13 +1036,6 @@ export function installShellLinkInterceptor(): void {
       const href = target.getAttribute('href')
       if (!href) return
 
-      // External links — force new tab so they don't load inside the shell iframe
-      if (href.startsWith('http://') || href.startsWith('https://')) {
-        target.setAttribute('target', '_blank')
-        target.setAttribute('rel', 'noopener noreferrer')
-        return
-      }
-
       // Resolved as the browser will follow it: //host/path, /\host/path and
       // a tab or newline inside the slashes all name another host, and a
       // relative ../other/path another app, which a test of the text misses.
@@ -1024,7 +1047,11 @@ export function installShellLinkInterceptor(): void {
       }
       // mailto:, tel: and the like are left to the browser, as before.
       if (url.protocol !== 'http:' && url.protocol !== 'https:') return
-      if (url.origin !== shellOrigin()) {
+      // A link written out whole, this server's included (in a post or a
+      // feed's item), opens a new tab rather than loading inside the frame.
+      // Its scheme in any case: the browser reads HTTPS:// as https://.
+      const absolute = /^[a-z][a-z0-9+.-]*:/i.test(href.trim())
+      if (absolute || url.origin !== shellOrigin()) {
         target.setAttribute('target', '_blank')
         target.setAttribute('rel', 'noopener noreferrer')
         return
@@ -1076,10 +1103,7 @@ export function installShellNavigationSync(): void {
     params.delete(RELOAD_PARAM)
     const query = params.toString()
     const path = location.pathname + (query ? `?${query}` : '') + location.hash
-    window.parent.postMessage(
-      { type: 'navigate', path, replace },
-      shellOrigin()
-    )
+    shellChrome({ type: 'navigate', path, replace })
   }
 
   // Mirror both push and replace locally with origReplaceState: the iframe must

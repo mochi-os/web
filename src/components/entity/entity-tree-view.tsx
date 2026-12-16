@@ -575,7 +575,6 @@ export function EntityTreeView<TObject extends EntityObject>({
     position: 'before' | 'after' | 'on' | null
     sectionId: string | null
   }>({ draggedId: null, overId: null, position: null, sectionId: null })
-  const sectionDropHandledRef = useRef(false)
 
   const clearDragState = useCallback(() => {
     dragTargetRef.current = {
@@ -603,7 +602,6 @@ export function EntityTreeView<TObject extends EntityObject>({
   )
 
   const handleDragStart = useCallback((objectId: string) => {
-    sectionDropHandledRef.current = false
     dragTargetRef.current = {
       draggedId: objectId,
       overId: null,
@@ -689,7 +687,6 @@ export function EntityTreeView<TObject extends EntityObject>({
         flipRef.current = positions
       }
 
-      sectionDropHandledRef.current = true
       moveToSection(dragged, sectionId)
 
       if (collapsedSectionSet.has(sectionId)) {
@@ -715,40 +712,14 @@ export function EntityTreeView<TObject extends EntityObject>({
     setDragOverSectionId(null)
   }, [])
 
-  const handleDragEnd = useCallback(() => {
-    if (sectionDropHandledRef.current) {
-      sectionDropHandledRef.current = false
-      return
-    }
+  // A drag that ends without a drop (Escape, or released outside the list)
+  // moves nothing: only a row's drop and a heading's act, and `dragend`
+  // clears what the drag drew.
+  const handleDragEnd = clearDragState
 
-    const {
-      draggedId: dragged,
-      overId: over,
-      position,
-      sectionId,
-    } = dragTargetRef.current
-    if (sectionId && dragged && onMoveObject) {
-      if (containerRef.current) {
-        const positions = new Map<string, DOMRect>()
-        containerRef.current
-          .querySelectorAll('[data-card-id]')
-          .forEach((el) => {
-            positions.set(
-              el.getAttribute('data-card-id')!,
-              el.getBoundingClientRect()
-            )
-          })
-        flipRef.current = positions
-      }
-      moveToSection(dragged, sectionId)
-      if (collapsedSectionSet.has(sectionId)) {
-        setCollapsedSections((previous) =>
-          previous.filter((id) => id !== sectionId)
-        )
-      }
-      clearDragState()
-      return
-    }
+  // A row released on another row, the one the drag last named.
+  const handleDrop = useCallback(() => {
+    const { draggedId: dragged, overId: over, position } = dragTargetRef.current
 
     // Read the live target from the ref, not from state — see the dragTargetRef
     // note above for why the state can be stale at drop time.
@@ -849,7 +820,6 @@ export function EntityTreeView<TObject extends EntityObject>({
     onReorder,
     onMoveObject,
     groupField,
-    moveToSection,
     isReparentAllowed,
     canReorder,
     objects,
@@ -859,8 +829,6 @@ export function EntityTreeView<TObject extends EntityObject>({
     sort,
     expanded,
     setExpandedList,
-    collapsedSectionSet,
-    setCollapsedSections,
     clearDragState,
   ])
 
@@ -873,6 +841,7 @@ export function EntityTreeView<TObject extends EntityObject>({
     onCardClick,
     handleDragStart,
     handleDragOver,
+    handleDrop,
     handleDragEnd,
     moveToSection,
     objectMap,
@@ -883,6 +852,7 @@ export function EntityTreeView<TObject extends EntityObject>({
       onCardClick,
       handleDragStart,
       handleDragOver,
+      handleDrop,
       handleDragEnd,
       moveToSection,
       objectMap,
@@ -905,6 +875,7 @@ export function EntityTreeView<TObject extends EntityObject>({
       latest.current.handleDragOver(objectId, position),
     []
   )
+  const rowDrop = useCallback(() => latest.current.handleDrop(), [])
   const rowDragEnd = useCallback(() => latest.current.handleDragEnd(), [])
   const rowMove = useCallback(
     (objectId: string, sectionId: string) =>
@@ -998,6 +969,7 @@ export function EntityTreeView<TObject extends EntityObject>({
           onClick={preview ? ignore : rowClick}
           onDragStart={preview ? ignore : rowDragStart}
           onDragOver={preview ? ignore : rowDragOver}
+          onDrop={preview ? ignore : rowDrop}
           onDragEnd={preview ? ignore : rowDragEnd}
           moves={preview ? undefined : sectionMoves}
           section={

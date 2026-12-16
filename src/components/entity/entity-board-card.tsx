@@ -1,7 +1,7 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-import { useId, useRef } from 'react'
+import { useRef } from 'react'
 import { Plural, useLingui } from '@lingui/react/macro'
 import { Check, CheckSquare, MoreHorizontal } from 'lucide-react'
 import { Card } from '../ui/card'
@@ -109,7 +109,6 @@ export function EntityBoardCard<TObject extends EntityObject>({
 }: EntityBoardCardProps<TObject>) {
   const selected = !!selectedObjectId && selectedObjectId === object.id
   const { formatDay, formatNumber } = useFormat()
-  const titleId = useId()
   const { t } = useLingui()
   const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -359,31 +358,19 @@ export function EntityBoardCard<TObject extends EntityObject>({
   }
 
   return (
-    // A control in its own right: Tab stops on it, a screen reader hears its
-    // title, and Enter or Space opens it as a click does. The page's j/k
-    // keys move the focus here (data-card-focus).
+    // A plain container: a click or a drag anywhere on it acts on the item,
+    // but the control a keyboard and a screen reader meet is the title, so
+    // the menu button and the child cards sit beside a control, never in one.
     <Card
-      role='button'
-      tabIndex={0}
-      aria-labelledby={titleId}
-      data-card-focus=''
       className={cn(
         'group/card relative transition-[background-color,border-color,box-shadow,transform] duration-200',
         isNested
           ? 'bg-surface-1 p-1.5 md:p-1.5'
           : 'px-3 py-2.5 md:py-2.5 gap-2 hover:bg-surface-2 hover:shadow-md',
-        'cursor-pointer active:scale-[0.99] outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'cursor-pointer active:scale-[0.99]',
         selected && 'ring-2 ring-primary'
       )}
       style={borderColor ? { borderColor: borderColor } : undefined}
-      onKeyDown={(e) => {
-        // The card's own keys only: a nested card or the menu has its own.
-        if (e.target !== e.currentTarget) return
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          onClick?.()
-        }
-      }}
       onClick={(e) => {
         e.stopPropagation()
         if (onDoubleClick) {
@@ -426,12 +413,26 @@ export function EntityBoardCard<TObject extends EntityObject>({
     >
       {/* Header row */}
       <div className='flex items-baseline gap-1.5'>
+        {/* The card's control: Tab stops here, a screen reader hears the
+            item's title, Enter or Space opens it, and the page's j/k keys
+            move the focus here. Not a <button>: Firefox starts no drag from
+            inside one, and the title is where a card is usually grabbed. A
+            click reaches the card's own handler. */}
         <div
-          id={titleId}
+          role='button'
+          tabIndex={0}
+          data-card-focus=''
           className={cn(
-            'font-medium leading-tight text-card-foreground flex-1 min-w-0',
+            'font-medium leading-tight text-card-foreground flex-1 min-w-0 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring',
             isNested ? 'text-xs' : 'text-sm'
           )}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              e.stopPropagation()
+              onClick?.()
+            }
+          }}
         >
           {title}
         </div>

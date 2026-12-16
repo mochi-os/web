@@ -7,7 +7,7 @@
 
 import { useCallback, useMemo, type ReactNode } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { useLingui } from '@lingui/react/macro'
+import { Trans, useLingui } from '@lingui/react/macro'
 import { Activity } from 'lucide-react'
 import { ActivityTimeline } from '../activity-timeline'
 import { GeneralError } from '../../features/errors/general-error'
@@ -163,12 +163,14 @@ export function EntityActivityList({
 
   // One side of a change as a reader should see it: what the server named,
   // or the stored value formatted by its field's type. A value naming an
-  // object, a class or a person is never shown as its id.
+  // object, a class or a person is never shown as its id, and a value whose
+  // field has no type known here (a field the class no longer has) is not
+  // shown at all: its stored form may be an id or a checklist's JSON.
   const side = (
     activity: EntityActivity,
     stored: string,
     named: string | undefined
-  ): ReactNode => {
+  ): string | null => {
     if (named) return named
     const action = ACTION_ALIASES[activity.action] ?? activity.action
     if (action === 'moved') {
@@ -201,28 +203,38 @@ export function EntityActivityList({
       case 'user':
       case 'object':
         return t`Unknown`
-      default:
+      case 'text':
         return stored
+      default:
+        // An entry that names no field holds a plain name (an attached
+        // file's); one whose field is unknown here holds nothing readable.
+        return activity.field ? null : stored
     }
   }
 
-  const change = (activity: EntityActivity) => {
+  // The whole line is one message, so each language orders the label and the
+  // two values itself and writes its own arrow (← in a right-to-left one).
+  const line = (activity: EntityActivity): ReactNode => {
+    const label = describe(activity)
     const before = side(activity, activity.oldvalue, activity.display?.old)
     const after = side(activity, activity.newvalue, activity.display?.new)
-    if (before === null && after === null) return null
+    if (before === null && after === null) return label
+    const value = after ?? '—'
+    if (before === null) {
+      return (
+        <Trans>
+          {label}: <span>{value}</span>
+        </Trans>
+      )
+    }
     return (
-      <>
-        {': '}
-        {before !== null && (
-          <>
-            <span className='line-through font-normal text-muted-foreground'>
-              {before}
-            </span>
-            {' → '}
-          </>
-        )}
-        <span>{after ?? '—'}</span>
-      </>
+      <Trans>
+        {label}:{' '}
+        <span className='line-through font-normal text-muted-foreground'>
+          {before}
+        </span>{' '}
+        → <span>{value}</span>
+      </Trans>
     )
   }
 
@@ -256,10 +268,7 @@ export function EntityActivityList({
         items={activities.map((activity) => ({
           id: activity.id,
           primary: (
-            <p className='text-sm font-medium'>
-              {describe(activity)}
-              {change(activity)}
-            </p>
+            <p className='text-sm font-medium'>{line(activity)}</p>
           ),
           secondary: (
             <div className='flex items-center gap-2 text-xs text-muted-foreground'>

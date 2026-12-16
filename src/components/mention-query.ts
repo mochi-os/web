@@ -19,8 +19,11 @@ export const mentionQueryPattern = /(^|[\s])@([\p{L}\p{M}\p{N}_-]*)$/u
 export const mentionDisplayTokenPattern =
   /@\[((?:\\[\\\]]|\\(?![\\\]])|[^\\\]])+)\]/g
 
-/** The most ids a post or comment sends as its mentions. */
-const mentionMaximum = 50
+/**
+ * The most ids a post or comment sends as its mentions: the most the server
+ * keeps. An app merging an edit's picks with a comment's kept ids cuts at it.
+ */
+export const mentionMaximum = 50
 
 /** The name a token carries, its escapes undone. */
 function mentionName(written: string): string {
