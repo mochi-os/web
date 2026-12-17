@@ -353,6 +353,10 @@ function SidebarMenuLink({
   pathname: string
 }) {
   const { setOpenMobile } = useSidebar()
+  const followed = () => {
+    item.onSelect?.()
+    setOpenMobile(false)
+  }
   if (item.external) {
     // Use explicit isActive prop if provided, otherwise check pathname
     const isActive = item.isActive ?? checkIsActive(pathname, item)
@@ -364,7 +368,7 @@ function SidebarMenuLink({
           tooltip={navLinkTooltip(item)}
           className={item.className}
         >
-          <a href={item.url as string} onClick={() => setOpenMobile(false)}>
+          <a href={item.url as string} onClick={followed}>
             <ItemIcon icon={item.icon} aggregate={item.aggregate} />
             <span className='min-w-0 flex-1 truncate group-data-[collapsible=icon]:hidden'>
               <NavTitle title={item.title} meta={item.meta} />
@@ -386,11 +390,7 @@ function SidebarMenuLink({
         tooltip={navLinkTooltip(item)}
         className={item.className}
       >
-        <Link
-          preload={false}
-          to={item.url}
-          onClick={() => setOpenMobile(false)}
-        >
+        <Link preload={false} to={item.url} onClick={followed}>
           <ItemIcon icon={item.icon} aggregate={item.aggregate} />
           <span className='min-w-0 flex-1 truncate group-data-[collapsible=icon]:hidden'>
             <NavTitle title={item.title} meta={item.meta} />

@@ -42,6 +42,39 @@ export function logoutRedirectTarget(
   return loginUrl
 }
 
+// The login page keeps the Mastodon server or Bluesky handle a network
+// sign-in last began with in this origin's storage, under keys beginning
+// this, so the next sign-in need not ask for it again. A deliberate sign-out
+// forgets them, so they name nothing of the account to whoever signs in next.
+const NETWORK_SIGN_IN_PREFIX = 'mochi:login:'
+
+// The login page also holds, for the tab, the network of a sign-in whose
+// account the login under way should add, to say if it did not. A sign-out
+// follows a login that spent it, so one still held is stale, and would be
+// named to whoever signs in next in the tab.
+const NETWORK_SIGN_IN_HELD = 'mochi:network'
+
+// Forget what network sign-ins began with, and the one the tab held. Storage
+// may be refused, as it is in a sandboxed frame; there is then nothing of
+// this origin's to forget.
+function forgetNetworkSignIns(): void {
+  try {
+    const keys: string[] = []
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index)
+      if (key?.startsWith(NETWORK_SIGN_IN_PREFIX)) keys.push(key)
+    }
+    for (const key of keys) localStorage.removeItem(key)
+  } catch {
+    // Refused: nothing kept.
+  }
+  try {
+    sessionStorage.removeItem(NETWORK_SIGN_IN_HELD)
+  } catch {
+    // Refused: nothing held.
+  }
+}
+
 class AuthManager {
   private static instance: AuthManager
   private isLoggingOut = false
@@ -81,8 +114,12 @@ class AuthManager {
       }
     }
 
-    // 3. Clear local state
+    // 3. Clear local state. A forced logout (session expired) is no sign-out
+    // by the user, who signs in again as before.
     useAuthStore.getState().clearAuth()
+    if (!reason) {
+      forgetNetworkSignIns()
+    }
 
     // 4. Redirect (full reload clears in-memory state)
     const redirectTarget = logoutRedirectTarget(reason, redirectUrl)
