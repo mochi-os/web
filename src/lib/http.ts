@@ -59,6 +59,13 @@ export interface HttpRequestConfig<TBody = unknown> {
    * been lost, so sending it again must find the work done, not do it twice.
    */
   answer?: number
+  /**
+   * The most bytes of the answer read whole, as text or an ArrayBuffer,
+   * before the request fails as too large (ERR_RESPONSE_TOO_LARGE); absent
+   * means answerMaximum. A Blob answer is not held to it: the browser keeps
+   * a large one on disk, not in the page's memory.
+   */
+  maximum?: number
   signal?: AbortSignal
   responseType?: HttpResponseType
   /** Sends cookies to other origins too. Same-origin requests always send them. */
@@ -86,6 +93,7 @@ export type HttpErrorCode =
   | 'ERR_NETWORK'
   | 'ECONNABORTED'
   | 'ERR_CANCELED'
+  | 'ERR_RESPONSE_TOO_LARGE'
 
 // Responses and errors keep the config without the session token or the
 // body: errors are logged and passed around, a body can hold a passphrase or
@@ -165,6 +173,7 @@ const messages = {
   timeout: (milliseconds: number) => `timeout of ${milliseconds}ms exceeded`,
   canceled: 'canceled',
   aborted: 'Request aborted',
+  large: (maximum: number) => `response larger than ${maximum} bytes`,
 }
 /* eslint-enable lingui/no-unlocalized-strings */
 
@@ -182,6 +191,56 @@ export const httpErrors = {
     ),
   canceled: (config: HttpRequestConfig) =>
     new HttpError(messages.canceled, 'ERR_CANCELED', config),
+  large: (config: HttpRequestConfig, maximum: number) =>
+    new HttpError(messages.large(maximum), 'ERR_RESPONSE_TOO_LARGE', config),
+}
+
+/**
+ * The most bytes of an answer read whole into the page's memory when the
+ * request names no maximum of its own: a JSON answer can carry what a peer
+ * relayed, and the page holds all of it at once.
+ */
+export const answerMaximum = 64 * 1024 * 1024
+
+/** The most of a failure's body read: the server's account of a refusal is short. */
+const refusalMaximum = 1024 * 1024
+
+/** The most bytes of [config]'s answer read whole, a failure's or a success's. */
+function readable(config: HttpRequestConfig, failed: boolean): number {
+  const maximum = config.maximum ?? answerMaximum
+  return failed ? Math.min(maximum, refusalMaximum) : maximum
+}
+
+/**
+ * [response]'s body, read no further than one chunk past [maximum] bytes: a
+ * longer one fails as too large, the rest of it never read.
+ */
+async function bounded(
+  response: Response,
+  maximum: number,
+  config: HttpRequestConfig
+): Promise<Uint8Array<ArrayBuffer>> {
+  if (!response.body) return new Uint8Array(await response.arrayBuffer())
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let length = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    length += value.byteLength
+    if (length > maximum) {
+      await reader.cancel().catch(() => {})
+      throw httpErrors.large(config, maximum)
+    }
+    chunks.push(value)
+  }
+  const whole = new Uint8Array(length)
+  let at = 0
+  for (const chunk of chunks) {
+    whole.set(chunk, at)
+    at += chunk.byteLength
+  }
+  return whole
 }
 
 // ---------------------------------------------------------------------------
@@ -493,14 +552,15 @@ async function sendFetch(
   try {
     const response = await fetch(url, init)
     // A failure's body is the server's account of it, read as text whatever
-    // type was asked for (settle).
+    // type was asked for (settle). Only a Blob is read without a bound.
+    const read = () => bounded(response, readable(config, !response.ok), config)
     const body = !response.ok
-      ? await response.text()
+      ? new TextDecoder().decode(await read())
       : config.responseType === 'blob'
         ? await response.blob()
         : config.responseType === 'arraybuffer'
-          ? await response.arrayBuffer()
-          : await response.text()
+          ? (await read()).buffer
+          : new TextDecoder().decode(await read())
     return settle(
       config,
       response.status,
@@ -582,6 +642,17 @@ function sendXhr(config: HttpRequestConfig): Promise<HttpResponse> {
       : undefined
     if (download) xhr.addEventListener('progress', download.report)
     if (upload) xhr.upload?.addEventListener('progress', upload.report)
+    // An answer read whole stops once past its maximum; a Blob the browser
+    // keeps on disk is not held to it.
+    if (config.responseType !== 'blob') {
+      xhr.addEventListener('progress', (event: ProgressEvent) => {
+        const failed = xhr.status < 200 || xhr.status >= 300
+        const maximum = readable(config, failed)
+        if (event.loaded <= maximum) return
+        finish(() => reject(httpErrors.large(config, maximum)))
+        xhr.abort()
+      })
+    }
 
     let finished = false
     const cancel = () => {

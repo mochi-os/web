@@ -182,6 +182,55 @@ describe('the response', () => {
   })
 })
 
+// An answer read whole is held in the page's memory at once, and a JSON
+// answer can carry what a peer relayed: it is read no further than its
+// maximum. A Blob the browser keeps on disk is not held to it.
+describe('a large answer', () => {
+  const large = { code: 'ERR_RESPONSE_TOO_LARGE' }
+
+  it('is read no further than its maximum', async () => {
+    fakeNetwork(() => ({ body: 'x'.repeat(20) }))
+    const client = createHttpClient()
+    await expect(client.get('/x', { maximum: 8 })).rejects.toMatchObject(large)
+    expect((await client.get('/x', { maximum: 20 })).data).toBe('x'.repeat(20))
+  })
+
+  it('as bytes is read no further than its maximum', async () => {
+    fakeNetwork(() => ({ body: 'bytes' }))
+    const client = createHttpClient()
+    await expect(
+      client.get('/x', { maximum: 4, responseType: 'arraybuffer' })
+    ).rejects.toMatchObject(large)
+    const kept = await client.get('/x', { maximum: 5, responseType: 'arraybuffer' })
+    expect((kept.data as ArrayBuffer).byteLength).toBe(5)
+  })
+
+  it('as a Blob is not held to it', async () => {
+    fakeNetwork(() => ({ body: 'bytes' }))
+    const kept = await createHttpClient().get('/x', { maximum: 2, responseType: 'blob' })
+    expect((kept.data as Blob).size).toBe(5)
+  })
+
+  it("of a failure is read no further than a megabyte, whatever the request's maximum", async () => {
+    fakeNetwork((request) => ({
+      status: 500,
+      body: request.url === '/long' ? 'x'.repeat(1024 * 1024 + 1) : 'short',
+    }))
+    const client = createHttpClient()
+    await expect(client.get('/long')).rejects.toMatchObject(large)
+    await expect(client.get('/short')).rejects.toMatchObject({ response: { status: 500 } })
+  })
+
+  it('by XMLHttpRequest stops once past its maximum', async () => {
+    const network = fakeNetwork(() => new Promise(() => {}))
+    const result = createHttpClient().get('/x', { maximum: 8, onDownloadProgress: () => {} })
+    const xhr = network.xhrs[network.xhrs.length - 1]
+    xhr.progress('download', 8)
+    xhr.progress('download', 9)
+    await expect(result).rejects.toMatchObject(large)
+  })
+})
+
 // An upload that holds its dialog open until it settles must settle: a
 // connection lost without word would otherwise hold it for as long as the
 // system takes to give up on the socket. The limit is the upload's alone: once
