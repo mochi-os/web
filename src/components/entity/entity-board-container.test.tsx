@@ -191,6 +191,7 @@ describe('EntityBoardContainer', () => {
     const collapseLabels = {
       collapse: (name: string) => `Collapse ${name}`,
       expand: (name: string) => `Expand ${name}`,
+      menu: 'Collapse',
     }
     const objects = [
       createMockEntityObject({
@@ -220,21 +221,38 @@ describe('EntityBoardContainer', () => {
       return onToggle
     }
 
+    // A column's own menu, found from its name up to the column.
+    async function trigger(name: string) {
+      let column: HTMLElement | null = await screen.findByText(name)
+      while (column && !column.className.includes('w-72')) {
+        column = column.parentElement
+      }
+      return column?.querySelector(
+        'button[data-column-menu]'
+      ) as HTMLElement | null
+    }
+
+    async function openMenu(name: string) {
+      const button = await trigger(name)
+      expect(button).not.toBeNull()
+      fireEvent.pointerDown(
+        button as HTMLElement,
+        new MouseEvent('pointerdown', { bubbles: true, button: 0 })
+      )
+    }
+
     it('shows each column count beside its name', async () => {
       renderBoard()
       const name = await screen.findByText('To Do')
       expect(name.parentElement).toHaveTextContent('To Do2')
     })
 
-    it('offers to collapse a column and says which one', async () => {
+    it('offers to collapse a column from its own menu', async () => {
       const onToggle = renderBoard()
-      const button = await screen.findByRole('button', {
-        name: 'Collapse To Do',
-      })
-      expect(button).toHaveAttribute('aria-expanded', 'true')
       // Cards show their fallback title, the object id, in this fixture.
-      expect(screen.getByText('a')).toBeTruthy()
-      fireEvent.click(button)
+      expect(await screen.findByText('a')).toBeTruthy()
+      await openMenu('To Do')
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Collapse' }))
       expect(onToggle).toHaveBeenCalledWith('todo')
     })
 
@@ -246,15 +264,16 @@ describe('EntityBoardContainer', () => {
       expect(screen.queryByText('a')).toBeNull()
       expect(screen.queryByText('b')).toBeNull()
       // The other columns are untouched.
-      expect(screen.getByRole('button', { name: 'Collapse Done' })).toBeTruthy()
+      expect(await trigger('Done')).not.toBeNull()
       fireEvent.click(strip)
       expect(onToggle).toHaveBeenCalledWith('todo')
     })
 
     it('offers no collapse without labels to name the control', async () => {
-      renderBoard({ collapseLabels: undefined })
-      await screen.findByText('To Do')
-      expect(screen.queryByRole('button', { name: /Collapse/ })).toBeNull()
+      renderBoard({ collapseLabels: undefined, onCreateClick: vi.fn() })
+      await openMenu('To Do')
+      expect(await screen.findByRole('menuitem', { name: 'Create' })).toBeTruthy()
+      expect(screen.queryByRole('menuitem', { name: 'Collapse' })).toBeNull()
     })
 
     it('collapses swimlane columns too, narrowing them in the grid', async () => {
@@ -265,7 +284,7 @@ describe('EntityBoardContainer', () => {
       const strip = await screen.findByRole('button', { name: 'Expand To Do' })
       expect(strip).toHaveTextContent('To Do2')
       expect(screen.queryByText('a')).toBeNull()
-      expect(screen.getByRole('button', { name: 'Collapse Done' })).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Expand Done' })).toBeNull()
 
       const grid = strip.closest<HTMLElement>('.grid')
       expect(grid?.style.gridTemplateColumns).toBe(
@@ -649,6 +668,7 @@ describe('EntityBoardContainer', () => {
     const collapseLabels = {
       collapse: (name: string) => `Collapse ${name}`,
       expand: (name: string) => `Expand ${name}`,
+      menu: 'Collapse',
     }
     const objects = [
       createMockEntityObject({

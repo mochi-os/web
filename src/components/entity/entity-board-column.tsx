@@ -125,10 +125,12 @@ export interface EntityBoardColumnProps<TObject extends EntityObject> {
   moves?: { id: string; name: string }[]
 }
 
-/** Accessible names for the collapse control, from each app's own catalog. */
+/** The collapse control's words, from each app's own catalog. */
 export interface EntityBoardCollapseLabels {
   collapse: (columnName: string) => string
   expand: (columnName: string) => string
+  /** The item in a column's own menu, which needs no column name. */
+  menu: string
 }
 
 export function EntityBoardColumn<TObject extends EntityObject>({
@@ -684,7 +686,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
     >
       {/* Column header */}
       <div
-        className='group/column flex items-center justify-between px-3 py-2 border-b cursor-pointer bg-primary/10 text-primary'
+        className='flex items-center justify-between px-3 py-2 border-b cursor-pointer bg-primary/10 text-primary'
         onDoubleClick={
           preview
             ? undefined
@@ -719,28 +721,10 @@ export function EntityBoardColumn<TObject extends EntityObject>({
           </TooltipProvider>
         </div>
         <div className='flex items-center gap-1'>
-          {canCollapse && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type='button'
-                  data-column-menu
-                  onClick={onToggleCollapsed}
-                  aria-expanded
-                  aria-label={collapseLabels.collapse(name)}
-                  // Shown on hover, and always on touch screens and keyboard
-                  // focus, where there is no hover to reveal it.
-                  className='rounded p-1 opacity-0 transition-[opacity,background-color] group-hover/column:opacity-100 hover:bg-hover focus-visible:opacity-100 active:bg-interactive-active [@media(hover:none)]:opacity-100'
-                >
-                  <ArrowLeftToLine className='size-4 text-muted-foreground rtl:-scale-x-100' />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>{collapseLabels.collapse(name)}</TooltipContent>
-            </Tooltip>
-          )}
           {!isReordering &&
             (preview ||
               onCreateClick ||
+              canCollapse ||
               onRenameColumn ||
               (unused && onDeleteColumn)) && (
               <DropdownMenu>
@@ -761,6 +745,12 @@ export function EntityBoardColumn<TObject extends EntityObject>({
                     >
                       <Plus className='size-4 me-2' />
                       <Trans>Create</Trans>
+                    </DropdownMenuItem>
+                  )}
+                  {canCollapse && (
+                    <DropdownMenuItem onClick={onToggleCollapsed}>
+                      <ArrowLeftToLine className='size-4 me-2 rtl:-scale-x-100' />
+                      {collapseLabels.menu}
                     </DropdownMenuItem>
                   )}
                   {(onRenameColumn || preview) && (
