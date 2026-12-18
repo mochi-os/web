@@ -657,6 +657,41 @@ describe('authenticatedUrl', () => {
   })
 })
 
+// A copy can carry, beside its plain text, formats a page of this browser
+// reads back on paste: they ride on the copy event the page's own copy fires.
+describe('clipboard write with further formats', () => {
+  it('sets the plain text and each format on the copy event', async () => {
+    Object.defineProperty(window, 'parent', {
+      configurable: true,
+      get: () => window,
+    })
+    const set: Record<string, string> = {}
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: () => {
+        const event = new Event('copy', { cancelable: true })
+        Object.defineProperty(event, 'clipboardData', {
+          value: { setData: (type: string, value: string) => (set[type] = value) },
+        })
+        document.dispatchEvent(event)
+        return event.defaultPrevented
+      },
+    })
+    const { shellClipboardWrite } = await import('./shell-bridge')
+    expect(
+      await shellClipboardWrite('a star', { 'application/x-test': '\\*a\\* star' })
+    ).toBe(true)
+    expect(set).toEqual({
+      'text/plain': 'a star',
+      'application/x-test': '\\*a\\* star',
+    })
+    // A later copy with none sets nothing of its own.
+    for (const key of Object.keys(set)) delete set[key]
+    document.execCommand('copy')
+    expect(set).toEqual({})
+  })
+})
+
 // The shell answers these only when it is not mid-navigation and new enough
 // to carry the handler. Without a deadline the caller's pending state never
 // clears: a copy button that spins for good, a step-up dialog that never

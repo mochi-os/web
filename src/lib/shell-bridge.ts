@@ -506,9 +506,25 @@ let clipboardIdCounter = 0
 const clipboardCallbacks = new Map<number, (ok: boolean) => void>()
 const SHELL_CLIPBOARD_TIMEOUT_MS = 5_000
 
-function fallbackExecCommandCopy(text: string): boolean {
+function fallbackExecCommandCopy(
+  text: string,
+  formats?: Record<string, string>
+): boolean {
   if (typeof document === 'undefined' || !document.body) return false
   if (typeof document.execCommand !== 'function') return false
+
+  // Further formats ride on the copy event: the text as plain text, and each
+  // under its own type, which a page of this browser reads back on paste.
+  const carry = (event: Event) => {
+    const data = (event as ClipboardEvent).clipboardData
+    if (!data || !formats) return
+    data.setData('text/plain', text)
+    for (const [type, value] of Object.entries(formats)) {
+      data.setData(type, value)
+    }
+    event.preventDefault()
+  }
+  if (formats) document.addEventListener('copy', carry, true)
 
   const textArea = document.createElement('textarea')
   const activeElement =
@@ -551,6 +567,7 @@ function fallbackExecCommandCopy(text: string): boolean {
   } catch {
     return false
   } finally {
+    if (formats) document.removeEventListener('copy', carry, true)
     textArea.remove()
 
     if (selection) {
@@ -564,9 +581,16 @@ function fallbackExecCommandCopy(text: string): boolean {
   }
 }
 
-export function shellClipboardWrite(text: string): Promise<boolean> {
-  // Outside shell, use native API directly
+export function shellClipboardWrite(
+  text: string,
+  formats?: Record<string, string>
+): Promise<boolean> {
+  // Outside shell, use native API directly; further formats ride only on a
+  // copy event, so those try that first.
   if (!isInShell()) {
+    if (formats && fallbackExecCommandCopy(text, formats)) {
+      return Promise.resolve(true)
+    }
     if (navigator.clipboard && navigator.clipboard.writeText) {
       return navigator.clipboard.writeText(text).then(
         () => true,
@@ -579,7 +603,7 @@ export function shellClipboardWrite(text: string): Promise<boolean> {
   // In the shell the Clipboard API is blocked, and a postMessage round trip
   // loses the click's transient activation, which Chromium 122+ rejects.
   // execCommand('copy') is not origin-gated and runs inside the click handler.
-  if (fallbackExecCommandCopy(text)) return Promise.resolve(true)
+  if (fallbackExecCommandCopy(text, formats)) return Promise.resolve(true)
 
   // execCommand failed (rare — usually means no document.body or a browser
   // that disabled it). Fall back to the parent proxy as a best effort.

@@ -62,6 +62,29 @@ describe('parseInline', () => {
     expect(parseInline('x*y z*')).toEqual([text('x*y z*')])
   })
 
+  it('counts letters and decimal digits as a word, as the server does', () => {
+    // A superscript or numeral is no word character, so a marker after one
+    // opens, as chat's plain text for notifications reads it.
+    expect(parseInline('x²*y*')).toEqual([
+      text('x²'),
+      { type: 'emphasis', children: [text('y')] },
+    ])
+    expect(parseInline('Ⅻ_a_')).toEqual([
+      text('Ⅻ'),
+      { type: 'emphasis', children: [text('a')] },
+    ])
+    expect(parseInline('٣_a_')).toEqual([text('٣_a_')])
+  })
+
+  it('reads a letter outside the Basic Multilingual Plane as a word character', () => {
+    expect(parseInline('𝗵𝗲𝗹𝗹𝗼_world_')).toEqual([text('𝗵𝗲𝗹𝗹𝗼_world_')])
+    expect(parseInline('_a_𝗵')).toEqual([text('_a_𝗵')])
+    expect(parseInline('𝗵 _a_')).toEqual([
+      text('𝗵 '),
+      { type: 'emphasis', children: [text('a')] },
+    ])
+  })
+
   it('lets bold and strikethrough cover part of a word', () => {
     expect(parseInline('un**believ**able')).toEqual([
       text('un'),
@@ -184,6 +207,21 @@ describe('parseFormattedText', () => {
         ],
       },
       { type: 'paragraph', children: [text('after')] },
+    ])
+  })
+
+  // A line separator is text within a line, as the server reads it: the
+  // rest of the line after one is neither lost from a quote nor keeps an
+  // item from being one.
+  it('keeps a line separator within a quote or list item', () => {
+    expect(parseFormattedText('> vis\u2028hidden')).toEqual([
+      {
+        type: 'quote',
+        children: [{ type: 'paragraph', children: [text('vis\u2028hidden')] }],
+      },
+    ])
+    expect(parseFormattedText('- a\u2029b')).toEqual([
+      { type: 'list', ordered: false, start: 1, items: [[text('a\u2029b')]] },
     ])
   })
 
