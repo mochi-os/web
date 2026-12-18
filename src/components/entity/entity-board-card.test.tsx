@@ -237,6 +237,35 @@ describe('EntityBoardCard', () => {
     expect(onClick).toHaveBeenCalledTimes(2)
   })
 
+  it('shows how many sub-items it holds beside its menu, and nothing for none', () => {
+    const parent = createMockEntityObject({ id: 'p', values: { title: 'Ticket' } })
+    const kids = ['a', 'b'].map((id) =>
+      createMockEntityObject({ id, parent: 'p', values: { title: `Task ${id}` } })
+    )
+    const card = (children: typeof kids) => (
+      <EntityBoardCard
+        object={parent}
+        fields={[
+          createMockEntityField({ id: 'title', name: 'Title', card: 1 }),
+        ]}
+        options={{}}
+        fallbackTitle={() => 'Ticket'}
+        children={children}
+        childrenByParent={{ p: children }}
+        moves={[{ id: 'done', name: 'Done' }]}
+        onMove={vi.fn()}
+      />
+    )
+    const { rerender } = render(card(kids))
+    const menu = screen.getByRole('button', { name: 'More actions' })
+    expect(menu.parentElement?.textContent).toBe('2')
+    rerender(card([]))
+    expect(
+      screen.getByRole('button', { name: 'More actions' }).parentElement
+        ?.textContent
+    ).toBe('')
+  })
+
   // A button's descendants are presentational to a screen reader, so a card
   // that was itself the button hid its menu and its child cards inside it.
   it('holds no control inside another', () => {

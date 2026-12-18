@@ -306,7 +306,8 @@ export function EntityBoardCard<TObject extends EntityObject>({
       return true
     })
 
-  const hasChildren = childObjects && childObjects.length > 0
+  const hasChildren = !!childObjects && childObjects.length > 0
+  const hasMenu = !!onMove && !!moves && moves.length > 0
   const atDepthCap = depth >= MAX_NESTING_DEPTH
 
   // Render a single nested child wrapped in its drag-target div
@@ -434,7 +435,7 @@ export function EntityBoardCard<TObject extends EntityObject>({
       }
     >
       {/* Header row */}
-      <div className='flex items-baseline gap-1.5'>
+      <div className='flex items-start gap-1.5'>
         {/* The card's control: Tab stops here, a screen reader hears the
             item's title, Enter or Space opens it, and the page's j/k keys
             move the focus here. Not a <button>: Firefox starts no drag from
@@ -458,34 +459,50 @@ export function EntityBoardCard<TObject extends EntityObject>({
         >
           {title}
         </div>
-        {onMove && moves && moves.length > 0 && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type='button'
-                aria-label={t`More actions`}
-                onClick={(e) => e.stopPropagation()}
-                onDoubleClick={(e) => e.stopPropagation()}
-                className='-my-1 shrink-0 self-start rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/card:opacity-100 group-focus-within/card:opacity-100 [@media(hover:none)]:opacity-100'
-              >
-                <MoreHorizontal className='size-3.5' />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align='end'
-              onClick={(e) => e.stopPropagation()}
-            >
-              <DropdownMenuLabel>{t`Move to`}</DropdownMenuLabel>
-              {moves.map((column) => (
-                <DropdownMenuItem
-                  key={column.id || '__none__'}
-                  onSelect={() => onMove(column.id)}
+        {(hasChildren || hasMenu) && (
+          // One line of the title's own text tall, so the count and the menu
+          // centre on the title's first line however many lines it wraps to.
+          <div
+            className={cn(
+              'flex h-[1lh] shrink-0 items-center gap-1 leading-tight',
+              isNested ? 'text-xs' : 'text-sm'
+            )}
+          >
+            {hasChildren && (
+              <span className='tabular-nums text-card-foreground'>
+                {formatNumber(childObjects.length)}
+              </span>
+            )}
+            {hasMenu && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type='button'
+                    aria-label={t`More actions`}
+                    onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    className='shrink-0 rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/card:opacity-100 group-focus-within/card:opacity-100 [@media(hover:none)]:opacity-100'
+                  >
+                    <MoreHorizontal className='size-3.5' />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align='end'
+                  onClick={(e) => e.stopPropagation()}
                 >
-                  {column.name}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                  <DropdownMenuLabel>{t`Move to`}</DropdownMenuLabel>
+                  {moves.map((column) => (
+                    <DropdownMenuItem
+                      key={column.id || '__none__'}
+                      onSelect={() => onMove(column.id)}
+                    >
+                      {column.name}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
         )}
       </div>
 

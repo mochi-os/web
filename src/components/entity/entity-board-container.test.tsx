@@ -241,10 +241,11 @@ describe('EntityBoardContainer', () => {
       )
     }
 
-    it('shows each column count beside its name', async () => {
+    it('shows each column count in its header, apart from its name', async () => {
       renderBoard()
       const name = await screen.findByText('To Do')
-      expect(name.parentElement).toHaveTextContent('To Do2')
+      expect(name.parentElement?.textContent).toBe('To Do')
+      expect(name.parentElement?.parentElement?.textContent).toBe('To Do2')
     })
 
     it('offers to collapse a column from its own menu', async () => {
