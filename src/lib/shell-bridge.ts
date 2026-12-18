@@ -139,6 +139,11 @@ type ShellInitData = {
    */
   chrome?: boolean
   sidebarOpen?: boolean
+  /**
+   * The width the user dragged the sidebar to, in CSS pixels, shared by every
+   * app. Null when they never have, absent from an older shell.
+   */
+  sidebarWidth?: number | null
   domain?: DomainRouteInfo | null
   locale?: LocalePreferences | null
   /**
@@ -440,6 +445,14 @@ export function shellSetSidebarState(open: boolean): void {
   }
 }
 
+/** Tell the shell the width the user dragged the sidebar to, or null to go
+ * back to the default. The shell keeps it for every app. */
+export function shellSetSidebarWidth(width: number | null): void {
+  if (isInShell()) {
+    window.parent.postMessage({ type: 'sidebar-width', width }, shellOrigin())
+  }
+}
+
 /** Notify the shell whether the current app has a sidebar at all.
  * When false, the shell menu should render horizontally regardless of the
  * persisted collapse state. */
@@ -513,16 +526,21 @@ function fallbackExecCommandCopy(text: string): boolean {
   textArea.style.position = 'fixed'
   textArea.style.left = '-999999px'
   textArea.style.top = '-999999px'
-  // Append inside the open modal dialog rather than document.body: a Radix
-  // Dialog traps focus in its content scope, and a textarea outside it loses
-  // focus, so execCommand('copy') returns true having copied nothing.
-  const dialog =
+  // Append inside the open modal dialog or menu rather than document.body: a
+  // Radix Dialog traps focus in its content scope, and so does a DropdownMenu
+  // or ContextMenu while open - and a menu item's onSelect runs before the menu
+  // closes. A textarea outside the trap loses focus, so execCommand('copy')
+  // returns true having copied nothing. The nearest scope to the focused
+  // element wins, so a menu opened inside a dialog takes the textarea itself.
+  const trap =
     (activeElement &&
-      activeElement.closest('[role="dialog"], [role="alertdialog"]')) ||
+      activeElement.closest(
+        '[role="dialog"], [role="alertdialog"], [role="menu"]'
+      )) ||
     document.querySelector(
-      '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+      '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"]'
     )
-  const container = dialog || document.body
+  const container = trap || document.body
   container.appendChild(textArea)
 
   textArea.focus()
