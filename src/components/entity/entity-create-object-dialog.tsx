@@ -37,6 +37,7 @@ import { useImageObjectUrls } from '../../hooks/use-image-object-urls'
 import { useUploadProgress } from '../../hooks/use-upload-progress'
 import { useFormat } from '../../hooks/use-format'
 import { useAttachmentError } from '../../hooks/use-attachment-error'
+import { useShellStorage } from '../../hooks/use-shell-storage'
 import { removePendingFile } from '../../lib/attachment-utils'
 import { mergePendingFiles } from '../../lib/composer-files'
 import { moveItem } from '../../lib/reorder'
@@ -48,6 +49,10 @@ import {
   entityObjectTitle,
   type EntityTitleObject,
 } from '../../lib/entity-title'
+
+// The shell storage key of the values new items take from the last one
+// created on this device, as the calendars app keeps an event's all-day.
+const REMEMBERED = 'create:remembered'
 
 export interface EntityCreateObjectDialogProps<TObject extends EntityObject> {
   open: boolean
@@ -149,6 +154,11 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
     parent?: string
   } | null>(null)
   const { formatList } = useFormat()
+  // The values each field the design flags "remember" held on the last item
+  // created on this device, by container, then class, then field.
+  const [remembered, setRemembered, rememberedKnown] = useShellStorage<
+    Record<string, Record<string, Record<string, string>>>
+  >(REMEMBERED, {})
 
   // Whether the attempt under way has copied its attachments, so a retry
   // after a later step failed does not copy them twice.
@@ -231,15 +241,35 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
     return values
   }
 
+  // The class's fields whose value the next new item takes from the last.
+  const rememberedFields = (classId: string) =>
+    (design.fields[classId] || []).filter(
+      (f) =>
+        f.fieldtype === 'enumerated' &&
+        (f.flags || '').split(',').includes('remember')
+    )
+
   // The values a form starts with for a class: the defaults it can hold
-  // (a column's or row's value, a copy's values), then the required selects.
-  // Applied where the form opens and where the class changes, never on a
-  // design reload: the reload put them back over what the user had typed.
-  const startValues = (classId: string) => {
+  // (a column's or row's value, a copy's values), then the values the last
+  // item created here left in the fields that remember theirs, then the
+  // required selects. Applied where the form opens and where the class
+  // changes, never on a design reload: the reload put them back over what the
+  // user had typed. `memory` false leaves out the remembered values.
+  const startValues = (classId: string, memory = true) => {
     const values: Record<string, string> = {}
     for (const df of defaultFields ?? []) {
       if (usableValue(classId, df.field, df.value)) {
         values[df.field] = df.value
+      }
+    }
+    // A copy takes the copied item's values, empty ones included.
+    if (memory && !defaultClass) {
+      const kept = remembered[recordId]?.[classId] ?? {}
+      for (const f of rememberedFields(classId)) {
+        const value = kept[f.id]
+        if (!values[f.id] && value && usableValue(classId, f.id, value)) {
+          values[f.id] = value
+        }
       }
     }
     return fillRequired(classId, values)
@@ -280,6 +310,28 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
       setFieldValues(startValues(initialType))
     }
   }, [open])
+
+  // The remembered values arrived after the form opened (the shell answered
+  // late): each field that remembers its value and still holds what the form
+  // opened with takes it now. One the user has changed keeps their choice.
+  const lateRef = useRef({ startValues, rememberedFields })
+  lateRef.current = { startValues, rememberedFields }
+  useEffect(() => {
+    if (!open || !rememberedKnown || !selectedClass) return
+    const { startValues, rememberedFields } = lateRef.current
+    const opened = startValues(selectedClass, false)
+    const kept = startValues(selectedClass)
+    setFieldValues((prev) => {
+      let next = prev
+      for (const f of rememberedFields(selectedClass)) {
+        if (kept[f.id] !== opened[f.id] && prev[f.id] === opened[f.id]) {
+          next = { ...next, [f.id]: kept[f.id] }
+        }
+      }
+      return next
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rememberedKnown])
 
   // The class the form was on can no longer be created (the objects it needs
   // a parent among have loaded): it moves to the first that can, with that
@@ -432,6 +484,24 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
     onSuccess: (data) => {
       createdRef.current = null
       copiedRef.current = false
+      // What the next new item of the class starts with. A copy repeats
+      // another item, so it is no choice for the next one and leaves none.
+      const keep = rememberedFields(selectedClass)
+      if (keep.length > 0 && !defaultClass) {
+        const values = Object.fromEntries(
+          keep.map((f) => [f.id, data.fieldValues[f.id] ?? ''])
+        )
+        setRemembered((previous) => ({
+          ...previous,
+          [recordId]: {
+            ...previous[recordId],
+            [selectedClass]: {
+              ...previous[recordId]?.[selectedClass],
+              ...values,
+            },
+          },
+        }))
+      }
       // Add new object to cache immediately for instant UI update
       queryClient.setQueryData(
         ['objects', containerId],
