@@ -205,8 +205,11 @@ export const answerMaximum = 64 * 1024 * 1024
 /** The most of a failure's body read: the server's account of a refusal is short. */
 const refusalMaximum = 1024 * 1024
 
-/** The most bytes of [config]'s answer read whole, a failure's or a success's. */
-function readable(config: HttpRequestConfig, failed: boolean): number {
+/**
+ * The most bytes of [config]'s answer read whole, a failure's or a success's:
+ * by this page, or by the shell for a request it carries (shell-fetch.ts).
+ */
+export function readable(config: HttpRequestConfig, failed: boolean): number {
   const maximum = config.maximum ?? answerMaximum
   return failed ? Math.min(maximum, refusalMaximum) : maximum
 }

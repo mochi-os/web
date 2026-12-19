@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import type { HttpError } from './http'
+import { answerMaximum, type HttpError } from './http'
 import { fakeNetwork } from '../test/fake-network'
 
 // The app runs in the shell's sandboxed iframe: window.parent is the shell,
@@ -222,6 +222,32 @@ describe('requests through the shell', () => {
     expect(blob.size).toBe(1)
   })
 
+  // The shell answers a Blob, whose bytes the browser keeps, for a request
+  // that asks for one; a shell that predates it still sends bytes (above).
+  it('asks the shell for a Blob and takes the one it answers', async () => {
+    const { client } = await boot()
+    const result = client.request({ url: 'image', responseType: 'blob' })
+    const sent = new Blob([new Uint8Array(3000)], { type: 'image/png' })
+    await answer({
+      status: 200,
+      headers: [['content-type', 'image/png']],
+      body: sent,
+    })
+    const blob = (await result).data as Blob
+    expect(blob).toBeInstanceOf(Blob)
+    expect(blob.type).toBe('image/png')
+    expect(blob.size).toBe(3000)
+    expect(requests()[0].blob).toBe(true)
+  })
+
+  it('asks for no Blob where the request wants none', async () => {
+    const { client } = await boot()
+    const result = client.request({ url: 'file', responseType: 'arraybuffer' })
+    await answer({ status: 200, headers: [], body: new ArrayBuffer(1) })
+    await result
+    expect(requests()[0]).not.toHaveProperty('blob')
+  })
+
   // A refused download carries the server's reason, not a Blob no one reads.
   it("reads a failure's body as the server's reason whatever type was asked for", async () => {
     const { client } = await boot()
@@ -240,6 +266,95 @@ describe('requests through the shell', () => {
       error: 'access_denied',
       message: 'Access denied',
     })
+  })
+})
+
+// The shell reads an answer whole before this page has it, and a JSON answer
+// can carry what a peer relayed: the shell is told where a direct request
+// would stop, and what reaches this page is held to the same maximum.
+describe('a large answer through the shell', () => {
+  const large = { code: 'ERR_RESPONSE_TOO_LARGE' }
+
+  it('tells the shell where to stop reading', async () => {
+    const { client } = await boot()
+    const result = client.get('list', { maximum: 4096 })
+    await answer({ status: 200, headers: [], body: json({ data: 1 }) })
+    await result
+    // A failure's is the smaller of the request's and a megabyte.
+    expect(requests()[0].maximum).toEqual({ answer: 4096, refusal: 4096 })
+  })
+
+  it('tells it the default maximum for a request that names none', async () => {
+    const { client } = await boot()
+    const result = client.get('list')
+    await answer({ status: 200, headers: [], body: json({ data: 1 }) })
+    await result
+    expect(requests()[0].maximum).toEqual({
+      answer: answerMaximum,
+      refusal: 1024 * 1024,
+    })
+  })
+
+  // A Blob's success is held to no maximum, as on the direct path; its
+  // failure is the server's account of a refusal, held as any failure is.
+  it("tells it only a failure's maximum for a Blob", async () => {
+    const { client } = await boot()
+    const result = client.request({
+      url: 'image',
+      responseType: 'blob',
+      maximum: 2,
+    })
+    await answer({ status: 200, headers: [], body: new Uint8Array(5).buffer })
+    expect(((await result).data as Blob).size).toBe(5)
+    expect(requests()[0].maximum).toEqual({ refusal: 2 })
+  })
+
+  it("refuses a Blob's failure body past a megabyte from such a shell", async () => {
+    const { client } = await boot()
+    const result = client
+      .request({ url: 'export', responseType: 'blob' })
+      .catch((e: unknown) => e)
+    await answer({
+      status: 500,
+      headers: [],
+      body: new Uint8Array(1024 * 1024 + 1).buffer,
+    })
+    expect(await result).toMatchObject(large)
+  })
+
+  it('fails as too large where the shell stopped reading', async () => {
+    const { client } = await boot()
+    const result = client.get('list').catch((e: unknown) => e)
+    await answer({ large: answerMaximum })
+    const error = (await result) as HttpError
+    expect(error).toMatchObject(large)
+    expect(error.response).toBeUndefined()
+  })
+
+  // A shell that predates the maximum reads the whole body and sends it.
+  it('refuses an answer past its maximum from a shell that sent it whole', async () => {
+    const { client } = await boot()
+    const result = client.get('list', { maximum: 8 }).catch((e: unknown) => e)
+    await answer({ status: 200, headers: [], body: json('x'.repeat(20)) })
+    expect(await result).toMatchObject(large)
+  })
+
+  it('keeps one within its maximum from such a shell', async () => {
+    const { client } = await boot()
+    const result = client.get('list', { maximum: 8 })
+    await answer({ status: 200, headers: [], body: json('ab') })
+    expect(await result).toBe('ab')
+  })
+
+  it("refuses a failure's body past a megabyte from such a shell", async () => {
+    const { client } = await boot()
+    const result = client.get('list').catch((e: unknown) => e)
+    await answer({
+      status: 500,
+      headers: [],
+      body: new Uint8Array(1024 * 1024 + 1).buffer,
+    })
+    expect(await result).toMatchObject(large)
   })
 })
 
