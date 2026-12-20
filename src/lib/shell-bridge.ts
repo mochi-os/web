@@ -265,20 +265,70 @@ export function shellRequest(message: Record<string, unknown>): void {
 
 /**
  * Send what moves the shell's chrome: the top URL, the title, the menu, the
- * leave prompt, the theme and language. On the page's own channel once the
+ * leave prompt, the theme and language. On the page's own channel when the
  * shell's init says it takes them there, so no page the frame holds later
- * can send them in this page's name; before that, and to an older shell,
- * through the window, as they always went.
+ * can send them in this page's name; to an older shell, and from a page
+ * served with no channel, through the window, as they always went. A page
+ * with a channel holds what it sends before the init until the init says
+ * which way it goes (chromeHold).
  */
 export function shellChrome(message: Record<string, unknown>): void {
-  const send = (
-    window as unknown as { __mochi_send?: (message: unknown) => void }
-  ).__mochi_send
+  if (chromeHeld && typeof shellSend() === 'function') {
+    chromeHold(message)
+    return
+  }
+  chromeSend(message)
+}
+
+function shellSend(): ((message: unknown) => void) | undefined {
+  return (window as unknown as { __mochi_send?: (message: unknown) => void })
+    .__mochi_send
+}
+
+function chromeSend(message: Record<string, unknown>): void {
+  const send = shellSend()
   if (shellInitData?.chrome === true && typeof send === 'function') {
     send(message)
     return
   }
   window.parent.postMessage(message, shellOrigin())
+}
+
+// Chrome sent before the shell's init, which a page sends as it mounts (its
+// title), while the init is still on its way. The init says whether the
+// shell takes chrome on the page's channel, so until then it is held rather
+// than sent through the window, which a shell that takes it on the channel
+// does not hear. A step (a navigation, a leave answer) keeps its place, up to
+// the bound; what states how the chrome stands (the title, the theme,
+// immersive) keeps only its latest. Null once the init has come.
+const CHROME_STEPS = new Set([
+  'navigate',
+  'navigate-external',
+  'navigate-top',
+  'navigate-back',
+  'leave-answer',
+])
+const CHROME_HELD_MAXIMUM = 32
+let chromeHeld: Record<string, unknown>[] | null = []
+
+function chromeHold(message: Record<string, unknown>): void {
+  const held = chromeHeld
+  if (!held) return
+  if (!CHROME_STEPS.has(message.type as string)) {
+    const earlier = held.findIndex((item) => item.type === message.type)
+    if (earlier >= 0) {
+      held[earlier] = message
+      return
+    }
+  }
+  if (held.length < CHROME_HELD_MAXIMUM) held.push(message)
+}
+
+// The init has come: send what was held, the way it says.
+function chromeRelease(): void {
+  const held = chromeHeld
+  chromeHeld = null
+  for (const message of held ?? []) chromeSend(message)
 }
 
 /** Initialize the shell bridge. Sends 'ready' and waits for 'init' from shell. */
@@ -321,6 +371,8 @@ export function initShellBridge(): Promise<ShellInitData> {
       } else {
         shellInitData = data as ShellInitData
       }
+      // Before anything the page sends once it hears the init.
+      chromeRelease()
       // A no-op once settled, which is what makes the late path safe.
       resolve(shellInitData)
     }

@@ -318,6 +318,102 @@ describe('shellChrome', () => {
       delete (window as unknown as { __mochi_send?: unknown }).__mochi_send
     }
   })
+
+  // A page sends its title as it mounts, before the shell's init has come.
+  const chromeTypes = () =>
+    parentPostMessage.mock.calls
+      .map(([message]) => (message as { type: string }).type)
+      .filter((type) => type !== 'ready')
+
+  it('holds what it sends before the init, and sends it on the channel once the init says so', async () => {
+    const send = vi.fn()
+    Object.defineProperty(window, '__mochi_send', {
+      configurable: true,
+      value: send,
+    })
+    try {
+      const bridge = await import('./shell-bridge')
+      const waiting = bridge.initShellBridge()
+      bridge.shellSetTitle('Mochi')
+      bridge.shellSetImmersive(true)
+      bridge.shellNavigateExternal('/settings/')
+      bridge.shellSetTitle('Feeds')
+      bridge.shellNavigateExternal('/people/')
+      expect(send).not.toHaveBeenCalled()
+      expect(chromeTypes()).toEqual([])
+
+      dispatchFromParent({ type: 'init', token: 't', inShell: true, chrome: true })
+      await waiting
+      // The title keeps only its latest; each navigation keeps its place.
+      expect(send.mock.calls.map(([message]) => message)).toEqual([
+        { type: 'title', title: 'Feeds' },
+        { type: 'immersive', on: true },
+        { type: 'navigate-external', url: '/settings/' },
+        { type: 'navigate-external', url: '/people/' },
+      ])
+      expect(chromeTypes()).toEqual([])
+
+      bridge.shellSetTitle('Posts')
+      expect(send).toHaveBeenLastCalledWith({ type: 'title', title: 'Posts' })
+    } finally {
+      delete (window as unknown as { __mochi_send?: unknown }).__mochi_send
+    }
+  })
+
+  it('sends what it held through the window when the init does not say so', async () => {
+    const send = vi.fn()
+    Object.defineProperty(window, '__mochi_send', {
+      configurable: true,
+      value: send,
+    })
+    try {
+      const bridge = await import('./shell-bridge')
+      const waiting = bridge.initShellBridge()
+      bridge.shellSetTitle('Feeds')
+      expect(chromeTypes()).toEqual([])
+      dispatchFromParent({ type: 'init', token: 't', inShell: true })
+      await waiting
+      expect(send).not.toHaveBeenCalled()
+      expect(parentPostMessage).toHaveBeenCalledWith(
+        { type: 'title', title: 'Feeds' },
+        window.location.origin
+      )
+    } finally {
+      delete (window as unknown as { __mochi_send?: unknown }).__mochi_send
+    }
+  })
+
+  it('holds no more than its bound before the init', async () => {
+    const send = vi.fn()
+    Object.defineProperty(window, '__mochi_send', {
+      configurable: true,
+      value: send,
+    })
+    try {
+      const bridge = await import('./shell-bridge')
+      const waiting = bridge.initShellBridge()
+      for (let i = 0; i < 40; i++) bridge.shellNavigateExternal(`/feeds/${i}`)
+      dispatchFromParent({ type: 'init', token: 't', inShell: true, chrome: true })
+      await waiting
+      expect(send).toHaveBeenCalledTimes(32)
+      expect(send).toHaveBeenLastCalledWith({
+        type: 'navigate-external',
+        url: '/feeds/31',
+      })
+    } finally {
+      delete (window as unknown as { __mochi_send?: unknown }).__mochi_send
+    }
+  })
+
+  it('sends at once through the window from a page served with no channel', async () => {
+    const bridge = await import('./shell-bridge')
+    void bridge.initShellBridge()
+    bridge.shellSetTitle('Feeds')
+    expect(parentPostMessage).toHaveBeenCalledWith(
+      { type: 'title', title: 'Feeds' },
+      window.location.origin
+    )
+  })
 })
 
 // A page running as the top window, opened straight from a link: the tab
