@@ -524,6 +524,96 @@ describe('createEntityApi', () => {
         mentions: '[]',
       })
     })
+
+    // Attachment edits: files go as comment create sends them, removals as a
+    // JSON array of ids, and each only when the edit has one.
+    const updateRoute = 'proj123/-/objects/obj1/comments/c1/update'
+    const sent = () =>
+      vi.mocked(request.post).mock.lastCall?.[1] as unknown as FormData
+
+    it('stays a plain body when the edit has no files or removals', async () => {
+      vi.mocked(request.post).mockResolvedValue({ data: { success: true } })
+
+      await api.updateComment('proj123', 'obj1', 'c1', 'Hi', undefined, [], [])
+
+      expect(request.post).toHaveBeenLastCalledWith(updateRoute, {
+        content: 'Hi',
+      })
+    })
+
+    it('sends files and removals as multipart beside the text and mentions', async () => {
+      vi.mocked(request.post).mockResolvedValue({
+        data: { success: true, attachments: [] },
+      })
+      const onProgress = vi.fn()
+      const first = new File(['a'], 'a.txt')
+      const second = new File(['b'], 'b.txt')
+
+      await api.updateComment(
+        'proj123',
+        'obj1',
+        'c1',
+        'Hi @[Ann]',
+        ['p1'],
+        [first, second],
+        ['01ab', '01cd'],
+        onProgress
+      )
+
+      // The timeout is lifted as for comment create: the client's 30-second
+      // default aborts a large upload mid-flight.
+      expect(request.post).toHaveBeenLastCalledWith(
+        updateRoute,
+        expect.any(FormData),
+        expect.objectContaining({ timeout: 0, onUploadProgress: onProgress })
+      )
+      expect(sent().get('content')).toBe('Hi @[Ann]')
+      expect(sent().get('mentions')).toBe('["p1"]')
+      expect(sent().get('remove')).toBe('["01ab","01cd"]')
+      expect(sent().getAll('files')).toEqual([first, second])
+    })
+
+    it('sends files without a removal list when nothing is removed', async () => {
+      vi.mocked(request.post).mockResolvedValue({ data: { success: true } })
+      const file = new File(['a'], 'a.txt')
+
+      await api.updateComment(
+        'proj123',
+        'obj1',
+        'c1',
+        'Hi',
+        undefined,
+        [file],
+        []
+      )
+
+      expect(sent().getAll('files')).toEqual([file])
+      expect(sent().has('remove')).toBe(false)
+      expect(sent().has('mentions')).toBe(false)
+    })
+
+    it('sends removals alone as multipart, with no files', async () => {
+      vi.mocked(request.post).mockResolvedValue({ data: { success: true } })
+
+      await api.updateComment(
+        'proj123',
+        'obj1',
+        'c1',
+        'Hi',
+        undefined,
+        undefined,
+        ['01ab']
+      )
+
+      // No lifted timeout: there is nothing to upload.
+      expect(request.post).toHaveBeenLastCalledWith(
+        updateRoute,
+        expect.any(FormData)
+      )
+      expect(sent().get('content')).toBe('Hi')
+      expect(sent().get('remove')).toBe('["01ab"]')
+      expect(sent().has('files')).toBe(false)
+    })
   })
 
   describe('deleteComment', () => {

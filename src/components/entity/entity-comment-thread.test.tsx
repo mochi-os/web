@@ -154,7 +154,7 @@ describe('EntityCommentThread mentions', () => {
     )
   })
 
-  it('hands an edit its mentions beside the text', () => {
+  it('hands an edit its mentions beside the text', async () => {
     const onEdit = vi.fn()
     render(
       <EntityCommentThread
@@ -178,7 +178,31 @@ describe('EntityCommentThread mentions', () => {
     fireEvent.change(box, { target: { value: 'body root, @Ca' } })
     fireEvent.keyDown(box, { key: 'Enter' })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(onEdit).toHaveBeenCalledWith('root', 'body root, @[Cal]', ['p2'])
+    expect(onEdit).toHaveBeenCalledWith(
+      'root',
+      'body root, @[Cal]',
+      ['p2'],
+      [],
+      []
+    )
+    // The save settles before the edit closes.
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+  })
+
+  it('names a comment edit attach button as a comment composer does', () => {
+    show(comment('root'))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(
+      screen.getByRole('button', { name: 'Attach comment files' })
+    ).toBeTruthy()
+  })
+
+  it('names a reply edit attach button as a reply composer does', () => {
+    show({ ...comment('reply'), parent: 'root' })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(
+      screen.getByRole('button', { name: 'Attach reply files' })
+    ).toBeTruthy()
   })
 })
 

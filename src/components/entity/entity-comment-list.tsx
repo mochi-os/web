@@ -46,12 +46,19 @@ export interface EntityCommentListProps {
     onProgress?: (event: TransferProgress) => void,
     mentions?: string[]
   ) => Promise<unknown>
+  /**
+   * `files`: added to the comment's attachments. `remove`: ids of the comment's
+   * attachments to delete. A text-only edit passes neither.
+   */
   updateComment: (
     containerId: string,
     objectId: string,
     commentId: string,
     content: string,
-    mentions?: string[]
+    mentions?: string[],
+    files?: File[],
+    remove?: string[],
+    onProgress?: (event: TransferProgress) => void
   ) => Promise<unknown>
   deleteComment: (
     containerId: string,
@@ -179,20 +186,63 @@ export function EntityCommentList({
       commentId,
       content,
       mentions,
+      files,
+      remove,
     }: {
       commentId: string
       content: string
       mentions: string[]
+      files: File[]
+      remove: string[]
     }) => {
+      if (files.length > 0) {
+        return upload(
+          (onProgress) =>
+            updateComment(
+              containerId,
+              objectId,
+              commentId,
+              content,
+              mentions,
+              files,
+              remove.length > 0 ? remove : undefined,
+              onProgress
+            ),
+          { sizes: files.map((file) => file.size) }
+        )
+      }
+      if (remove.length > 0) {
+        return updateComment(
+          containerId,
+          objectId,
+          commentId,
+          content,
+          mentions,
+          undefined,
+          remove
+        )
+      }
       return updateComment(containerId, objectId, commentId, content, mentions)
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({
+    // Awaited, so the edit stays open until the comment as saved is in the
+    // cache; closing on the response would show the old attachments until the
+    // refetch lands.
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
         queryKey: ['comments', containerId, objectId],
       })
     },
-    onError: (err) => {
-      toast.error(getErrorMessage(err, t`Failed to update comment`))
+    onError: (err, sent) => {
+      toast.error(
+        attachmentError(err, t`Failed to update comment`, sent.files.length)
+      )
+      // A removal the server could not find changed nothing and means the
+      // list is out of date: refetched, the edit drops what is already gone.
+      if (sent.remove.length > 0) {
+        queryClient.invalidateQueries({
+          queryKey: ['comments', containerId, objectId],
+        })
+      }
     },
   })
 
@@ -246,20 +296,35 @@ export function EntityCommentList({
     setReplyDraft('')
   }
 
-  const handleEdit = (
+  // Rejects on failure so the edit stays open with its staged changes; the
+  // mutation already reported it.
+  const handleEdit = async (
     commentId: string,
     content: string,
-    mentions: string[]
+    mentions: string[],
+    files: File[] = [],
+    remove: string[] = []
   ) => {
     const original = findCommentTextInTree(data?.comments ?? [], commentId, {
       getId: (c) => c.id,
       getText: (c) => c.content,
       getChildren: (c) => c.children,
     })
-    if (original !== undefined && textUnchanged(content, original)) {
+    if (
+      files.length === 0 &&
+      remove.length === 0 &&
+      original !== undefined &&
+      textUnchanged(content, original)
+    ) {
       return
     }
-    updateMutation.mutate({ commentId, content, mentions })
+    await updateMutation.mutateAsync({
+      commentId,
+      content,
+      mentions,
+      files,
+      remove,
+    })
   }
 
   const handleDelete = (commentId: string) => {

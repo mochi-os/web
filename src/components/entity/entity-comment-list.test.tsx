@@ -6,10 +6,17 @@
 // item with 80 comments by one person sent 81 avatar and 81 style requests.
 
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { act, render, screen, fireEvent, waitFor } from './entity-test-utils'
+import {
+  act,
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from './entity-test-utils'
 import { EntityCommentList } from './entity-comment-list'
 import { useAuthStore } from '../../stores/auth-store'
-import type { EntityComment } from '../../types/entity-object'
+import type { EntityAttachment, EntityComment } from '../../types/entity-object'
 
 function by(
   id: string,
@@ -158,5 +165,176 @@ describe('EntityCommentList mentions', () => {
         ['p1']
       )
     )
+  })
+})
+
+// An edit can add files to a comment and remove its attachments. All of it is
+// staged in the edit until Save; Cancel drops it.
+describe('EntityCommentList attachment edits', () => {
+  afterEach(() => useAuthStore.setState({ identity: '' }))
+
+  const attachment = (id: string, name: string): EntityAttachment => ({
+    id,
+    name,
+    size: 3,
+    type: 'text/plain',
+    created: 1,
+  })
+
+  async function show(
+    updateComment: (...args: unknown[]) => Promise<unknown> = vi.fn(
+      async () => ({})
+    )
+  ) {
+    useAuthStore.setState({ identity: 'u1' })
+    const comments = [
+      {
+        ...by('c1', 'u1'),
+        name: 'Ada',
+        attachments: [attachment('a1', 'one.txt'), attachment('a2', 'two.txt')],
+      },
+    ]
+    const listPeople = vi.fn(async () => ({ data: { people: [] } }))
+    render(
+      <EntityCommentList
+        containerId='k1'
+        objectId='o1'
+        listComments={vi.fn(async () => ({
+          data: { comments, count: comments.length },
+        }))}
+        listPeople={listPeople}
+        createComment={vi.fn()}
+        updateComment={updateComment}
+        deleteComment={vi.fn()}
+      />
+    )
+    await screen.findByText('body c1')
+    await waitFor(() => expect(listPeople).toHaveBeenCalled())
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  }
+
+  const editor = () =>
+    document.querySelector('[data-comment-editor]') as HTMLElement | null
+  const inEditor = () => within(editor() as HTMLElement)
+  const remove = (name: string) =>
+    fireEvent.click(
+      within(inEditor().getByTitle(name)).getByRole('button', {
+        name: 'Remove',
+      })
+    )
+  const attach = (file: File) =>
+    fireEvent.change(
+      (editor() as HTMLElement).querySelector(
+        'input[type=file]'
+      ) as HTMLInputElement,
+      { target: { files: [file] } }
+    )
+  const save = () =>
+    fireEvent.click(inEditor().getByRole('button', { name: 'Save' }))
+
+  it("shows the comment's attachments in the edit, each removable", async () => {
+    await show()
+    expect(inEditor().getByTitle('one.txt')).toBeInTheDocument()
+    expect(inEditor().getByTitle('two.txt')).toBeInTheDocument()
+    expect(inEditor().getAllByRole('button', { name: 'Remove' })).toHaveLength(
+      2
+    )
+  })
+
+  it('hands the save its removals and the files added', async () => {
+    const updateComment = vi.fn(async () => ({}))
+    await show(updateComment)
+    remove('one.txt')
+    expect(inEditor().queryByTitle('one.txt')).toBeNull()
+    const file = new File(['x'], 'three.txt', { type: 'text/plain' })
+    attach(file)
+    expect(inEditor().getByTitle('three.txt')).toBeInTheDocument()
+    save()
+    await waitFor(() =>
+      expect(updateComment).toHaveBeenCalledWith(
+        'k1',
+        'o1',
+        'c1',
+        'body c1',
+        [],
+        [file],
+        ['a1'],
+        expect.any(Function)
+      )
+    )
+    await waitFor(() => expect(editor()).toBeNull())
+  })
+
+  it('saves a removal on its own, without files', async () => {
+    const updateComment = vi.fn(async () => ({}))
+    await show(updateComment)
+    remove('two.txt')
+    save()
+    await waitFor(() =>
+      expect(updateComment).toHaveBeenCalledWith(
+        'k1',
+        'o1',
+        'c1',
+        'body c1',
+        [],
+        undefined,
+        ['a2']
+      )
+    )
+    await waitFor(() => expect(editor()).toBeNull())
+  })
+
+  it('sends nothing on Cancel and drops what the edit staged', async () => {
+    const updateComment = vi.fn(async () => ({}))
+    await show(updateComment)
+    remove('one.txt')
+    attach(new File(['x'], 'three.txt', { type: 'text/plain' }))
+    expect(inEditor().queryByTitle('one.txt')).toBeNull()
+    expect(inEditor().getByTitle('three.txt')).toBeInTheDocument()
+    fireEvent.click(inEditor().getByRole('button', { name: 'Cancel' }))
+
+    expect(editor()).toBeNull()
+    expect(screen.queryAllByText('one.txt')).not.toHaveLength(0)
+    expect(screen.queryAllByText('three.txt')).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(inEditor().getByTitle('one.txt')).toBeInTheDocument()
+    expect(inEditor().queryByTitle('three.txt')).toBeNull()
+    expect(updateComment).not.toHaveBeenCalled()
+  })
+
+  it('keeps the edit open with its staged changes when the save fails', async () => {
+    const updateComment = vi
+      .fn<(...args: unknown[]) => Promise<unknown>>()
+      .mockRejectedValueOnce(new Error('refused'))
+      .mockResolvedValue({})
+    await show(updateComment)
+    remove('one.txt')
+    const file = new File(['x'], 'three.txt', { type: 'text/plain' })
+    attach(file)
+    save()
+
+    await waitFor(() => expect(updateComment).toHaveBeenCalledTimes(1))
+    await waitFor(() => {
+      expect(editor()).not.toBeNull()
+      expect(inEditor().getByRole('button', { name: 'Save' })).toBeEnabled()
+    })
+    expect(inEditor().queryByTitle('one.txt')).toBeNull()
+    expect(inEditor().getByTitle('three.txt')).toBeInTheDocument()
+
+    save()
+    await waitFor(() => expect(updateComment).toHaveBeenCalledTimes(2))
+    expect(updateComment).toHaveBeenLastCalledWith(
+      'k1',
+      'o1',
+      'c1',
+      'body c1',
+      [],
+      [file],
+      ['a1'],
+      expect.any(Function)
+    )
+    await waitFor(() => expect(editor()).toBeNull())
   })
 })
