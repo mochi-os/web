@@ -501,7 +501,9 @@ export function shellSetSidebarState(open: boolean): void {
  * back to the default. The shell keeps it for every app. */
 export function shellSetSidebarWidth(width: number | null): void {
   if (isInShell()) {
-    window.parent.postMessage({ type: 'sidebar-width', width }, shellOrigin())
+    // Chrome like sidebar-state: a shell that takes chrome on the page's
+    // channel no longer reads it from the frame's window.
+    shellChrome({ type: 'sidebar-width', width })
   }
 }
 

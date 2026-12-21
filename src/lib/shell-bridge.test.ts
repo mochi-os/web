@@ -300,6 +300,29 @@ describe('shellChrome', () => {
     }
   })
 
+  // The shell keeps the width for every app, so it is chrome like the
+  // sidebar's open state: a shell that takes chrome on the channel reads it
+  // from nowhere else.
+  it('sends the sidebar width on the channel to a shell that takes it there', async () => {
+    const send = vi.fn()
+    Object.defineProperty(window, '__mochi_send', {
+      configurable: true,
+      value: send,
+    })
+    try {
+      const bridge = await ready({ chrome: true })
+      bridge.shellSetSidebarWidth(320)
+      bridge.shellSetSidebarWidth(null)
+      expect(send.mock.calls.map(([message]) => message)).toEqual([
+        { type: 'sidebar-width', width: 320 },
+        { type: 'sidebar-width', width: null },
+      ])
+      expect(parentPostMessage).not.toHaveBeenCalled()
+    } finally {
+      delete (window as unknown as { __mochi_send?: unknown }).__mochi_send
+    }
+  })
+
   it('sends through the window to a shell that does not say so', async () => {
     const send = vi.fn()
     Object.defineProperty(window, '__mochi_send', {
