@@ -23,9 +23,8 @@ import { Skeleton } from '../ui/skeleton'
 import type { Person } from '../person-picker'
 import { GeneralError } from '../../features/errors/general-error'
 import { shellNavigateExternal } from '../../lib/shell-bridge'
-import { connectionErrorMessage } from '../../lib/error-normalizer'
-import { toast } from '../../lib/toast-utils'
 import { lazyPart, useLazyPart, usePreloadWhenIdle } from '../../lib/lazy-part'
+import { reportPartFailure } from '../../lib/part-failure'
 
 // The friend picker brings cmdk, and every game's layout mounts this dialog
 // closed. The picker loads when the dialog first opens, or once the page has
@@ -92,10 +91,13 @@ export function GameNewGameDialog({
 
   // The dialog cannot choose a friend without its picker. It closes and says
   // why, and the next open asks again.
-  const failed = useCallback(() => {
-    onOpenChange(false)
-    toast.error(connectionErrorMessage())
-  }, [onOpenChange])
+  const failed = useCallback(
+    (error: unknown) => {
+      onOpenChange(false)
+      void reportPartFailure(error)
+    },
+    [onOpenChange]
+  )
   // Asked for while friends load or once some have arrived, not for the empty
   // or failed list, which show no picker and must not close on its failure.
   const loaded = useLazyPart(

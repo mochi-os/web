@@ -13,7 +13,7 @@ import {
   Outlet,
   RouterProvider,
 } from '@tanstack/react-router'
-import { startPageLoadRecovery } from './page-load-recovery'
+import { reloadPage, startPageLoadRecovery } from './page-load-recovery'
 import { prefetchRoute } from './route-prefetch'
 
 const MODULE_ERROR =
@@ -388,5 +388,30 @@ describe('startPageLoadRecovery', () => {
 
     expect(router.options.defaultOnCatch).toBeUndefined()
     expect(replace).not.toHaveBeenCalled()
+  })
+})
+
+describe('reloadPage', () => {
+  it('loads the page in view again through the watched router', async () => {
+    await open(setup(lazyRouteComponent(flaky(0))))
+    await clickOpen()
+
+    reloadPage(true)
+
+    expect(replace).toHaveBeenCalledWith(
+      new URL('/chat/posts/5?_reload=1&_shell=1', original.origin).href
+    )
+    expect(reload).not.toHaveBeenCalled()
+  })
+
+  it('reloads the document once nothing is watched', async () => {
+    await open(setup(lazyRouteComponent(flaky(0))))
+    stop?.()
+    stop = undefined
+
+    reloadPage(false)
+
+    expect(replace).not.toHaveBeenCalled()
+    expect(reload).toHaveBeenCalledTimes(1)
   })
 })
