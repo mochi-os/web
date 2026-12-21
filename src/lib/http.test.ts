@@ -16,6 +16,7 @@ import {
   Unanswered,
 } from './http'
 import { createHttpClient } from './http-client'
+import { getErrorMessage } from './handle-server-error'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -181,6 +182,55 @@ describe('the response', () => {
   })
 })
 
+// An answer read whole is held in the page's memory at once, and a JSON
+// answer can carry what a peer relayed: it is read no further than its
+// maximum. A Blob the browser keeps on disk is not held to it.
+describe('a large answer', () => {
+  const large = { code: 'ERR_RESPONSE_TOO_LARGE' }
+
+  it('is read no further than its maximum', async () => {
+    fakeNetwork(() => ({ body: 'x'.repeat(20) }))
+    const client = createHttpClient()
+    await expect(client.get('/x', { maximum: 8 })).rejects.toMatchObject(large)
+    expect((await client.get('/x', { maximum: 20 })).data).toBe('x'.repeat(20))
+  })
+
+  it('as bytes is read no further than its maximum', async () => {
+    fakeNetwork(() => ({ body: 'bytes' }))
+    const client = createHttpClient()
+    await expect(
+      client.get('/x', { maximum: 4, responseType: 'arraybuffer' })
+    ).rejects.toMatchObject(large)
+    const kept = await client.get('/x', { maximum: 5, responseType: 'arraybuffer' })
+    expect((kept.data as ArrayBuffer).byteLength).toBe(5)
+  })
+
+  it('as a Blob is not held to it', async () => {
+    fakeNetwork(() => ({ body: 'bytes' }))
+    const kept = await createHttpClient().get('/x', { maximum: 2, responseType: 'blob' })
+    expect((kept.data as Blob).size).toBe(5)
+  })
+
+  it("of a failure is read no further than a megabyte, whatever the request's maximum", async () => {
+    fakeNetwork((request) => ({
+      status: 500,
+      body: request.url === '/long' ? 'x'.repeat(1024 * 1024 + 1) : 'short',
+    }))
+    const client = createHttpClient()
+    await expect(client.get('/long')).rejects.toMatchObject(large)
+    await expect(client.get('/short')).rejects.toMatchObject({ response: { status: 500 } })
+  })
+
+  it('by XMLHttpRequest stops once past its maximum', async () => {
+    const network = fakeNetwork(() => new Promise(() => {}))
+    const result = createHttpClient().get('/x', { maximum: 8, onDownloadProgress: () => {} })
+    const xhr = network.xhrs[network.xhrs.length - 1]
+    xhr.progress('download', 8)
+    xhr.progress('download', 9)
+    await expect(result).rejects.toMatchObject(large)
+  })
+})
+
 // An upload that holds its dialog open until it settles must settle: a
 // connection lost without word would otherwise hold it for as long as the
 // system takes to give up on the socket. The limit is the upload's alone: once
@@ -314,6 +364,48 @@ describe('an answer limit', () => {
     expect(await sent).toMatchObject({ data: { ok: true } })
   })
 
+  // A caller that shows no progress bar still sends a file: counted from the
+  // moment of sending, the limit ended an upload still moving, failed as no
+  // answer.
+  it('counts from the end of a large upload whose caller does not listen to it', async () => {
+    vi.useFakeTimers()
+    let answer: (reply: { body: unknown }) => void = () => {}
+    const { xhrs } = fakeNetwork(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        })
+    )
+    const form = new FormData()
+    form.append('file', new Blob([new Uint8Array(100 * 1024)]), 'photo.jpg')
+    const sent = createHttpClient()
+      .post('/x', form, { answer: 1000 })
+      .catch((e: unknown) => e)
+    for (const loaded of [1, 2, 3]) {
+      await vi.advanceTimersByTimeAsync(800)
+      xhrs[0].progress('upload', loaded, 4)
+    }
+    await vi.advanceTimersByTimeAsync(800)
+    xhrs[0].progress('upload', 4, 4)
+    await vi.advanceTimersByTimeAsync(900)
+    answer({ body: { ok: true } })
+    expect(await sent).toMatchObject({ data: { ok: true } })
+  })
+
+  it('counts from the moment of sending for a small body, sent by fetch', async () => {
+    vi.useFakeTimers()
+    const { sent, xhrs } = fakeNetwork(() => new Promise(() => {}))
+    const form = new FormData()
+    form.append('body', 'Hello')
+    const failed = createHttpClient()
+      .post('/x', form, { answer: 1000 })
+      .catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(((await failed) as HttpError).cause).toBeInstanceOf(Unanswered)
+    expect(xhrs).toHaveLength(0)
+    expect(sent[0].by).toBe('fetch')
+  })
+
   it('fails an answer that does not come within its limit of the upload ending', async () => {
     vi.useFakeTimers()
     const { xhrs } = fakeNetwork(() => new Promise(() => {}))
@@ -350,6 +442,31 @@ describe('a failure', () => {
     expect(error.response?.data).toEqual({ error: 'gone' })
     expect(error.config.url).toBe('/x')
   })
+
+  // A download or an export the server refuses: its reason, in the reader's
+  // language, came back as a Blob no one read, and the person saw only the
+  // caller's fallback.
+  it.each([
+    ['fetch', {}],
+    ['XMLHttpRequest', { onDownloadProgress: () => {} }],
+  ])(
+    "of a request for bytes carries the server's reason (%s)",
+    async (_by, transport) => {
+      fakeNetwork(() => ({
+        status: 403,
+        body: { error: 'access_denied', message: 'Access denied' },
+      }))
+      const error = (await createHttpClient()
+        .get('/x', { responseType: 'blob', ...transport })
+        .catch((e: unknown) => e)) as HttpError
+      expect(error).toBeInstanceOf(HttpError)
+      expect(error.data).toEqual({
+        error: 'access_denied',
+        message: 'Access denied',
+      })
+      expect(getErrorMessage(error, 'Failed to export')).toBe('Access denied')
+    }
+  )
 
   it('of the server is ERR_BAD_RESPONSE', async () => {
     fakeNetwork(() => ({ status: 503, body: {} }))

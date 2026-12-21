@@ -90,8 +90,8 @@ describe('authManager', () => {
 })
 
 // The login page keeps the Mastodon server or Bluesky handle a network
-// sign-in began with under mochi:login:<provider>, which would name the
-// account to whoever signs in next at this browser.
+// sign-in began with (network-sign-in.ts), which would name the account to
+// whoever signs in next at this browser.
 describe('signing out', () => {
   const original = window.location
   let replace: ReturnType<typeof vi.fn>
@@ -127,33 +127,37 @@ describe('signing out', () => {
     vi.restoreAllMocks()
   })
 
+  // Kept as the login page keeps them, through the one module that knows
+  // where, so a move of the keys cannot leave this passing on stale ones.
   it('forgets what each network sign-in began with, before it leaves', async () => {
-    localStorage.setItem('mochi:login:mastodon', 'mastodon.social')
-    localStorage.setItem('mochi:login:bluesky', 'alice.bsky.social')
+    const signIn = await import('./network-sign-in')
+    signIn.remember('mastodon', 'mastodon.social')
+    signIn.remember('bluesky', 'alice.bsky.social')
+    signIn.hold('mastodon')
     localStorage.setItem('mochi:shell:theme', 'dark')
-    sessionStorage.setItem('mochi:network', 'mastodon')
-    let held: (string | null)[] = []
+    let kept: (string | null)[] = []
     replace.mockImplementation(() => {
-      held = [
-        localStorage.getItem('mochi:login:mastodon'),
-        localStorage.getItem('mochi:login:bluesky'),
-        sessionStorage.getItem('mochi:network'),
+      kept = [
+        signIn.remembered('mastodon'),
+        signIn.remembered('bluesky'),
+        signIn.held(),
       ]
     })
     await (await manager()).logout()
     expect(replace).toHaveBeenCalledWith('/')
     // THE POINT: gone by the time the browser leaves, the network the tab
     // held included.
-    expect(held).toEqual([null, null, null])
+    expect(kept).toEqual(['', '', null])
     expect(localStorage.getItem('mochi:shell:theme')).toBe('dark')
   })
 
   it('keeps them through a logout the session forced', async () => {
-    localStorage.setItem('mochi:login:mastodon', 'mastodon.social')
+    const signIn = await import('./network-sign-in')
+    signIn.remember('mastodon', 'mastodon.social')
     await (await manager()).logout('Session expired')
     expect(replace).toHaveBeenCalled()
     // THE POINT: the user did not sign out.
-    expect(localStorage.getItem('mochi:login:mastodon')).toBe('mastodon.social')
+    expect(signIn.remembered('mastodon')).toBe('mastodon.social')
   })
 
   it('signs out where storage is refused', async () => {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, vi } from 'vitest'
+import { i18n } from '@lingui/core'
 import { render, screen, createMockEntityField } from './entity-test-utils'
 import { EntityActivityList } from './entity-activity-list'
 
@@ -234,6 +235,132 @@ describe('EntityActivityList', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('2026-11-17')).toBeInTheDocument()
     expect(screen.getByText('soon')).toBeInTheDocument()
+  })
+
+  // A field the class no longer has leaves the entry with no type: its stored
+  // values may be a person's id or a checklist's JSON, so neither is shown.
+  // An attached file's name names no field and is shown as it is.
+  it('shows no stored value for a field it has no type for', async () => {
+    const person = 'p'.repeat(50)
+    const checklist = JSON.stringify([{ id: 'i1', text: 'Draft', done: true }])
+    render(
+      <EntityActivityList
+        containerId='c1'
+        objectId='o1'
+        listActivity={vi.fn(async () => ({
+          data: {
+            activities: [
+              {
+                id: 'a1',
+                user: 'u1',
+                name: 'Ada',
+                action: 'updated',
+                field: 'gone_person',
+                oldvalue: '',
+                newvalue: person,
+                created: 1,
+              },
+              {
+                id: 'a2',
+                user: 'u1',
+                name: 'Ada',
+                action: 'updated',
+                field: 'gone_list',
+                oldvalue: '[]',
+                newvalue: checklist,
+                created: 2,
+              },
+              {
+                id: 'a3',
+                user: 'u1',
+                name: 'Ada',
+                action: 'attached',
+                field: '',
+                oldvalue: '',
+                newvalue: 'report.pdf',
+                created: 3,
+              },
+              {
+                id: 'a4',
+                user: 'u1',
+                name: 'Ada',
+                action: 'updated',
+                field: 'title',
+                oldvalue: 'Old title',
+                newvalue: 'New title',
+                created: 4,
+                display: { field: 'Title', type: 'text' },
+              },
+            ],
+          },
+        }))}
+        fields={[]}
+      />
+    )
+    expect(await screen.findByText('report.pdf')).toBeInTheDocument()
+    expect(screen.getByText('Old title')).toBeInTheDocument()
+    expect(screen.getByText('New title')).toBeInTheDocument()
+    expect(screen.queryByText(new RegExp(person))).toBeNull()
+    expect(screen.queryByText(/Draft|\[\]/)).toBeNull()
+    expect(screen.getAllByText('Updated')).toHaveLength(2)
+  })
+
+  // The label and both values are one message, so a right-to-left catalogue
+  // can write the arrow pointing from the old value to the new.
+  it('asks for the whole change line as one message', async () => {
+    const original = i18n._.bind(i18n)
+    const asked: string[] = []
+    const spy = vi.spyOn(i18n, '_').mockImplementation((...args: unknown[]) => {
+      const [id, values, options] = args as [
+        string,
+        Record<string, unknown>,
+        { message?: string } | undefined,
+      ]
+      const message = options?.message
+      if (typeof id === 'string' && message?.includes('→')) {
+        asked.push(message)
+        return original(id, values, {
+          ...options,
+          message: message.replace('→', '←'),
+        })
+      }
+      return original(...(args as [string]))
+    })
+    try {
+      render(
+        <EntityActivityList
+          containerId='c1'
+          objectId='o1'
+          listActivity={vi.fn(async () => ({
+            data: {
+              activities: [
+                {
+                  id: 'a1',
+                  user: 'u1',
+                  name: 'Ada',
+                  action: 'updated',
+                  field: 'stage',
+                  oldvalue: 'lead',
+                  newvalue: 'won',
+                  created: 1,
+                  display: {
+                    field: 'Stage',
+                    type: 'enumerated',
+                    old: 'Lead',
+                    new: 'Won',
+                  },
+                },
+              ],
+            },
+          }))}
+        />
+      )
+      const won = await screen.findByText('Won')
+      expect(won.closest('p')).toHaveTextContent('Updated Stage: Lead ← Won')
+      expect(asked).toEqual(['{label}: <0>{before}</0> → <1>{value}</1>'])
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('says the load failed rather than that there is no activity', async () => {

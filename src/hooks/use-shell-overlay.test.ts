@@ -10,7 +10,7 @@ import { renderHook } from '@testing-library/react'
 
 vi.mock('../lib/shell-bridge', () => ({
   isInShell: () => true,
-  shellOrigin: () => '*',
+  shellChrome: (message: unknown) => window.parent.postMessage(message, '*'),
 }))
 
 import { useShellOverlay } from './use-shell-overlay'

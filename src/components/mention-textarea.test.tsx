@@ -9,6 +9,7 @@ import {
   highlightMentions,
   MentionTextarea,
   mentionIds,
+  mentionMaximum,
   mentionToken,
   renderMentions,
   type MentionUser,
@@ -116,6 +117,12 @@ describe('mentionIds', () => {
     const ids = mentionIds(text, many)
     expect(ids).toHaveLength(50)
     expect(ids[49]).toBe('p49')
+  })
+
+  // Apps that merge an edit's picks with a comment's kept ids cut at the
+  // same number, from the library rather than a copy of it.
+  it('names the cut it makes for apps to make the same', () => {
+    expect(mentionMaximum).toBe(50)
   })
 })
 

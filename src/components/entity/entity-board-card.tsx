@@ -1,7 +1,7 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-import { useId, useRef } from 'react'
+import { useRef } from 'react'
 import { Plural, useLingui } from '@lingui/react/macro'
 import { Check, CheckSquare, MoreHorizontal } from 'lucide-react'
 import { Card } from '../ui/card'
@@ -49,6 +49,12 @@ export interface EntityBoardCardProps<TObject extends EntityObject> {
   borderField?: string
   classMap?: Record<string, EntityClass>
   peopleMap?: Record<string, string>
+  /**
+   * The board's objects' titles by id. An object field holds another
+   * object's id, which is shown as that object's title, and not at all where
+   * the board does not hold it: an id is no name.
+   */
+  titles?: ReadonlyMap<string, string>
   draggable?: boolean
   onClick?: () => void
   onDoubleClick?: () => void
@@ -94,6 +100,7 @@ export function EntityBoardCard<TObject extends EntityObject>({
   borderField,
   classMap,
   peopleMap,
+  titles,
   draggable: canDrag = true,
   onClick,
   onDoubleClick,
@@ -109,7 +116,6 @@ export function EntityBoardCard<TObject extends EntityObject>({
 }: EntityBoardCardProps<TObject>) {
   const selected = !!selectedObjectId && selectedObjectId === object.id
   const { formatDay, formatNumber } = useFormat()
-  const titleId = useId()
   const { t } = useLingui()
   const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -263,6 +269,19 @@ export function EntityBoardCard<TObject extends EntityObject>({
         )
       }
 
+      case 'object': {
+        const named = titles?.get(value)
+        if (!named) return null
+        return (
+          <span
+            key={field.id}
+            className='text-[10px] text-muted-foreground truncate max-w-[200px]'
+          >
+            {truncate(named, 80)}
+          </span>
+        )
+      }
+
       case 'text':
       default:
         return (
@@ -283,10 +302,12 @@ export function EntityBoardCard<TObject extends EntityObject>({
       const value = object.values[f.id]
       if (!value) return false
       if (f.fieldtype === 'checkbox' && !isChecked(value)) return false
+      if (f.fieldtype === 'object' && !titles?.get(value)) return false
       return true
     })
 
-  const hasChildren = childObjects && childObjects.length > 0
+  const hasChildren = !!childObjects && childObjects.length > 0
+  const hasMenu = !!onMove && !!moves && moves.length > 0
   const atDepthCap = depth >= MAX_NESTING_DEPTH
 
   // Render a single nested child wrapped in its drag-target div
@@ -313,6 +334,7 @@ export function EntityBoardCard<TObject extends EntityObject>({
           borderField={borderField}
           classMap={classMap}
           peopleMap={peopleMap}
+          titles={titles}
           draggable={canDrag}
           onClick={() => onChildClick?.(child)}
           onDoubleClick={
@@ -359,31 +381,19 @@ export function EntityBoardCard<TObject extends EntityObject>({
   }
 
   return (
-    // A control in its own right: Tab stops on it, a screen reader hears its
-    // title, and Enter or Space opens it as a click does. The page's j/k
-    // keys move the focus here (data-card-focus).
+    // A plain container: a click or a drag anywhere on it acts on the item,
+    // but the control a keyboard and a screen reader meet is the title, so
+    // the menu button and the child cards sit beside a control, never in one.
     <Card
-      role='button'
-      tabIndex={0}
-      aria-labelledby={titleId}
-      data-card-focus=''
       className={cn(
         'group/card relative transition-[background-color,border-color,box-shadow,transform] duration-200',
         isNested
           ? 'bg-surface-1 p-1.5 md:p-1.5'
           : 'px-3 py-2.5 md:py-2.5 gap-2 hover:bg-surface-2 hover:shadow-md',
-        'cursor-pointer active:scale-[0.99] outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'cursor-pointer active:scale-[0.99]',
         selected && 'ring-2 ring-primary'
       )}
       style={borderColor ? { borderColor: borderColor } : undefined}
-      onKeyDown={(e) => {
-        // The card's own keys only: a nested card or the menu has its own.
-        if (e.target !== e.currentTarget) return
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          onClick?.()
-        }
-      }}
       onClick={(e) => {
         e.stopPropagation()
         if (onDoubleClick) {
@@ -425,44 +435,74 @@ export function EntityBoardCard<TObject extends EntityObject>({
       }
     >
       {/* Header row */}
-      <div className='flex items-baseline gap-1.5'>
+      <div className='flex items-start gap-1.5'>
+        {/* The card's control: Tab stops here, a screen reader hears the
+            item's title, Enter or Space opens it, and the page's j/k keys
+            move the focus here. Not a <button>: Firefox starts no drag from
+            inside one, and the title is where a card is usually grabbed. A
+            click reaches the card's own handler. */}
         <div
-          id={titleId}
+          role='button'
+          tabIndex={0}
+          data-card-focus=''
           className={cn(
-            'font-medium leading-tight text-card-foreground flex-1 min-w-0',
+            'font-medium leading-tight text-card-foreground flex-1 min-w-0 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring',
             isNested ? 'text-xs' : 'text-sm'
           )}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              e.stopPropagation()
+              onClick?.()
+            }
+          }}
         >
           {title}
         </div>
-        {onMove && moves && moves.length > 0 && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type='button'
-                aria-label={t`More actions`}
-                onClick={(e) => e.stopPropagation()}
-                onDoubleClick={(e) => e.stopPropagation()}
-                className='-my-1 shrink-0 self-start rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/card:opacity-100 group-focus-within/card:opacity-100 [@media(hover:none)]:opacity-100'
-              >
-                <MoreHorizontal className='size-3.5' />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align='end'
-              onClick={(e) => e.stopPropagation()}
-            >
-              <DropdownMenuLabel>{t`Move to`}</DropdownMenuLabel>
-              {moves.map((column) => (
-                <DropdownMenuItem
-                  key={column.id || '__none__'}
-                  onSelect={() => onMove(column.id)}
+        {(hasChildren || hasMenu) && (
+          // One line of the title's own text tall, so the count and the menu
+          // centre on the title's first line however many lines it wraps to.
+          <div
+            className={cn(
+              'flex h-[1lh] shrink-0 items-center gap-1 leading-tight',
+              isNested ? 'text-xs' : 'text-sm'
+            )}
+          >
+            {hasChildren && (
+              <span className='tabular-nums text-card-foreground'>
+                {formatNumber(childObjects.length)}
+              </span>
+            )}
+            {hasMenu && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type='button'
+                    aria-label={t`More actions`}
+                    onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    className='shrink-0 rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/card:opacity-100 group-focus-within/card:opacity-100 [@media(hover:none)]:opacity-100'
+                  >
+                    <MoreHorizontal className='size-3.5' />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align='end'
+                  onClick={(e) => e.stopPropagation()}
                 >
-                  {column.name}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                  <DropdownMenuLabel>{t`Move to`}</DropdownMenuLabel>
+                  {moves.map((column) => (
+                    <DropdownMenuItem
+                      key={column.id || '__none__'}
+                      onSelect={() => onMove(column.id)}
+                    >
+                      {column.name}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
         )}
       </div>
 

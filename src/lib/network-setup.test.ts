@@ -15,6 +15,11 @@ describe('localPath', () => {
       '//evil.example/x',
       '/\\evil.example/x',
       '/\t/evil.example/x',
+      // Each resolves to the path //evil.example/x on this server, which as
+      // a location is protocol-relative and leaves it.
+      '/.//evil.example/x',
+      '/a/..//evil.example/x',
+      '/%2e//evil.example/x',
       'https://evil.example/',
       'javascript:alert(1)',
       'feeds',

@@ -1,7 +1,7 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { i18n } from '@lingui/core'
 import names from '../data/timezone-names.json'
 import configuration from '../configuration/lingui.js'
@@ -184,6 +184,50 @@ describe("a calendar's column heading takes the weekday's narrow form", () => {
   it("keeps English's own initials, repeated letters and all", () => {
     load('en')
     expect(headings()).toEqual(['S', 'M', 'T', 'W', 'T', 'F', 'S'])
+  })
+
+  // Intl resolves 'und' to the runtime's own language, not to root: compared
+  // with it, an Arabic interface on an Arabic browser lost its narrow names,
+  // and an Urdu one on a German browser showed English initials.
+  it('judges the narrow form against root, whatever the browser speaks', async () => {
+    const Original = Intl.DateTimeFormat
+    for (const [browser, language] of [
+      ['ar', 'ar'],
+      ['de', 'ur'],
+    ] as const) {
+      const spy = vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (
+        locales?: string | string[],
+        options?: Intl.DateTimeFormatOptions
+      ) {
+        return new Original(
+          locales === undefined || locales === 'und' ? browser : locales,
+          options
+        )
+      } as unknown as typeof Intl.DateTimeFormat)
+      try {
+        // A fresh module: the answer is kept per language.
+        vi.resetModules()
+        const { i18n: fresh } = await import('@lingui/core')
+        const format = await import('./locale-format')
+        fresh.load(language, {})
+        fresh.activate(language)
+        const shown = week.map((day) => format.formatWeekdayNarrow(day, 'UTC'))
+        const narrow = new Original(language, {
+          weekday: 'narrow',
+          timeZone: 'UTC',
+        })
+        if (language === 'ar') {
+          expect(shown).toEqual(week.map((day) => narrow.format(day)))
+        } else {
+          expect(shown).toEqual(
+            week.map((day) => format.formatWeekdayShort(day, 'UTC'))
+          )
+          expect(shown).not.toEqual(['S', 'M', 'T', 'W', 'T', 'F', 'S'])
+        }
+      } finally {
+        spy.mockRestore()
+      }
+    }
   })
 
   it('takes the abbreviated name whole where the language has no narrow form of its own', () => {
@@ -564,6 +608,17 @@ describe("parseDate reads the user's own format", () => {
     expect(parseDate('122 Sep 2026', 'D MMM YYYY')).toBeNull()
     expect(parseDate('22  2026', 'D MMM YYYY')).toBeNull()
     expect(parseDate('22-Sep-2026', 'D MMM YYYY')).toBe('2026-09-22')
+    // No digit directly before the year: a month that ends in one is part of
+    // a longer year.
+    expect(parseDate('5 12024', 'D MMM YYYY')).toBeNull()
+    expect(parseDate('5 Sep12024', 'D MMM YYYY')).toBeNull()
+    expect(parseDate('5 9 2024', 'D MMM YYYY')).toBe('2024-09-05')
+  })
+
+  // Safari before 16.4 cannot compile a lookbehind, and the build rewrites the
+  // literal to a RegExp call, so there every short-month date typed threw.
+  it('reads the short-month form with no lookbehind', () => {
+    expect(parseDate.toString()).not.toMatch(/\(\?<[!=]/)
   })
 
   it('refuses a day that does not exist', () => {

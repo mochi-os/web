@@ -39,6 +39,32 @@ function checkPath(config: HttpRequestConfig) {
   }
 }
 
+// A body up to this many bytes, or characters of text, is sent at once, and
+// its limits are counted from the moment of sending; a larger one has its
+// upload watched.
+const WATCHED = 64 * 1024
+
+/**
+ * Whether a prepared body is large enough that its sending is watched: a
+ * request whose limits counted from the moment of sending would end an
+ * upload still moving, whether or not its caller asked to hear the progress.
+ */
+function uploading(data: unknown): boolean {
+  if (data === undefined || data === null) return false
+  if (data instanceof Blob) return data.size > WATCHED
+  if (data instanceof ArrayBuffer || ArrayBuffer.isView(data))
+    return data.byteLength > WATCHED
+  if (typeof data === 'string') return data.length > WATCHED
+  if (data instanceof FormData) {
+    let size = 0
+    for (const [, value] of data.entries()) {
+      size += typeof value === 'string' ? value.length : value.size
+      if (size > WATCHED) return true
+    }
+  }
+  return false
+}
+
 /**
  * Sends the request, failing it as a dropped connection when config.idle
  * passes with no progress on its upload, or config.answer passes after the
@@ -46,14 +72,17 @@ function checkPath(config: HttpRequestConfig) {
  * again, and the one that says the whole body has been handed to the
  * connection ends it: what follows is the server's work, timed only by
  * answer, which a caller sets only where sending the request again finds the
- * work done rather than doing it twice. The request is ended through its
- * signal, which every way of sending (fetch, XMLHttpRequest, the shell's
- * carrier) already honours.
+ * work done rather than doing it twice. The upload is watched where the
+ * caller listens for its progress or the body is large enough to take time
+ * to send; a small body is taken as sent at once. The request is ended
+ * through its signal, which every way of sending (fetch, XMLHttpRequest, the
+ * shell's carrier) already honours.
  */
 async function watched(config: HttpRequestConfig): Promise<HttpResponse> {
   const { idle, answer } = config
   const listener = config.onUploadProgress
-  if (!(idle && listener) && !answer) return shellAdapter(config)
+  const watching = !!listener || uploading(config.data)
+  if (!(idle && watching) && !answer) return shellAdapter(config)
   const controller = new AbortController()
   const given = config.signal
   const cancel = () => controller.abort()
@@ -85,7 +114,7 @@ async function watched(config: HttpRequestConfig): Promise<HttpResponse> {
       )
   }
   // A request with no upload to watch is sent at once.
-  let sent = !listener
+  let sent = !watching
   const sending = (event: TransferProgress) => {
     if (!sent) {
       // Sent, or of a size never known, so that it never will be: either
@@ -103,7 +132,9 @@ async function watched(config: HttpRequestConfig): Promise<HttpResponse> {
     return await shellAdapter({
       ...config,
       signal: controller.signal,
-      onUploadProgress: listener && sending,
+      // Watching needs the upload's reports, so a watched request goes by
+      // XMLHttpRequest whether or not its caller listens.
+      onUploadProgress: watching ? sending : undefined,
     })
   } catch (error) {
     if (!stalled) throw error

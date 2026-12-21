@@ -46,6 +46,30 @@ describe('error pages go back through the shell bridge', () => {
     refused()
   })
 
+  // The page as the top window, opened straight from a link in a new tab:
+  // the bridge itself, not a stand-in, decides there.
+  it('goes home from a tab with nowhere to go back to', async () => {
+    const actual = await vi.importActual<
+      typeof import('../../lib/shell-bridge')
+    >('../../lib/shell-bridge')
+    vi.mocked(shellNavigateBack).mockImplementation(actual.shellNavigateBack)
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
+    try {
+      expect(window.history.length).toBe(1)
+      render(
+        <I18nProvider i18n={i18n}>
+          <NotFoundError />
+        </I18nProvider>
+      )
+      fireEvent.click(screen.getByRole('button', { name: /go back/i }))
+      expect(navigate.to).toHaveBeenCalledWith({ to: '/' })
+      expect(back).not.toHaveBeenCalled()
+    } finally {
+      back.mockRestore()
+      vi.mocked(shellNavigateBack).mockReset()
+    }
+  })
+
   it('access denied', () => {
     render(
       <I18nProvider i18n={i18n}>

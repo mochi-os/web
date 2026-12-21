@@ -42,8 +42,9 @@ export interface HttpRequestConfig<TBody = unknown> {
   /**
    * Milliseconds the request's upload may go without progress before it
    * fails as a dropped connection; 0 or absent waits for ever. The limit
-   * covers the upload alone, so it needs onUploadProgress and a body of known
-   * size. Once the browser has handed the whole body to the connection, the
+   * covers the upload alone, so it needs a body of known size that is watched:
+   * one with onUploadProgress, or one past 64 KiB, which the client watches
+   * itself. Once the browser has handed the whole body to the connection, the
    * answer is waited for however long it takes: the server may by then be
    * doing the work, which it finishes whatever becomes of the connection, so
    * a request failed after that point may well have succeeded. A connection
@@ -58,6 +59,13 @@ export interface HttpRequestConfig<TBody = unknown> {
    * been lost, so sending it again must find the work done, not do it twice.
    */
   answer?: number
+  /**
+   * The most bytes of the answer read whole, as text or an ArrayBuffer,
+   * before the request fails as too large (ERR_RESPONSE_TOO_LARGE); absent
+   * means answerMaximum. A Blob answer is not held to it: the browser keeps
+   * a large one on disk, not in the page's memory.
+   */
+  maximum?: number
   signal?: AbortSignal
   responseType?: HttpResponseType
   /** Sends cookies to other origins too. Same-origin requests always send them. */
@@ -85,6 +93,7 @@ export type HttpErrorCode =
   | 'ERR_NETWORK'
   | 'ECONNABORTED'
   | 'ERR_CANCELED'
+  | 'ERR_RESPONSE_TOO_LARGE'
 
 // Responses and errors keep the config without the session token or the
 // body: errors are logged and passed around, a body can hold a passphrase or
@@ -164,6 +173,7 @@ const messages = {
   timeout: (milliseconds: number) => `timeout of ${milliseconds}ms exceeded`,
   canceled: 'canceled',
   aborted: 'Request aborted',
+  large: (maximum: number) => `response larger than ${maximum} bytes`,
 }
 /* eslint-enable lingui/no-unlocalized-strings */
 
@@ -181,6 +191,59 @@ export const httpErrors = {
     ),
   canceled: (config: HttpRequestConfig) =>
     new HttpError(messages.canceled, 'ERR_CANCELED', config),
+  large: (config: HttpRequestConfig, maximum: number) =>
+    new HttpError(messages.large(maximum), 'ERR_RESPONSE_TOO_LARGE', config),
+}
+
+/**
+ * The most bytes of an answer read whole into the page's memory when the
+ * request names no maximum of its own: a JSON answer can carry what a peer
+ * relayed, and the page holds all of it at once.
+ */
+export const answerMaximum = 64 * 1024 * 1024
+
+/** The most of a failure's body read: the server's account of a refusal is short. */
+const refusalMaximum = 1024 * 1024
+
+/**
+ * The most bytes of [config]'s answer read whole, a failure's or a success's:
+ * by this page, or by the shell for a request it carries (shell-fetch.ts).
+ */
+export function readable(config: HttpRequestConfig, failed: boolean): number {
+  const maximum = config.maximum ?? answerMaximum
+  return failed ? Math.min(maximum, refusalMaximum) : maximum
+}
+
+/**
+ * [response]'s body, read no further than one chunk past [maximum] bytes: a
+ * longer one fails as too large, the rest of it never read.
+ */
+async function bounded(
+  response: Response,
+  maximum: number,
+  config: HttpRequestConfig
+): Promise<Uint8Array<ArrayBuffer>> {
+  if (!response.body) return new Uint8Array(await response.arrayBuffer())
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let length = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    length += value.byteLength
+    if (length > maximum) {
+      await reader.cancel().catch(() => {})
+      throw httpErrors.large(config, maximum)
+    }
+    chunks.push(value)
+  }
+  const whole = new Uint8Array(length)
+  let at = 0
+  for (const chunk of chunks) {
+    whole.set(chunk, at)
+    at += chunk.byteLength
+  }
+  return whole
 }
 
 // ---------------------------------------------------------------------------
@@ -374,7 +437,11 @@ export function headerPairs(headers: HttpHeaders | undefined) {
 
 /**
  * A 2xx resolves, anything else rejects with the response attached. With no
- * response type, JSON is parsed and anything else stays text.
+ * response type, JSON is parsed and anything else stays text. A failure's
+ * body is the server's account of it, read the same way whatever type the
+ * request asked for, so a refused download carries the server's reason as
+ * any other refusal does. Each transport hands a failure's body over as
+ * text.
  */
 export function settle(
   config: HttpRequestConfig,
@@ -383,10 +450,11 @@ export function settle(
   headers: Record<string, string>,
   body: string | Blob | ArrayBuffer
 ): HttpResponse {
+  const ok = status >= 200 && status < 300
   let data: unknown = body
-  if (!config.responseType && typeof body === 'string' && body) {
+  if ((!config.responseType || !ok) && typeof data === 'string' && data) {
     try {
-      data = JSON.parse(body)
+      data = JSON.parse(data)
     } catch {
       // Not JSON: the text as it is.
     }
@@ -399,7 +467,7 @@ export function settle(
     headers,
     config: kept,
   }
-  if (status >= 200 && status < 300) return response
+  if (ok) return response
   throw new HttpError(
     messages.status(status),
     status >= 400 && status < 500 ? 'ERR_BAD_REQUEST' : 'ERR_BAD_RESPONSE',
@@ -486,12 +554,16 @@ async function sendFetch(
 
   try {
     const response = await fetch(url, init)
-    const body =
-      config.responseType === 'blob'
+    // A failure's body is the server's account of it, read as text whatever
+    // type was asked for (settle). Only a Blob is read without a bound.
+    const read = () => bounded(response, readable(config, !response.ok), config)
+    const body = !response.ok
+      ? new TextDecoder().decode(await read())
+      : config.responseType === 'blob'
         ? await response.blob()
         : config.responseType === 'arraybuffer'
-          ? await response.arrayBuffer()
-          : await response.text()
+          ? (await read()).buffer
+          : new TextDecoder().decode(await read())
     return settle(
       config,
       response.status,
@@ -573,6 +645,17 @@ function sendXhr(config: HttpRequestConfig): Promise<HttpResponse> {
       : undefined
     if (download) xhr.addEventListener('progress', download.report)
     if (upload) xhr.upload?.addEventListener('progress', upload.report)
+    // An answer read whole stops once past its maximum; a Blob the browser
+    // keeps on disk is not held to it.
+    if (config.responseType !== 'blob') {
+      xhr.addEventListener('progress', (event: ProgressEvent) => {
+        const failed = xhr.status < 200 || xhr.status >= 300
+        const maximum = readable(config, failed)
+        if (event.loaded <= maximum) return
+        finish(() => reject(httpErrors.large(config, maximum)))
+        xhr.abort()
+      })
+    }
 
     let finished = false
     const cancel = () => {
@@ -590,19 +673,24 @@ function sendXhr(config: HttpRequestConfig): Promise<HttpResponse> {
 
     xhr.onload = () =>
       finish(() => {
-        try {
-          resolve(
-            settle(
-              config,
-              xhr.status,
-              xhr.statusText,
-              headerRecord(parseHeaders(xhr.getAllResponseHeaders())),
-              config.responseType ? xhr.response : xhr.responseText
-            )
-          )
-        } catch (error) {
-          reject(error)
+        const headers = headerRecord(parseHeaders(xhr.getAllResponseHeaders()))
+        const body: string | Blob | ArrayBuffer = config.responseType
+          ? xhr.response
+          : xhr.responseText
+        const answer = (read: string | Blob | ArrayBuffer) => {
+          try {
+            resolve(settle(config, xhr.status, xhr.statusText, headers, read))
+          } catch (error) {
+            reject(error)
+          }
         }
+        // A failure's body is the server's account of it, which settle reads
+        // as text: a Blob only once it has been read.
+        const failed = xhr.status < 200 || xhr.status >= 300
+        if (!failed || typeof body === 'string') answer(body)
+        else if (body instanceof Blob) {
+          blobText(body).then(answer, () => answer(body))
+        } else answer(new TextDecoder().decode(body))
       })
     // XMLHttpRequest throws nothing on a dropped connection; its error event
     // is what the browser gives, kept as the cause as axios kept it.
@@ -616,6 +704,18 @@ function sendXhr(config: HttpRequestConfig): Promise<HttpResponse> {
     config.signal?.addEventListener('abort', cancel)
 
     xhr.send((config.data as XMLHttpRequestBodyInit | undefined) ?? null)
+  })
+}
+
+// A Blob's bytes as text, through FileReader, which every environment this
+// runs in has, where some lack Blob.text().
+function blobText(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () =>
+      resolve(typeof reader.result === 'string' ? reader.result : '')
+    reader.onerror = () => reject(reader.error)
+    reader.readAsText(blob)
   })
 }
 

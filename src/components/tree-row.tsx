@@ -25,6 +25,7 @@ import { useLingui } from '@lingui/react/macro'
 import { entityAddress, entityAssets } from '../lib/entity-endpoints'
 import { EntityAvatar } from './entity-avatar'
 import { personName } from './entity/entity-queries'
+import { checklistItems } from './entity/checklist'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 
 export interface TreeRowField {
@@ -46,12 +47,6 @@ export interface TreeRowFieldOption {
   colour: string
 }
 
-export interface TreeRowChecklistItem {
-  id: string
-  text: string
-  done: boolean
-}
-
 export interface TreeRowProps {
   object: TreeRowObject
   depth: number
@@ -62,6 +57,12 @@ export interface TreeRowProps {
   options: Record<string, TreeRowFieldOption[]>
   /** Names by entity id; empty while loading, absent where none will come. */
   peopleMap?: Record<string, string>
+  /**
+   * The tree's objects' titles by id. An object field holds another object's
+   * id, which is shown as that object's title, and as empty where the tree
+   * does not hold it: an id is no name.
+   */
+  titles?: ReadonlyMap<string, string>
   classMap: Record<string, string>
   titleFieldId?: string
   /** Optional prefix for object number display (e.g. "PROJ"). Enables the ID column when set. */
@@ -98,6 +99,9 @@ export interface TreeRowProps {
   onClick: (objectId: string) => void
   onDragStart: (objectId: string) => void
   onDragOver: (objectId: string, position: 'before' | 'after' | 'on') => void
+  /** A row released on this one: the only event that moves anything. */
+  onDrop?: () => void
+  /** The drag is over, dropped or abandoned (Escape, released outside). */
   onDragEnd: () => void
 }
 
@@ -161,6 +165,7 @@ export const TreeRow = memo(function TreeRow({
   fields,
   options,
   peopleMap,
+  titles,
   classMap,
   titleFieldId,
   prefix,
@@ -179,6 +184,7 @@ export const TreeRow = memo(function TreeRow({
   onClick,
   onDragStart,
   onDragOver,
+  onDrop,
   onDragEnd,
   moves,
   section,
@@ -291,29 +297,27 @@ export const TreeRow = memo(function TreeRow({
       }
 
       case 'checklist': {
-        try {
-          const items: TreeRowChecklistItem[] = JSON.parse(value)
-          if (items.length === 0) {
-            return <span className='text-muted-foreground'>—</span>
-          }
-          const doneCount = items.filter((item) => item.done).length
-          const allDone = doneCount === items.length
-          return (
-            <span
-              className={cn(
-                'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset',
-                allDone
-                  ? 'bg-success/10 text-success ring-success/30'
-                  : 'bg-muted text-muted-foreground ring-border'
-              )}
-            >
-              <CheckSquare className='size-3' />
-              {doneCount}/{items.length}
-            </span>
-          )
-        } catch {
+        // One reader decides what a checklist holds, as the board card and
+        // the editor count it.
+        const items = checklistItems(value)
+        if (items.length === 0) {
           return <span className='text-muted-foreground'>—</span>
         }
+        const doneCount = items.filter((item) => item.done).length
+        const allDone = doneCount === items.length
+        return (
+          <span
+            className={cn(
+              'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset',
+              allDone
+                ? 'bg-success/10 text-success ring-success/30'
+                : 'bg-muted text-muted-foreground ring-border'
+            )}
+          >
+            <CheckSquare className='size-3' />
+            {doneCount}/{items.length}
+          </span>
+        )
       }
 
       case 'checkbox':
@@ -334,6 +338,12 @@ export const TreeRow = memo(function TreeRow({
               : value}
           </span>
         )
+      }
+
+      case 'object': {
+        const named = titles?.get(value)
+        if (!named) return <span className='text-muted-foreground'>—</span>
+        return withTruncationTooltip(named, 80, 'text-muted-foreground')
       }
 
       case 'text':
@@ -437,7 +447,10 @@ export const TreeRow = memo(function TreeRow({
         onDragStart(object.id)
       }}
       onDragOver={handleDragOver}
-      onDrop={() => onDragEnd()}
+      onDrop={(e) => {
+        e.preventDefault()
+        onDrop?.()
+      }}
       onDragEnd={() => onDragEnd()}
     >
       {isDragBefore ? (

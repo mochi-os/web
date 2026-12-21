@@ -765,7 +765,10 @@ export function EntityObjectsPage<TObject extends EntityObject>({
   // moves and reparents alike: on a subscribed container each is forwarded
   // to the owner, and two sent together could reach it the other way round.
   // A write waiting its turn is drawn from the drop all the same, since
-  // onMutate runs at once and only the request waits.
+  // onMutate runs at once and only the request waits. Each write names its
+  // container in its variables: the page stays mounted when the reader opens
+  // another container, and a write still waiting then takes the new render's
+  // options, so a container read from the render would send it there.
   const writeScope = { id: `move:${containerId}` }
 
   // Move object mutation. An empty value keeps the column, as a reorder
@@ -773,6 +776,7 @@ export function EntityObjectsPage<TObject extends EntityObject>({
   const moveMutation = useMutation({
     scope: writeScope,
     mutationFn: async ({
+      container: into,
       objectId,
       field,
       value,
@@ -784,6 +788,7 @@ export function EntityObjectsPage<TObject extends EntityObject>({
       parent,
       scope,
     }: {
+      container: string
       objectId: string
       field: string
       value: string
@@ -795,7 +800,7 @@ export function EntityObjectsPage<TObject extends EntityObject>({
       parent?: string
       scope?: string
     }) => {
-      await api.moveObject(containerId, objectId, {
+      await api.moveObject(into, objectId, {
         field,
         value,
         clear: clear ? 'true' : undefined,
@@ -947,10 +952,10 @@ export function EntityObjectsPage<TObject extends EntityObject>({
       refuse(write)
       toast.error(getErrorMessage(err, labels.moveFailed))
     },
-    onSettled: (_answered, _err, _variables, write) => {
+    onSettled: (_answered, _err, variables, write) => {
       moves.current = moves.current.filter((item) => item !== write)
       queryClient.invalidateQueries({
-        queryKey: ['objects', containerId],
+        queryKey: ['objects', variables.container],
       })
     },
   })
@@ -959,13 +964,15 @@ export function EntityObjectsPage<TObject extends EntityObject>({
   const reparentMutation = useMutation({
     scope: writeScope,
     mutationFn: async ({
+      container: into,
       objectId,
       parentId,
     }: {
+      container: string
       objectId: string
       parentId: string | null
     }) => {
-      await api.updateObject(containerId, objectId, {
+      await api.updateObject(into, objectId, {
         parent: parentId || '',
       })
       return entityObjectsFetches()
@@ -1000,9 +1007,9 @@ export function EntityObjectsPage<TObject extends EntityObject>({
       refuse(write)
       toast.error(getErrorMessage(err, labels.moveFailed))
     },
-    onSettled: () => {
+    onSettled: (_answered, _err, variables) => {
       queryClient.invalidateQueries({
-        queryKey: ['objects', containerId],
+        queryKey: ['objects', variables.container],
       })
     },
   })
@@ -1378,6 +1385,7 @@ export function EntityObjectsPage<TObject extends EntityObject>({
     scope?: string
   ) => {
     moveMutation.mutate({
+      container: containerId,
       objectId,
       // The column field only for a drop in a column drawn for a value, or a
       // clear, so the server takes the drop's neighbours from the cards
@@ -1414,6 +1422,7 @@ export function EntityObjectsPage<TObject extends EntityObject>({
       place?: EntityPlace
     ) => {
       mutateMove({
+        container: containerId,
         objectId,
         field: statusFieldId,
         value: newStatus,
@@ -1421,11 +1430,15 @@ export function EntityObjectsPage<TObject extends EntityObject>({
         place: place && { ...place },
       })
     },
-    [mutateMove]
+    [mutateMove, containerId]
   )
 
   const handleReparent = (objectId: string, newParentId: string | null) => {
-    reparentMutation.mutate({ objectId, parentId: newParentId })
+    reparentMutation.mutate({
+      container: containerId,
+      objectId,
+      parentId: newParentId,
+    })
   }
 
   // Reorder among the object's siblings, between the two it was dropped
@@ -1437,6 +1450,7 @@ export function EntityObjectsPage<TObject extends EntityObject>({
     scope?: string
   ) => {
     moveMutation.mutate({
+      container: containerId,
       objectId,
       field: '',
       value: '',
@@ -1545,9 +1559,11 @@ export function EntityObjectsPage<TObject extends EntityObject>({
     setSort(viewSortState(design.views.find((v) => v.id === viewId)))
   }
 
-  const handleAddColumn = (name: string, colour: string) => {
+  // The dialog waits on the request: it stays open and pending until the
+  // server answers, and keeps the name typed when it refuses.
+  const handleAddColumn = async (name: string, colour: string) => {
     if (!boardClass) return
-    createColumnMutation.mutate({
+    await createColumnMutation.mutateAsync({
       classId: boardClass.id,
       fieldId: columnField,
       name,

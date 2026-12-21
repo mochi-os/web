@@ -223,6 +223,7 @@ describe('EntityBoardCard', () => {
     )
     const card = screen.getByRole('button', { name: 'Deal' })
     expect(card).toHaveAttribute('tabindex', '0')
+    expect(card).toHaveAttribute('data-card-focus')
     fireEvent.keyDown(card, { key: 'Enter' })
     fireEvent.keyDown(card, { key: ' ' })
     expect(onClick).toHaveBeenCalledTimes(2)
@@ -234,6 +235,85 @@ describe('EntityBoardCard', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Won' }))
     expect(onMove).toHaveBeenCalledWith('won')
     expect(onClick).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows how many sub-items it holds beside its menu, and nothing for none', () => {
+    const parent = createMockEntityObject({ id: 'p', values: { title: 'Ticket' } })
+    const kids = ['a', 'b'].map((id) =>
+      createMockEntityObject({ id, parent: 'p', values: { title: `Task ${id}` } })
+    )
+    const card = (children: typeof kids) => (
+      <EntityBoardCard
+        object={parent}
+        fields={[
+          createMockEntityField({ id: 'title', name: 'Title', card: 1 }),
+        ]}
+        options={{}}
+        fallbackTitle={() => 'Ticket'}
+        children={children}
+        childrenByParent={{ p: children }}
+        moves={[{ id: 'done', name: 'Done' }]}
+        onMove={vi.fn()}
+      />
+    )
+    const { rerender } = render(card(kids))
+    const menu = screen.getByRole('button', { name: 'More actions' })
+    expect(menu.parentElement?.textContent).toBe('2')
+    rerender(card([]))
+    expect(
+      screen.getByRole('button', { name: 'More actions' }).parentElement
+        ?.textContent
+    ).toBe('')
+  })
+
+  // A button's descendants are presentational to a screen reader, so a card
+  // that was itself the button hid its menu and its child cards inside it.
+  it('holds no control inside another', () => {
+    const onClick = vi.fn()
+    const onChildClick = vi.fn()
+    const parent = createMockEntityObject({
+      id: 'p',
+      values: { title: 'Parent' },
+    })
+    const kid = createMockEntityObject({
+      id: 'k',
+      parent: 'p',
+      values: { title: 'Kid' },
+    })
+    render(
+      <EntityBoardCard
+        object={parent}
+        fields={[
+          createMockEntityField({ id: 'title', name: 'Title', card: 1 }),
+        ]}
+        options={{}}
+        fallbackTitle={(object) => (object.id === 'p' ? 'Parent' : 'Kid')}
+        onClick={onClick}
+        onChildClick={onChildClick}
+        children={[kid]}
+        childrenByParent={{ p: [kid] }}
+        moves={[{ id: 'won', name: 'Won' }]}
+        onMove={() => {}}
+      />
+    )
+    const controls = screen.getAllByRole('button')
+    expect(controls.map((c) => c.textContent || c.getAttribute('aria-label')))
+      .toEqual(expect.arrayContaining(['Parent', 'Kid', 'More actions']))
+    for (const control of controls) {
+      expect(
+        control.querySelector('button, [role="button"], [tabindex]')
+      ).toBeNull()
+    }
+    // The page's j/k keys focus the first control in a card's wrapper: the
+    // parent's own, before its children's.
+    expect(document.querySelector('[data-card-focus]')).toBe(
+      screen.getByRole('button', { name: 'Parent' })
+    )
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Kid' }), {
+      key: 'Enter',
+    })
+    expect(onChildClick).toHaveBeenCalledTimes(1)
+    expect(onClick).not.toHaveBeenCalled()
   })
 
   // A count that recursed through children named in a cycle overflowed the

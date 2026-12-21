@@ -350,6 +350,8 @@ describe('DiffViewer files', () => {
     const header = toggle.closest<HTMLElement>('.sticky')!
     expect(header).not.toBeNull()
     expect(header.className).toContain('var(--page-header-height')
+    // and under the page's own pinned bar, where it has one.
+    expect(header.className).toContain('var(--sticky-bar-height,0px)')
     for (
       let element = header.parentElement;
       element && element !== container;

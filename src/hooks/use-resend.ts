@@ -20,25 +20,19 @@ export function mintId(): string {
  * content describes what is sent, in a form JSON can compare: files by name,
  * size and date (see fileKey), not as File objects, which all write as {}.
  * done(content) forgets the id once the send is known to have gone through.
- * known(id), where given, says whether the page already shows what the id
- * names: then the first send went through, though its answer was lost, and
- * the same content sent now is a new send, made with an id of its own.
  */
 export function useResend() {
   const pending = useRef(new Map<string, string>())
 
-  const id = useCallback(
-    (content: unknown, known?: (id: string) => boolean): string => {
-      const key = JSON.stringify(content)
-      let held = pending.current.get(key)
-      if (!held || known?.(held)) {
-        held = mintId()
-        pending.current.set(key, held)
-      }
-      return held
-    },
-    []
-  )
+  const id = useCallback((content: unknown): string => {
+    const key = JSON.stringify(content)
+    let held = pending.current.get(key)
+    if (!held) {
+      held = mintId()
+      pending.current.set(key, held)
+    }
+    return held
+  }, [])
 
   const done = useCallback((content: unknown) => {
     pending.current.delete(JSON.stringify(content))

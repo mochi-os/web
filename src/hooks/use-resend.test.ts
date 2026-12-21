@@ -27,14 +27,11 @@ describe('useResend', () => {
     expect(result.current.id({ body: 'Hello' })).not.toBe(first)
   })
 
-  it('mints anew once the page shows what the id names', () => {
+  // The content alone decides: an app settles a resend by the id it sent,
+  // through done, not by asking the hook whether the page shows it.
+  it('takes the content alone', () => {
     const { result } = renderHook(() => useResend())
-    const first = result.current.id({ body: 'Thanks!' })
-    // Not yet on the page: the same content is the same send.
-    expect(result.current.id({ body: 'Thanks!' }, () => false)).toBe(first)
-    // On the page: the first went through, and this is a new send.
-    const shown = (id: string) => id === first
-    expect(result.current.id({ body: 'Thanks!' }, shown)).not.toBe(first)
+    expect(result.current.id).toHaveLength(1)
   })
 
   it('hands back the same functions from one render to the next', () => {

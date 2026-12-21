@@ -64,7 +64,11 @@ export function SortSelector({
       icon: <Clock className='size-4' />,
     },
     { value: 'hot', label: t`Hot`, icon: <Flame className='size-4' /> },
-    { value: 'top', label: t`Top`, icon: <Trophy className='size-4' /> },
+    {
+      value: 'top',
+      label: t({ message: 'Top', context: 'sort order' }),
+      icon: <Trophy className='size-4' />,
+    },
   ]
   const visibleOptions = [
     ...(options

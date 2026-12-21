@@ -54,9 +54,9 @@ const MAX_DEPTH = 8
 
 const FENCE_OPEN = /^ {0,3}```[^`]*$/
 const FENCE_CLOSE = /^ {0,3}```\s*$/
-const QUOTE_LINE = /^ {0,3}>(?: (.*)|$)/
-const BULLET_LINE = /^ {0,3}[-*+] +(\S.*)$/
-const NUMBERED_LINE = /^ {0,3}(\d{1,9})[.)] +(\S.*)$/
+const QUOTE_LINE = /^ {0,3}>(?: (.*)|$)/s
+const BULLET_LINE = /^ {0,3}[-*+] +(\S.*)$/s
+const NUMBERED_LINE = /^ {0,3}(\d{1,9})[.)] +(\S.*)$/s
 
 const LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:'])
 
@@ -168,9 +168,29 @@ function parseBlocks(lines: string[], depth: number): FormattedBlock[] {
 // anything else is kept, so a Windows path reads as typed.
 const ESCAPABLE = new Set('\\`*_~[]()>#+-.!|{}@'.split(''))
 
-const WORD = /[\p{L}\p{N}]/u
+// A letter or a decimal digit, as the server's plain text (chat's
+// text_plain) reads a word: a superscript or numeral such as ² or Ⅻ is not
+// one.
+const WORD = /[\p{L}\p{Nd}]/u
 const isWord = (char: string | undefined) =>
   char !== undefined && WORD.test(char)
+
+// The character that ends at index, or starts at it, a surrogate pair
+// whole: a letter outside the Basic Multilingual Plane, such as 𝗵, is a word
+// character as the server, reading by code point, takes it.
+const charBefore = (source: string, index: number): string | undefined => {
+  if (index <= 0) return undefined
+  const low = source.charCodeAt(index - 1)
+  if (index >= 2 && low >= 0xdc00 && low <= 0xdfff) {
+    const high = source.charCodeAt(index - 2)
+    if (high >= 0xd800 && high <= 0xdbff) return source.slice(index - 2, index)
+  }
+  return source[index - 1]
+}
+const charAt = (source: string, index: number): string | undefined => {
+  const point = source.codePointAt(index)
+  return point === undefined ? undefined : String.fromCodePoint(point)
+}
 const isSpace = (char: string | undefined) =>
   char === undefined || /\s/.test(char)
 
@@ -387,7 +407,7 @@ function matchEmphasis(
   end: number
 } | null {
   const char = source[start]
-  const afterWord = isWord(source[start - 1])
+  const afterWord = isWord(charBefore(source, start))
 
   const candidates: Delimiter[] =
     char === '*' ? ['**', '*'] : char === '_' ? ['__', '_'] : ['~~']
@@ -438,7 +458,7 @@ function findCloser(
       !isSpace(source[j - 1]) &&
       source[j + length] !== char &&
       (length === 2 || source[j - 1] !== char) &&
-      (INTRAWORD.has(delimiter) || !isWord(source[j + length]))
+      (INTRAWORD.has(delimiter) || !isWord(charAt(source, j + length)))
     ) {
       return j
     }
