@@ -42,7 +42,7 @@ async function fileGone(url: string): Promise<boolean> {
   const carried = await shellGet(url, [], { revalidate: true })
   if (carried) return carried.status === 404
   try {
-    const response = await fetch(url, { cache: 'no-store' })
+    const response = await fetch(url, { cache: 'no-store' }) // method-ok: the app's own built file, served as a file, not an action
     return response.status === 404
   } catch {
     return false
