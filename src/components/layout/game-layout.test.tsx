@@ -85,3 +85,45 @@ describe('GameLayout groups', () => {
     expect(groups()).toEqual({ Active: ['a', 's', 'f'] })
   })
 })
+
+describe('GameLayout stats link', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  // The untitled group at the bottom, which holds New game.
+  function footer() {
+    const { sidebarData } = shellProps.mock.lastCall![0] as {
+      sidebarData: SidebarData
+    }
+    return sidebarData.navGroups[sidebarData.navGroups.length - 1].items
+  }
+
+  it('has no stats link unless the app names one', () => {
+    render(
+      <GameLayout
+        games={games}
+        gameTitle={(game) => game.id}
+        labels={labels}
+        onNewGame={() => {}}
+      />
+    )
+
+    expect(footer().map((item) => item.title)).toEqual(['New'])
+  })
+
+  it('links to /stats above New game when the app names it', () => {
+    render(
+      <GameLayout
+        games={games}
+        gameTitle={(game) => game.id}
+        labels={{ ...labels, stats: 'Stats' }}
+        onNewGame={() => {}}
+      />
+    )
+
+    const items = footer()
+    expect(items.map((item) => item.title)).toEqual(['Stats', 'New'])
+    expect(items[0]).toMatchObject({ url: '/stats' })
+  })
+})

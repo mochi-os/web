@@ -6,7 +6,7 @@
 // has neither. Every string arrives resolved from the app.
 
 import { useMemo, type FC, type ReactNode } from 'react'
-import { Plus } from 'lucide-react'
+import { ChartColumn, Plus } from 'lucide-react'
 import { AuthenticatedLayout } from './authenticated-layout'
 import type { SidebarData } from './types'
 import { useSidebar } from '../ui/sidebar'
@@ -25,6 +25,11 @@ export interface GameLayoutLabels {
   active: string
   completed: string
   newGame: string
+  /**
+   * The stats page link beside New game. Omit it and the sidebar has no link,
+   * so an app only shows one once it has a `/stats` route.
+   */
+  stats?: string
 }
 
 const opponentIconCache = new Map<string, FC>()
@@ -120,7 +125,7 @@ export function GameLayout<G extends GameSummary>({
   websocketStatus,
   children,
 }: GameLayoutProps<G>) {
-  const { active, completed, newGame } = labels
+  const { active, completed, newGame, stats } = labels
 
   const sidebarData: SidebarData = useMemo(() => {
     // A game whose id cannot be one path segment has no page to link to.
@@ -166,6 +171,7 @@ export function GameLayout<G extends GameSummary>({
       title: '',
       separator: true,
       items: [
+        ...(stats ? [{ title: stats, url: '/stats', icon: ChartColumn }] : []),
         {
           title: newGame,
           onClick: onNewGame,
@@ -186,6 +192,7 @@ export function GameLayout<G extends GameSummary>({
     active,
     completed,
     newGame,
+    stats,
   ])
 
   return (
