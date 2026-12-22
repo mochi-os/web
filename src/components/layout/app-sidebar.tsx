@@ -51,7 +51,8 @@ function CollapseBtn() {
             'absolute -end-3 top-1/2 z-50 -translate-y-1/2',
             'h-6 w-6 rounded-full border bg-background shadow-md',
             'hover:bg-hover hover:text-hover-foreground',
-            'inline-flex'
+            'inline-flex',
+            'opacity-0 transition-opacity group-hover:opacity-100 group-data-[state=collapsed]:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100'
           )}
           onClick={toggleSidebar}
         >
