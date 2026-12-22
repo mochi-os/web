@@ -20,6 +20,12 @@ type DomainRouteInfo = {
   entity: string
   fingerprint: string
   class: string
+  /**
+   * The path the route matched, as the page's mochi:domain meta carries it
+   * outside the shell: '/' for a whole-domain route, '/shop' beside it on
+   * the same host. Absent from an older core, and the page then takes '/'.
+   */
+  path?: string
 }
 
 export type ColorTheme = {
@@ -126,7 +132,18 @@ type ShellInitData = {
    * from an older shell, and requests then go to the frame's window.
    */
   port?: boolean
+  /**
+   * Whether the shell takes what moves its chrome (the top URL, the title,
+   * the menu) on the page's own channel (shellChrome). Absent from an older
+   * shell, which takes it through the frame's window only.
+   */
+  chrome?: boolean
   sidebarOpen?: boolean
+  /**
+   * The width the user dragged the sidebar to, in CSS pixels, shared by every
+   * app. Null when they never have, absent from an older shell.
+   */
+  sidebarWidth?: number | null
   domain?: DomainRouteInfo | null
   locale?: LocalePreferences | null
   /**
@@ -246,6 +263,74 @@ export function shellRequest(message: Record<string, unknown>): void {
   window.parent.postMessage(message, shellOrigin())
 }
 
+/**
+ * Send what moves the shell's chrome: the top URL, the title, the menu, the
+ * leave prompt, the theme and language. On the page's own channel when the
+ * shell's init says it takes them there, so no page the frame holds later
+ * can send them in this page's name; to an older shell, and from a page
+ * served with no channel, through the window, as they always went. A page
+ * with a channel holds what it sends before the init until the init says
+ * which way it goes (chromeHold).
+ */
+export function shellChrome(message: Record<string, unknown>): void {
+  if (chromeHeld && typeof shellSend() === 'function') {
+    chromeHold(message)
+    return
+  }
+  chromeSend(message)
+}
+
+function shellSend(): ((message: unknown) => void) | undefined {
+  return (window as unknown as { __mochi_send?: (message: unknown) => void })
+    .__mochi_send
+}
+
+function chromeSend(message: Record<string, unknown>): void {
+  const send = shellSend()
+  if (shellInitData?.chrome === true && typeof send === 'function') {
+    send(message)
+    return
+  }
+  window.parent.postMessage(message, shellOrigin())
+}
+
+// Chrome sent before the shell's init, which a page sends as it mounts (its
+// title), while the init is still on its way. The init says whether the
+// shell takes chrome on the page's channel, so until then it is held rather
+// than sent through the window, which a shell that takes it on the channel
+// does not hear. A step (a navigation, a leave answer) keeps its place, up to
+// the bound; what states how the chrome stands (the title, the theme,
+// immersive) keeps only its latest. Null once the init has come.
+const CHROME_STEPS = new Set([
+  'navigate',
+  'navigate-external',
+  'navigate-top',
+  'navigate-back',
+  'leave-answer',
+])
+const CHROME_HELD_MAXIMUM = 32
+let chromeHeld: Record<string, unknown>[] | null = []
+
+function chromeHold(message: Record<string, unknown>): void {
+  const held = chromeHeld
+  if (!held) return
+  if (!CHROME_STEPS.has(message.type as string)) {
+    const earlier = held.findIndex((item) => item.type === message.type)
+    if (earlier >= 0) {
+      held[earlier] = message
+      return
+    }
+  }
+  if (held.length < CHROME_HELD_MAXIMUM) held.push(message)
+}
+
+// The init has come: send what was held, the way it says.
+function chromeRelease(): void {
+  const held = chromeHeld
+  chromeHeld = null
+  for (const message of held ?? []) chromeSend(message)
+}
+
 /** Initialize the shell bridge. Sends 'ready' and waits for 'init' from shell. */
 export function initShellBridge(): Promise<ShellInitData> {
   if (shellInitPromise) return shellInitPromise
@@ -286,6 +371,8 @@ export function initShellBridge(): Promise<ShellInitData> {
       } else {
         shellInitData = data as ShellInitData
       }
+      // Before anything the page sends once it hears the init.
+      chromeRelease()
       // A no-op once settled, which is what makes the late path safe.
       resolve(shellInitData)
     }
@@ -334,15 +421,18 @@ let backOtherwise: (() => void) | null = null
  * past the page it first loaded, so the site cannot walk the user off it;
  * there it answers 'navigate-back-refused', and `otherwise` runs, the page's
  * own way out (its app's home, say). A shell that predates the answer stays
- * silent, and nothing happens, as before.
+ * silent, and nothing happens, as before. Outside the shell the tab decides:
+ * back where it holds a page before this one, else `otherwise`, since a tab
+ * opened straight on a link has nowhere to go back to.
  */
 export function shellNavigateBack(otherwise?: () => void): void {
   if (!isInShell()) {
-    window.history.back()
+    if (window.history.length > 1 || !otherwise) window.history.back()
+    else otherwise()
     return
   }
   backOtherwise = otherwise ?? null
-  window.parent.postMessage({ type: 'navigate-back' }, shellOrigin())
+  shellChrome({ type: 'navigate-back' })
 }
 
 /**
@@ -352,13 +442,13 @@ export function shellNavigateBack(otherwise?: () => void): void {
  */
 export function shellSetUnsaved(unsaved: boolean): void {
   if (!isInShell()) return
-  window.parent.postMessage({ type: 'unsaved', value: unsaved }, shellOrigin())
+  shellChrome({ type: 'unsaved', value: unsaved })
 }
 
 /** Answer the shell's 'leave-request': leave, or stay on the page. */
 export function shellAnswerLeave(proceed: boolean): void {
   if (!isInShell()) return
-  window.parent.postMessage({ type: 'leave-answer', proceed }, shellOrigin())
+  shellChrome({ type: 'leave-answer', proceed })
 }
 
 /** Send a cross-app navigation event to the shell */
@@ -367,7 +457,7 @@ export function shellNavigateExternal(url: string): void {
     window.location.href = url
     return
   }
-  window.parent.postMessage({ type: 'navigate-external', url }, shellOrigin())
+  shellChrome({ type: 'navigate-external', url })
 }
 
 /**
@@ -389,21 +479,31 @@ export function shellNavigateTop(url: string): void {
     window.location.href = url
     return
   }
-  window.parent.postMessage({ type: 'navigate-top', url }, shellOrigin())
+  shellChrome({ type: 'navigate-top', url })
 }
 
 /** Update the document title (syncs to shell) */
 export function shellSetTitle(title: string): void {
   document.title = title
   if (isInShell()) {
-    window.parent.postMessage({ type: 'title', title }, shellOrigin())
+    shellChrome({ type: 'title', title })
   }
 }
 
 /** Notify the shell of sidebar state changes */
 export function shellSetSidebarState(open: boolean): void {
   if (isInShell()) {
-    window.parent.postMessage({ type: 'sidebar-state', open }, shellOrigin())
+    shellChrome({ type: 'sidebar-state', open })
+  }
+}
+
+/** Tell the shell the width the user dragged the sidebar to, or null to go
+ * back to the default. The shell keeps it for every app. */
+export function shellSetSidebarWidth(width: number | null): void {
+  if (isInShell()) {
+    // Chrome like sidebar-state: a shell that takes chrome on the page's
+    // channel no longer reads it from the frame's window.
+    shellChrome({ type: 'sidebar-width', width })
   }
 }
 
@@ -412,10 +512,7 @@ export function shellSetSidebarState(open: boolean): void {
  * persisted collapse state. */
 export function shellSetSidebarPresent(present: boolean): void {
   if (isInShell()) {
-    window.parent.postMessage(
-      { type: 'sidebar-present', present },
-      shellOrigin()
-    )
+    shellChrome({ type: 'sidebar-present', present })
   }
 }
 
@@ -425,14 +522,14 @@ export function shellSetSidebarPresent(present: boolean): void {
  * menu hidden. Prefer the `useShellImmersive` hook. */
 export function shellSetImmersive(on: boolean): void {
   if (isInShell()) {
-    window.parent.postMessage({ type: 'immersive', on }, shellOrigin())
+    shellChrome({ type: 'immersive', on })
   }
 }
 
 /** Broadcast locale preference changes to the shell (which forwards to all iframes) */
 export function shellSetLocale(locale: LocalePreferences): void {
   if (isInShell()) {
-    window.parent.postMessage({ type: 'locale-set', locale }, shellOrigin())
+    shellChrome({ type: 'locale-set', locale })
   }
 }
 
@@ -442,7 +539,7 @@ export function shellSetLocale(locale: LocalePreferences): void {
  */
 export function shellSetLanguage(language: string): void {
   if (isInShell()) {
-    window.parent.postMessage({ type: 'language-set', language }, shellOrigin())
+    shellChrome({ type: 'language-set', language })
   }
 }
 
@@ -463,9 +560,25 @@ let clipboardIdCounter = 0
 const clipboardCallbacks = new Map<number, (ok: boolean) => void>()
 const SHELL_CLIPBOARD_TIMEOUT_MS = 5_000
 
-function fallbackExecCommandCopy(text: string): boolean {
+function fallbackExecCommandCopy(
+  text: string,
+  formats?: Record<string, string>
+): boolean {
   if (typeof document === 'undefined' || !document.body) return false
   if (typeof document.execCommand !== 'function') return false
+
+  // Further formats ride on the copy event: the text as plain text, and each
+  // under its own type, which a page of this browser reads back on paste.
+  const carry = (event: Event) => {
+    const data = (event as ClipboardEvent).clipboardData
+    if (!data || !formats) return
+    data.setData('text/plain', text)
+    for (const [type, value] of Object.entries(formats)) {
+      data.setData(type, value)
+    }
+    event.preventDefault()
+  }
+  if (formats) document.addEventListener('copy', carry, true)
 
   const textArea = document.createElement('textarea')
   const activeElement =
@@ -483,16 +596,21 @@ function fallbackExecCommandCopy(text: string): boolean {
   textArea.style.position = 'fixed'
   textArea.style.left = '-999999px'
   textArea.style.top = '-999999px'
-  // Append inside the open modal dialog rather than document.body: a Radix
-  // Dialog traps focus in its content scope, and a textarea outside it loses
-  // focus, so execCommand('copy') returns true having copied nothing.
-  const dialog =
+  // Append inside the open modal dialog or menu rather than document.body: a
+  // Radix Dialog traps focus in its content scope, and so does a DropdownMenu
+  // or ContextMenu while open - and a menu item's onSelect runs before the menu
+  // closes. A textarea outside the trap loses focus, so execCommand('copy')
+  // returns true having copied nothing. The nearest scope to the focused
+  // element wins, so a menu opened inside a dialog takes the textarea itself.
+  const trap =
     (activeElement &&
-      activeElement.closest('[role="dialog"], [role="alertdialog"]')) ||
+      activeElement.closest(
+        '[role="dialog"], [role="alertdialog"], [role="menu"]'
+      )) ||
     document.querySelector(
-      '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+      '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"]'
     )
-  const container = dialog || document.body
+  const container = trap || document.body
   container.appendChild(textArea)
 
   textArea.focus()
@@ -503,6 +621,7 @@ function fallbackExecCommandCopy(text: string): boolean {
   } catch {
     return false
   } finally {
+    if (formats) document.removeEventListener('copy', carry, true)
     textArea.remove()
 
     if (selection) {
@@ -516,9 +635,16 @@ function fallbackExecCommandCopy(text: string): boolean {
   }
 }
 
-export function shellClipboardWrite(text: string): Promise<boolean> {
-  // Outside shell, use native API directly
+export function shellClipboardWrite(
+  text: string,
+  formats?: Record<string, string>
+): Promise<boolean> {
+  // Outside shell, use native API directly; further formats ride only on a
+  // copy event, so those try that first.
   if (!isInShell()) {
+    if (formats && fallbackExecCommandCopy(text, formats)) {
+      return Promise.resolve(true)
+    }
     if (navigator.clipboard && navigator.clipboard.writeText) {
       return navigator.clipboard.writeText(text).then(
         () => true,
@@ -531,7 +657,7 @@ export function shellClipboardWrite(text: string): Promise<boolean> {
   // In the shell the Clipboard API is blocked, and a postMessage round trip
   // loses the click's transient activation, which Chromium 122+ rejects.
   // execCommand('copy') is not origin-gated and runs inside the click handler.
-  if (fallbackExecCommandCopy(text)) return Promise.resolve(true)
+  if (fallbackExecCommandCopy(text, formats)) return Promise.resolve(true)
 
   // execCommand failed (rare — usually means no document.body or a browser
   // that disabled it). Fall back to the parent proxy as a best effort.
@@ -1006,13 +1132,6 @@ export function installShellLinkInterceptor(): void {
       const href = target.getAttribute('href')
       if (!href) return
 
-      // External links — force new tab so they don't load inside the shell iframe
-      if (href.startsWith('http://') || href.startsWith('https://')) {
-        target.setAttribute('target', '_blank')
-        target.setAttribute('rel', 'noopener noreferrer')
-        return
-      }
-
       // Resolved as the browser will follow it: //host/path, /\host/path and
       // a tab or newline inside the slashes all name another host, and a
       // relative ../other/path another app, which a test of the text misses.
@@ -1024,7 +1143,11 @@ export function installShellLinkInterceptor(): void {
       }
       // mailto:, tel: and the like are left to the browser, as before.
       if (url.protocol !== 'http:' && url.protocol !== 'https:') return
-      if (url.origin !== shellOrigin()) {
+      // A link written out whole, this server's included (in a post or a
+      // feed's item), opens a new tab rather than loading inside the frame.
+      // Its scheme in any case: the browser reads HTTPS:// as https://.
+      const absolute = /^[a-z][a-z0-9+.-]*:/i.test(href.trim())
+      if (absolute || url.origin !== shellOrigin()) {
         target.setAttribute('target', '_blank')
         target.setAttribute('rel', 'noopener noreferrer')
         return
@@ -1076,10 +1199,7 @@ export function installShellNavigationSync(): void {
     params.delete(RELOAD_PARAM)
     const query = params.toString()
     const path = location.pathname + (query ? `?${query}` : '') + location.hash
-    window.parent.postMessage(
-      { type: 'navigate', path, replace },
-      shellOrigin()
-    )
+    shellChrome({ type: 'navigate', path, replace })
   }
 
   // Mirror both push and replace locally with origReplaceState: the iframe must

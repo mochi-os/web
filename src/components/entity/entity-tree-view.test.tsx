@@ -1,7 +1,7 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { createEvent } from '@testing-library/react'
 import { getItem, removeItem, setItem } from '../../lib/shell-storage'
 import {
@@ -10,6 +10,7 @@ import {
   fireEvent,
   waitFor,
   createMockEntityDesign,
+  createMockEntityField,
   createMockEntityObject,
 } from './entity-test-utils'
 import { EntityTreeView } from './entity-tree-view'
@@ -57,7 +58,18 @@ describe('EntityTreeView', () => {
   // Two parents with a child each, the second stored open, in a container no
   // other test uses.
   const stored = 'tests:opened:tree:expanded'
-  afterEach(() => removeItem(stored))
+  // The page as core serves it: storage outside the shell keys on the app id
+  // the page names, and keeps nothing without one.
+  beforeEach(() => {
+    const meta = document.createElement('meta')
+    meta.name = 'mochi:app:identifier'
+    meta.content = '1tests'
+    document.head.append(meta)
+  })
+  afterEach(() => {
+    removeItem(stored)
+    document.head.querySelector('meta[name="mochi:app:identifier"]')?.remove()
+  })
   const family = () => [
     createMockEntityObject({ id: 'p1', rank: 'A', values: { title: 'Parent one' } }),
     createMockEntityObject({ id: 'k1', parent: 'p1', rank: 'B', values: { title: 'Child one' } }),
@@ -76,6 +88,36 @@ describe('EntityTreeView', () => {
         onCardClick={vi.fn()}
       />
     )
+
+  // An object field holds another object's id, which a row drew as its text.
+  it("shows an object field as the object's title, and empty for one the tree does not hold", async () => {
+    const design = createMockEntityDesign()
+    design.fields.task = [
+      ...design.fields.task,
+      createMockEntityField({ id: 'blocker', name: 'Blocker', fieldtype: 'object' }),
+    ]
+    const missing = 'x'.repeat(32)
+    render(
+      <EntityTreeView
+        design={design}
+        containerId='objects'
+        storagePrefix='tests'
+        objects={[
+          createMockEntityObject({ id: 'a'.repeat(32), rank: 'A', values: { title: 'Fix the roof' } }),
+          createMockEntityObject({ id: 'b'.repeat(32), rank: 'B', values: { title: 'Order slates', blocker: 'a'.repeat(32) } }),
+          createMockEntityObject({ id: 'c'.repeat(32), rank: 'C', values: { title: 'Paint', blocker: missing } }),
+        ]}
+        peopleMap={{}}
+        viewFields='title,blocker'
+        onCardClick={vi.fn()}
+      />
+    )
+    await screen.findByText('Paint')
+    expect(row('b'.repeat(32)).textContent).toContain('Fix the roof')
+    expect(row('c'.repeat(32)).textContent).not.toContain(missing)
+    expect(row('c'.repeat(32)).textContent).toContain('—')
+    expect(document.body.textContent).not.toContain('a'.repeat(32))
+  })
 
   it('opens a row clicked before the open rows are read, and keeps those open', async () => {
     setItem(stored, JSON.stringify(['p2']))
@@ -188,6 +230,7 @@ describe('EntityTreeView', () => {
     const over = createEvent.dragOver(target, { dataTransfer })
     Object.defineProperty(over, 'clientY', { value: 2 })
     fireEvent(target, over)
+    fireEvent.drop(target, { dataTransfer })
     fireEvent.dragEnd(row('c3'), { dataTransfer })
     // Above the parent's first child; in the flattened section list the row
     // above it is the parent itself. Every row of the section is p1's child,
@@ -229,12 +272,62 @@ describe('EntityTreeView', () => {
     fireEvent(target, over)
     // The line is drawn above Gamma, in the Done section.
     expect(target.querySelector('.bg-primary')).not.toBeNull()
+    fireEvent.drop(target, { dataTransfer })
     fireEvent.dragEnd(row('a'), { dataTransfer })
     expect(onMoveObject).toHaveBeenCalledWith('a', 'status', 'done', {
       after: 'b',
       before: 'c',
     })
     expect(onReorder).not.toHaveBeenCalled()
+  })
+
+  // Escape mid-drag, or a release outside the list, fires dragend alone. It
+  // acted on the last row hovered: a reorder, a reparent, or a write of that
+  // row's section into the item's field.
+  it('moves nothing for a drag abandoned without a drop', async () => {
+    const objects = [
+      createMockEntityObject({ id: 'a', rank: 'A', values: { title: 'Alpha', status: 'todo' } }),
+      createMockEntityObject({ id: 'b', rank: 'B', values: { title: 'Beta', status: 'done' } }),
+      createMockEntityObject({ id: 'c', rank: 'C', values: { title: 'Gamma', status: 'done' } }),
+      createMockEntityObject({ id: 'd', rank: 'D', values: { title: 'Delta', status: 'todo' } }),
+    ]
+    const onMoveObject = vi.fn()
+    const onReorder = vi.fn()
+    const onReparent = vi.fn()
+    render(
+      <EntityTreeView
+        design={createMockEntityDesign({ hierarchy: { task: ['', 'task'] } })}
+        containerId='abandoned'
+        storagePrefix='tests'
+        objects={objects}
+        peopleMap={{}}
+        viewFields='title'
+        statusField='status'
+        onCardClick={vi.fn()}
+        onReorder={onReorder}
+        onReparent={onReparent}
+        onMoveObject={onMoveObject}
+      />
+    )
+    await screen.findByText('Gamma')
+    for (const [target, y] of [
+      ['c', 2],
+      ['d', 2],
+      ['d', 20],
+    ] as const) {
+      const el = row(target)
+      el.getBoundingClientRect = () =>
+        ({ top: 0, height: 40, bottom: 40, left: 0, right: 0, width: 0, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
+      fireEvent.dragStart(row('a'), { dataTransfer })
+      const over = createEvent.dragOver(el, { dataTransfer })
+      Object.defineProperty(over, 'clientY', { value: y })
+      fireEvent(el, over)
+      // The line or the highlight is drawn; then the drag is abandoned.
+      fireEvent.dragEnd(row('a'), { dataTransfer })
+    }
+    expect(onMoveObject).not.toHaveBeenCalled()
+    expect(onReorder).not.toHaveBeenCalled()
+    expect(onReparent).not.toHaveBeenCalled()
   })
 
   // A move with no drag: the keyboard's way, and a touch screen's, where an
@@ -308,6 +401,7 @@ describe('EntityTreeView', () => {
     const over = createEvent.dragOver(target, { dataTransfer })
     Object.defineProperty(over, 'clientY', { value: 2 })
     fireEvent(target, over)
+    fireEvent.drop(target, { dataTransfer })
     fireEvent.dragEnd(row('a'), { dataTransfer })
     // Above b, below c: drawn in reverse, that is a key after b's and
     // before c's.
@@ -331,6 +425,7 @@ describe('EntityTreeView', () => {
       value: { top: 2, middle: 20, bottom: 38 }[edge],
     })
     fireEvent(el, over)
+    fireEvent.drop(el, { dataTransfer })
     fireEvent.dragEnd(row(dragged), { dataTransfer })
   }
 

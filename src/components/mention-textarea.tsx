@@ -107,6 +107,7 @@ export {
   getMentionQuery,
   mentionDisplayTokenPattern,
   mentionIds,
+  mentionMaximum,
   mentionQueryPattern,
   mentionToken,
   resolveMentionsFromBody,

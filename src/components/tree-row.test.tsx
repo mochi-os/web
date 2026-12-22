@@ -102,6 +102,66 @@ describe('TreeRow', () => {
     expect(screen.getByText('1,234,567.50')).toBeInTheDocument()
   })
 
+  // The list reads a checklist as the board card and the editor do: an item
+  // written with checked counts as done, a null or string item is skipped
+  // rather than throwing the whole cell to a dash.
+  it('counts a checklist as the board card does', () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <I18nProvider i18n={i18n}>
+          <table>
+            <tbody>
+              <TreeRow
+                object={{
+                  id: 'o1',
+                  class: 'c',
+                  values: {
+                    checked: JSON.stringify([
+                      { text: 'A', checked: true },
+                      { text: 'B', checked: true },
+                      { text: 'C', checked: true },
+                    ]),
+                    mixed: JSON.stringify([
+                      { text: 'A', done: true },
+                      null,
+                      'stray',
+                      { text: 'B', done: false },
+                    ]),
+                  },
+                }}
+                depth={0}
+                hasChildren={false}
+                isExpanded={false}
+                anySiblingHasChildren={false}
+                fields={[
+                  { id: 'checked', name: 'Checked', fieldtype: 'checklist' },
+                  { id: 'mixed', name: 'Mixed', fieldtype: 'checklist' },
+                ]}
+                options={{}}
+                peopleMap={{}}
+                classMap={{ c: 'Class' }}
+                showId={false}
+                isDragOver={false}
+                isDragBefore={false}
+                isDragAfter={false}
+                canReorder={false}
+                canReparent={false}
+                onToggleExpand={() => {}}
+                onClick={() => {}}
+                onDragStart={() => {}}
+                onDragOver={() => {}}
+                onDragEnd={() => {}}
+              />
+            </tbody>
+          </table>
+        </I18nProvider>
+      </QueryClientProvider>
+    )
+    expect(screen.getByText('3/3')).toBeInTheDocument()
+    expect(screen.getByText('1/2')).toBeInTheDocument()
+    expect(screen.queryByText('—')).toBeNull()
+  })
+
   // A date field holds a calendar day. Read as midnight on the device and
   // written in the user's zone, it showed the day before wherever the zone
   // was behind the device's; a value that is no day threw in render and took

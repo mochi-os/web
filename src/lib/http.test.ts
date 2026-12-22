@@ -13,8 +13,10 @@ import {
   HttpError,
   isHttpError,
   rewritesPath,
+  Unanswered,
 } from './http'
 import { createHttpClient } from './http-client'
+import { getErrorMessage } from './handle-server-error'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -180,6 +182,246 @@ describe('the response', () => {
   })
 })
 
+// An answer read whole is held in the page's memory at once, and a JSON
+// answer can carry what a peer relayed: it is read no further than its
+// maximum. A Blob the browser keeps on disk is not held to it.
+describe('a large answer', () => {
+  const large = { code: 'ERR_RESPONSE_TOO_LARGE' }
+
+  it('is read no further than its maximum', async () => {
+    fakeNetwork(() => ({ body: 'x'.repeat(20) }))
+    const client = createHttpClient()
+    await expect(client.get('/x', { maximum: 8 })).rejects.toMatchObject(large)
+    expect((await client.get('/x', { maximum: 20 })).data).toBe('x'.repeat(20))
+  })
+
+  it('as bytes is read no further than its maximum', async () => {
+    fakeNetwork(() => ({ body: 'bytes' }))
+    const client = createHttpClient()
+    await expect(
+      client.get('/x', { maximum: 4, responseType: 'arraybuffer' })
+    ).rejects.toMatchObject(large)
+    const kept = await client.get('/x', { maximum: 5, responseType: 'arraybuffer' })
+    expect((kept.data as ArrayBuffer).byteLength).toBe(5)
+  })
+
+  it('as a Blob is not held to it', async () => {
+    fakeNetwork(() => ({ body: 'bytes' }))
+    const kept = await createHttpClient().get('/x', { maximum: 2, responseType: 'blob' })
+    expect((kept.data as Blob).size).toBe(5)
+  })
+
+  it("of a failure is read no further than a megabyte, whatever the request's maximum", async () => {
+    fakeNetwork((request) => ({
+      status: 500,
+      body: request.url === '/long' ? 'x'.repeat(1024 * 1024 + 1) : 'short',
+    }))
+    const client = createHttpClient()
+    await expect(client.get('/long')).rejects.toMatchObject(large)
+    await expect(client.get('/short')).rejects.toMatchObject({ response: { status: 500 } })
+  })
+
+  it('by XMLHttpRequest stops once past its maximum', async () => {
+    const network = fakeNetwork(() => new Promise(() => {}))
+    const result = createHttpClient().get('/x', { maximum: 8, onDownloadProgress: () => {} })
+    const xhr = network.xhrs[network.xhrs.length - 1]
+    xhr.progress('download', 8)
+    xhr.progress('download', 9)
+    await expect(result).rejects.toMatchObject(large)
+  })
+})
+
+// An upload that holds its dialog open until it settles must settle: a
+// connection lost without word would otherwise hold it for as long as the
+// system takes to give up on the socket. The limit is the upload's alone: once
+// the body is sent the server finishes its work whatever becomes of the
+// connection, so cutting the wait for its answer would report as failed a
+// request that succeeded, and a retry would do it twice.
+describe('an idle limit', () => {
+  function upload(idle: number, signal?: AbortSignal) {
+    let answer: (reply: { body: unknown }) => void = () => {}
+    const network = fakeNetwork(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        })
+    )
+    const sent = createHttpClient()
+      .post('/x', new FormData(), {
+        idle,
+        signal,
+        onUploadProgress: () => {},
+      })
+      .catch((e: unknown) => e)
+    return {
+      sent,
+      progress: (loaded: number) =>
+        network.xhrs[0].progress('upload', loaded, 4),
+      answer: () => answer({ body: { ok: true } }),
+    }
+  }
+
+  it('fails an upload that stops moving as a dropped connection', async () => {
+    vi.useFakeTimers()
+    const { sent, progress } = upload(1000)
+    progress(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    const error = (await sent) as HttpError
+    expect(error).toBeInstanceOf(HttpError)
+    // As a dropped connection: the person is told to check it.
+    expect(error.code).toBe('ERR_NETWORK')
+    expect(error.message).toBe('Network Error')
+  })
+
+  it('waits on an upload still moving, however long it takes', async () => {
+    vi.useFakeTimers()
+    const { sent, progress, answer } = upload(1000)
+    for (let loaded = 1; loaded < 4; loaded++) {
+      await vi.advanceTimersByTimeAsync(800)
+      progress(loaded)
+    }
+    await vi.advanceTimersByTimeAsync(800)
+    answer()
+    // 3.2 seconds in all, never a second without progress.
+    expect(await sent).toMatchObject({ data: { ok: true } })
+  })
+
+  it('waits for the answer however long it takes once the body is sent', async () => {
+    vi.useFakeTimers()
+    const { sent, progress, answer } = upload(1000)
+    progress(4)
+    // The server's work: a minute, where the limit is a second.
+    await vi.advanceTimersByTimeAsync(60_000)
+    answer()
+    expect(await sent).toMatchObject({ data: { ok: true } })
+  })
+
+  it('sets no limit on a request with no upload to watch', async () => {
+    vi.useFakeTimers()
+    let answer: (reply: { body: unknown }) => void = () => {}
+    fakeNetwork(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        })
+    )
+    const sent = createHttpClient().post('/x', {}, { idle: 1000 })
+    await vi.advanceTimersByTimeAsync(60_000)
+    answer({ body: { ok: true } })
+    expect((await sent).data).toEqual({ ok: true })
+  })
+
+  it("leaves a caller's own cancel a cancel", async () => {
+    const controller = new AbortController()
+    const { sent } = upload(60_000, controller.signal)
+    controller.abort()
+    expect(((await sent) as HttpError).code).toBe('ERR_CANCELED')
+  })
+})
+
+// A request safe to send again (a create carrying the id its sender minted)
+// may also bound the wait for its answer: the work may be done and only the
+// answer lost, and sending it again finds the work done.
+describe('an answer limit', () => {
+  it('fails a request with no answer in time as a dropped connection', async () => {
+    vi.useFakeTimers()
+    fakeNetwork(() => new Promise(() => {}))
+    const failed = createHttpClient()
+      .post('/x', {}, { answer: 1000 })
+      .catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(1000)
+    const error = (await failed) as HttpError
+    expect(error.code).toBe('ERR_NETWORK')
+    // Said as no answer, not as anything about what was sent.
+    expect(error.cause).toBeInstanceOf(Unanswered)
+  })
+
+  it('counts from the end of the upload, not its start', async () => {
+    vi.useFakeTimers()
+    let answer: (reply: { body: unknown }) => void = () => {}
+    const { xhrs } = fakeNetwork(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        })
+    )
+    const sent = createHttpClient()
+      .post('/x', new FormData(), {
+        idle: 1000,
+        answer: 1000,
+        onUploadProgress: () => {},
+      })
+      .catch((e: unknown) => e)
+    for (const loaded of [1, 2, 3]) {
+      await vi.advanceTimersByTimeAsync(800)
+      xhrs[0].progress('upload', loaded, 4)
+    }
+    await vi.advanceTimersByTimeAsync(800)
+    xhrs[0].progress('upload', 4, 4)
+    // 3.2 seconds of upload, then most of the answer's second.
+    await vi.advanceTimersByTimeAsync(900)
+    answer({ body: { ok: true } })
+    expect(await sent).toMatchObject({ data: { ok: true } })
+  })
+
+  // A caller that shows no progress bar still sends a file: counted from the
+  // moment of sending, the limit ended an upload still moving, failed as no
+  // answer.
+  it('counts from the end of a large upload whose caller does not listen to it', async () => {
+    vi.useFakeTimers()
+    let answer: (reply: { body: unknown }) => void = () => {}
+    const { xhrs } = fakeNetwork(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        })
+    )
+    const form = new FormData()
+    form.append('file', new Blob([new Uint8Array(100 * 1024)]), 'photo.jpg')
+    const sent = createHttpClient()
+      .post('/x', form, { answer: 1000 })
+      .catch((e: unknown) => e)
+    for (const loaded of [1, 2, 3]) {
+      await vi.advanceTimersByTimeAsync(800)
+      xhrs[0].progress('upload', loaded, 4)
+    }
+    await vi.advanceTimersByTimeAsync(800)
+    xhrs[0].progress('upload', 4, 4)
+    await vi.advanceTimersByTimeAsync(900)
+    answer({ body: { ok: true } })
+    expect(await sent).toMatchObject({ data: { ok: true } })
+  })
+
+  it('counts from the moment of sending for a small body, sent by fetch', async () => {
+    vi.useFakeTimers()
+    const { sent, xhrs } = fakeNetwork(() => new Promise(() => {}))
+    const form = new FormData()
+    form.append('body', 'Hello')
+    const failed = createHttpClient()
+      .post('/x', form, { answer: 1000 })
+      .catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(((await failed) as HttpError).cause).toBeInstanceOf(Unanswered)
+    expect(xhrs).toHaveLength(0)
+    expect(sent[0].by).toBe('fetch')
+  })
+
+  it('fails an answer that does not come within its limit of the upload ending', async () => {
+    vi.useFakeTimers()
+    const { xhrs } = fakeNetwork(() => new Promise(() => {}))
+    const failed = createHttpClient()
+      .post('/x', new FormData(), {
+        idle: 1000,
+        answer: 1000,
+        onUploadProgress: () => {},
+      })
+      .catch((e: unknown) => e)
+    xhrs[0].progress('upload', 4, 4)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(((await failed) as HttpError).code).toBe('ERR_NETWORK')
+  })
+})
+
 describe('a failure', () => {
   it('outside 2xx carries the response, with status and data repeated', async () => {
     fakeNetwork(() => ({
@@ -200,6 +442,31 @@ describe('a failure', () => {
     expect(error.response?.data).toEqual({ error: 'gone' })
     expect(error.config.url).toBe('/x')
   })
+
+  // A download or an export the server refuses: its reason, in the reader's
+  // language, came back as a Blob no one read, and the person saw only the
+  // caller's fallback.
+  it.each([
+    ['fetch', {}],
+    ['XMLHttpRequest', { onDownloadProgress: () => {} }],
+  ])(
+    "of a request for bytes carries the server's reason (%s)",
+    async (_by, transport) => {
+      fakeNetwork(() => ({
+        status: 403,
+        body: { error: 'access_denied', message: 'Access denied' },
+      }))
+      const error = (await createHttpClient()
+        .get('/x', { responseType: 'blob', ...transport })
+        .catch((e: unknown) => e)) as HttpError
+      expect(error).toBeInstanceOf(HttpError)
+      expect(error.data).toEqual({
+        error: 'access_denied',
+        message: 'Access denied',
+      })
+      expect(getErrorMessage(error, 'Failed to export')).toBe('Access denied')
+    }
+  )
 
   it('of the server is ERR_BAD_RESPONSE', async () => {
     fakeNetwork(() => ({ status: 503, body: {} }))
@@ -572,6 +839,11 @@ describe('a path the browser would rewrite', () => {
     ['/projects/E/-/view?app=a/../b#x/../y'],
     ['/projects/'],
     ['/projects/E/-/objects/a%5Cb/update'],
+    // Core splits the escaped path before decoding each segment, so an
+    // encoded slash stays inside its segment there.
+    ['/projects/E/-/objects/x%2Fcomments%2Fy/delete'],
+    ['/projects/E/-/objects/x%2fy/delete'],
+    ['/feeds/E/-/members/https%3A%2F%2Fexample.org%2Fusers%2Fu/asset/avatar'],
     ['/projects/E/-/objects/a b/update'],
     ['/projects/E/-/objects/café/update'],
     ['/projects/E/-/objects/a"<>`{}|/update'],
@@ -593,9 +865,6 @@ describe('a path the browser would rewrite', () => {
     ['a backslash', '/projects/E/-/objects/..\\..\\-\\access\\set'],
     ['a lone backslash', '/projects/E/-/objects/a\\b'],
     ['an empty segment', '/projects/E/-/objects//delete'],
-    // Core decodes the path before splitting it.
-    ['an encoded slash', '/projects/E/-/objects/x%2Fcomments%2Fy/delete'],
-    ['a lower-case encoded slash', '/projects/E/-/objects/x%2fy/delete'],
     ['a tab inside two dots', '/projects/E/-/objects/.\t./-/delete'],
     ['a newline', '/projects/E/-/objects/a\nb'],
     ['a relative climb', 'E/../../feeds/-/delete'],

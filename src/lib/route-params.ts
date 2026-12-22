@@ -22,6 +22,12 @@ export const paramShapes = {
     /^[0-9A-Za-z]{9}$|^[0-9A-Za-z]{3}-[0-9A-Za-z]{3}-[0-9A-Za-z]{3}$/,
   /** A row id such as a post, comment or game: core's "id". */
   id: /^[0-9a-z]{32}$/,
+  /**
+   * A positive whole number, such as a version, in the digits an address
+   * writes it with and no more of them than a number holds exactly: no sign,
+   * no leading zero and nothing after it, which parseInt would let through.
+   */
+  natural: /^[1-9][0-9]{0,14}$/,
 } as const
 
 function matches(shape: ParamShape, value: string): boolean {

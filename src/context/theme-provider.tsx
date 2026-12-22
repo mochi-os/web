@@ -18,7 +18,7 @@ import {
   isThemeFontSize,
   isThemeProperty,
   onShellMessage,
-  shellOrigin,
+  shellChrome,
 } from '../lib/shell-bridge'
 
 type Theme = 'dark' | 'light' | 'system'
@@ -248,7 +248,7 @@ export function ThemeProvider({ children, ...props }: ThemeProviderProps) {
   const setTheme = useCallback((theme: Theme) => {
     _setTheme(theme)
     if (isInShell()) {
-      window.parent.postMessage({ type: 'theme-set', theme }, shellOrigin())
+      shellChrome({ type: 'theme-set', theme })
     }
   }, [])
 
@@ -257,13 +257,10 @@ export function ThemeProvider({ children, ...props }: ThemeProviderProps) {
     if (isInShell()) {
       // hueBg: read by shells and app builds older than 2026-09; drop after
       // one release.
-      window.parent.postMessage(
-        {
-          type: 'color-theme-set',
-          colorTheme: ct && { ...ct, hueBg: ct.background },
-        },
-        shellOrigin()
-      )
+      shellChrome({
+        type: 'color-theme-set',
+        colorTheme: ct && { ...ct, hueBg: ct.background },
+      })
     }
   }, [])
 

@@ -71,3 +71,85 @@ describe('NavGroup sub-items', () => {
     expect(await screen.findByText('Leaf')).toBeInTheDocument()
   })
 })
+
+describe('NavGroup links', () => {
+  // Feeds keeps the feed picked in its sidebar as the one it opens on, and
+  // only a pick: a link the row is not followed by leaves it alone.
+  it('tells the app a link was followed, as a link, not an action', () => {
+    const picked = vi.fn()
+    render(
+      <I18nProvider i18n={i18n}>
+        <SidebarProvider defaultOpen>
+          <NavGroup
+            title='Group'
+            items={[
+              { title: 'Feed', url: '/feed', onSelect: picked },
+              { title: 'Other', url: '/other' },
+            ]}
+          />
+        </SidebarProvider>
+      </I18nProvider>
+    )
+    const feed = screen.getByText('Feed').closest('a')!
+    expect(feed.hasAttribute('data-router-link')).toBe(true)
+    expect(feed.getAttribute('href')).toBe('/feed')
+    expect(picked).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Other'))
+    expect(picked).not.toHaveBeenCalled()
+    fireEvent.click(feed)
+    expect(picked).toHaveBeenCalledTimes(1)
+  })
+})
+
+// A sidebar row that failed to load its list (forums, feeds) carries the
+// server's reason in meta. An action row drew only its title, and the
+// tooltip, the only label a collapsed sidebar shows, named only the title.
+describe('NavGroup action rows', () => {
+  function showAction(defaultOpen: boolean, tooltipAlways?: boolean) {
+    const retry: NavItem[] = [
+      {
+        title: 'Retry forums load',
+        meta: 'Server unavailable',
+        onClick: () => {},
+        tooltipAlways,
+      },
+    ]
+    render(
+      <I18nProvider i18n={i18n}>
+        <SidebarProvider defaultOpen={defaultOpen}>
+          <NavGroup title='Group' items={retry} />
+        </SidebarProvider>
+      </I18nProvider>
+    )
+    return screen.getByRole('button', { name: /Retry forums load/ })
+  }
+
+  it('shows its meta beside its title', () => {
+    const row = showAction(true)
+    expect(row).toHaveTextContent('Server unavailable')
+  })
+
+  // A mouse over the row, as Radix opens a tooltip for one (the trigger
+  // opens on keyboard focus only where :focus-visible holds).
+  const hover = (row: HTMLElement) =>
+    fireEvent.pointerMove(row, { pointerType: 'mouse' })
+
+  it('names its meta under its title in the collapsed tooltip', async () => {
+    hover(showAction(false))
+    const tooltip = await screen.findByRole('tooltip')
+    expect(tooltip).toHaveTextContent('Retry forums load')
+    expect(tooltip).toHaveTextContent('Server unavailable')
+  })
+
+  it('shows the tooltip on an expanded row only where it asks', async () => {
+    hover(showAction(true))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
+  it('shows the tooltip on an expanded row that asks for it', async () => {
+    hover(showAction(true, true))
+    const tooltip = await screen.findByRole('tooltip')
+    expect(tooltip).toHaveTextContent('Server unavailable')
+  })
+})

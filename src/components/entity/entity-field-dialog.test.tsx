@@ -35,6 +35,58 @@ describe('EditFieldDialog', () => {
     expect(screen.getByLabelText('Name')).toHaveAttribute('maxlength', '100')
   })
 
+  it('offers a select the switch that remembers its last value, keeping its other flags', () => {
+    const onUpdate = vi.fn()
+    const dialog = (
+      field: ReturnType<typeof createMockEntityField>,
+      remember?: string
+    ) => (
+      <EditFieldDialog
+        open
+        onOpenChange={() => {}}
+        field={field}
+        options={[]}
+        onUpdate={onUpdate}
+        onDelete={vi.fn()}
+        onAddOption={vi.fn()}
+        onEditOption={vi.fn()}
+        onDeleteOption={vi.fn()}
+        remember={remember}
+      />
+    )
+    const category = createMockEntityField({
+      id: 'category',
+      name: 'Category',
+      fieldtype: 'enumerated',
+      flags: 'sort',
+    })
+    const { rerender } = render(dialog(category, 'Remember last value'))
+    fireEvent.click(screen.getByRole('switch', { name: 'Remember last value' }))
+    expect(onUpdate).toHaveBeenLastCalledWith({ flags: 'sort,remember' })
+
+    rerender(
+      dialog({ ...category, flags: 'remember,sort' }, 'Remember last value')
+    )
+    fireEvent.click(screen.getByRole('switch', { name: 'Remember last value' }))
+    expect(onUpdate).toHaveBeenLastCalledWith({ flags: 'sort' })
+
+    // A text field holds no option to keep, and an app that passes no words
+    // for the switch offers none.
+    rerender(
+      dialog(
+        createMockEntityField({ id: 'notes', name: 'Notes' }),
+        'Remember last value'
+      )
+    )
+    expect(
+      screen.queryByRole('switch', { name: 'Remember last value' })
+    ).toBeNull()
+    rerender(dialog(category))
+    expect(
+      screen.queryByRole('switch', { name: 'Remember last value' })
+    ).toBeNull()
+  })
+
   // Every keystroke stripped what lay outside a-z, 0-9 and _, so touching an
   // id holding "-" or written in another script renamed the field on leaving.
   it('keeps an id as typed, and refuses one a field cannot hold without renaming', () => {

@@ -5,11 +5,21 @@
 // hover-revealed inline on desktop and collapsed behind a dropdown below the md
 // breakpoint, where there is no hover to reveal them with.
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Trans } from '@lingui/react/macro'
 import { t, plural } from '@lingui/core/macro'
-import { Check, MoreHorizontal, Pencil, Reply, Trash2 } from 'lucide-react'
+import {
+  Check,
+  MoreHorizontal,
+  Paperclip,
+  Pencil,
+  Reply,
+  Trash2,
+} from 'lucide-react'
 import { Button } from '../ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
+import { UploadProgress } from '../ui/upload-progress'
+import { AttachmentComposer, type ComposerItem } from '../attachment-composer'
 import { CommentTreeLayout } from '../comment-tree-layout'
 import { ConfirmDialog } from '../confirm-dialog'
 import {
@@ -20,7 +30,18 @@ import {
 } from '../ui/dropdown-menu'
 import { EntityAvatar } from '../entity-avatar'
 import { useFormat } from '../../hooks/use-format'
+import { useImageObjectUrls } from '../../hooks/use-image-object-urls'
 import { entityAddress, entityAssets } from '../../lib/entity-endpoints'
+import { authenticatedUrl } from '../../lib/shell-bridge'
+import {
+  isImage,
+  isMedia,
+  isVideo,
+  pendingFileKey,
+  removePendingFile,
+} from '../../lib/attachment-utils'
+import { mergePendingFiles } from '../../lib/composer-files'
+import { cn } from '../../lib/utils'
 import { mentionIds } from '../mention-query'
 import {
   MentionTextarea,
@@ -29,7 +50,12 @@ import {
 } from '../mention-textarea'
 import { ENTITY_LIMIT } from '../../lib/entity-api'
 import { textUnchanged } from '../../lib/change-detection'
-import { CommentBox, useDiscardGuard } from '../comment-composer'
+import {
+  CommentBox,
+  dropActiveClass,
+  useComposerDrop,
+  useDiscardGuard,
+} from '../comment-composer'
 import type { Upload } from '../../hooks/use-upload-progress'
 import { EntityCommentAttachments } from './entity-comment-attachments'
 import type { EntityComment } from '../../types/entity-object'
@@ -62,9 +88,18 @@ export interface EntityCommentThreadProps {
   uploadProgress?: Upload | null
   /**
    * `mentions`: the ids of the people picked from the mention list while
-   * editing whose token the text still holds (mentionIds).
+   * editing whose token the text still holds (mentionIds). `files`: added to
+   * the comment's attachments. `remove`: ids of its attachments to delete.
+   * Reject to keep the edit open with its staged changes; the caller reports
+   * the failure.
    */
-  onEdit: (commentId: string, content: string, mentions: string[]) => void
+  onEdit: (
+    commentId: string,
+    content: string,
+    mentions: string[],
+    files: File[],
+    remove: string[]
+  ) => void | Promise<void>
   onDelete: (commentId: string) => void
   people?: Person[]
   depth?: number
@@ -95,15 +130,10 @@ export function EntityCommentThread({
   avatars,
 }: EntityCommentThreadProps) {
   const [collapsed, setCollapsed] = useState(false)
+  // The editor holds the draft and mounts only while editing, so closing it
+  // drops the text, files and removals it staged.
   const [editing, setEditing] = useState(false)
-  const [editBody, setEditBody] = useState('')
-  // The people picked from the mention list during this edit.
-  const [editPicked, setEditPicked] = useState<MentionUser[]>([])
-  const startEdit = () => {
-    setEditing(true)
-    setEditBody(comment.content)
-    setEditPicked([])
-  }
+  const startEdit = () => setEditing(true)
   const [deleting, setDeleting] = useState(false)
   // The reply box owns its files and reports their count; the guard here and
   // the one in the list (which arbitrates switching between reply boxes) read
@@ -262,64 +292,27 @@ export function EntityCommentThread({
         </div>
 
         {editing ? (
-          <div className='space-y-2'>
-            <MentionTextarea
-              className='placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50'
-              value={editBody}
-              onValueChange={setEditBody}
-              maxLength={ENTITY_LIMIT.comment}
-              rows={3}
-              autoFocus
-              people={people}
-              onMentionSelect={(person) =>
-                setEditPicked((previous) =>
-                  previous.some((other) => other.id === person.id)
-                    ? previous
-                    : [...previous, person]
-                )
-              }
-            />
-            <div className='flex justify-end gap-2'>
-              <Button
-                variant='outline'
-                size='sm'
-                className='h-7 text-xs'
-                onClick={() => setEditing(false)}
-              >
-                <Trans>Cancel</Trans>
-              </Button>
-              <Button
-                size='sm'
-                className='h-7 text-xs'
-                disabled={
-                  !editBody.trim() ||
-                  textUnchanged(editBody.trim(), comment.content)
-                }
-                onClick={() => {
-                  const trimmed = editBody.trim()
-                  if (textUnchanged(trimmed, comment.content)) {
-                    setEditing(false)
-                    return
-                  }
-                  onEdit(comment.id, trimmed, mentionIds(trimmed, editPicked))
-                  setEditing(false)
-                }}
-              >
-                <Check className='size-4' />
-                <Trans>Save</Trans>
-              </Button>
-            </div>
-          </div>
+          <EntityCommentEditor
+            comment={comment}
+            containerId={containerId}
+            people={people}
+            progress={uploadProgress}
+            onSave={(content, mentions, files, remove) =>
+              onEdit(comment.id, content, mentions, files, remove)
+            }
+            onClose={() => setEditing(false)}
+          />
         ) : (
-          <p className='text-foreground text-sm leading-relaxed whitespace-pre-wrap'>
-            {renderMentions(comment.content)}
-          </p>
+          <>
+            <p className='text-foreground text-sm leading-relaxed whitespace-pre-wrap'>
+              {renderMentions(comment.content)}
+            </p>
+            <EntityCommentAttachments
+              attachments={comment.attachments}
+              containerId={containerId}
+            />
+          </>
         )}
-
-        <EntityCommentAttachments
-          attachments={comment.attachments}
-          containerId={containerId}
-        />
 
         {!readOnly && (
           <div className='hidden min-h-7 items-center gap-2 pt-0.5 md:flex'>
@@ -438,5 +431,225 @@ export function EntityCommentThread({
     >
       {children}
     </CommentTreeLayout>
+  )
+}
+
+interface EntityCommentEditorProps {
+  comment: EntityComment
+  containerId: string
+  people: Person[]
+  /** Byte progress of the save's upload, when the caller tracks it. */
+  progress?: Upload | null
+  /** Rejects on failure, which keeps the editor open with what it staged. */
+  onSave: (
+    content: string,
+    mentions: string[],
+    files: File[],
+    remove: string[]
+  ) => void | Promise<void>
+  onClose: () => void
+}
+
+/**
+ * The edit box of one comment: its text, the attachments it keeps, the files
+ * it gains and the attachments it loses, all staged here until Save.
+ */
+function EntityCommentEditor({
+  comment,
+  containerId,
+  people,
+  progress,
+  onSave,
+  onClose,
+}: EntityCommentEditorProps) {
+  const [body, setBody] = useState(comment.content)
+  // The people picked from the mention list during this edit.
+  const [picked, setPicked] = useState<MentionUser[]>([])
+  const [files, setFiles] = useState<File[]>([])
+  // Ids of the comment's attachments staged for removal.
+  const [removed, setRemoved] = useState<string[]>([])
+  const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const previewUrls = useImageObjectUrls(files)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  const attachments = comment.attachments ?? []
+  const kept = attachments.filter((a) => !removed.includes(a.id))
+  // Read off the comment as it is now, so an attachment gone since it was
+  // staged is not named to the server, which would refuse the whole edit.
+  const removing = attachments
+    .filter((a) => removed.includes(a.id))
+    .map((a) => a.id)
+
+  const trimmed = body.trim()
+  const changed =
+    !textUnchanged(trimmed, comment.content) ||
+    files.length > 0 ||
+    removing.length > 0
+
+  const addFiles = useCallback((incoming: File[]) => {
+    setFailed(false)
+    setFiles((previous) => mergePendingFiles(previous, incoming))
+  }, [])
+
+  const { isDragActive, dropzoneProps } = useComposerDrop({
+    onFiles: addFiles,
+    disabled: saving,
+  })
+
+  const save = async () => {
+    if (!trimmed || saving) return
+    if (!changed) {
+      onClose()
+      return
+    }
+    setSaving(true)
+    setFailed(false)
+    try {
+      await onSave(trimmed, mentionIds(trimmed, picked), files, removing)
+    } catch {
+      // The caller reported the failure; the edit stays as staged.
+      setFailed(true)
+      setSaving(false)
+      return
+    }
+    setSaving(false)
+    onClose()
+  }
+
+  // Saved attachments first, then the new files: only the new files go into
+  // the body, in this order, so a file's slice is its rank among them.
+  const items: ComposerItem[] = [
+    ...kept.map((attachment) => {
+      const thumbnail = isImage(attachment.type)
+        ? entityAddress(() =>
+            entityAssets.attachment(containerId, attachment.id, 'thumbnail')
+          )
+        : undefined
+      return {
+        key: attachment.id,
+        name: attachment.name,
+        size: attachment.size,
+        type: attachment.type,
+        previewUrl: thumbnail ? authenticatedUrl(thumbnail) : null,
+        // Not part of the upload, so still while the new files pulse.
+        state: 'idle' as const,
+      }
+    }),
+    ...files.map((file, index) => ({
+      key: pendingFileKey(file),
+      name: file.name,
+      size: file.size,
+      type: file.type,
+      previewUrl: isMedia(file.type) ? previewUrls[index] : null,
+      previewKind: isVideo(file.type) ? ('video' as const) : ('image' as const),
+      progress: progress?.slices?.[index],
+    })),
+  ]
+
+  const removeItem = (index: number) => {
+    if (index < kept.length) {
+      const id = kept[index].id
+      setRemoved((previous) => [...previous, id])
+      return
+    }
+    const file = files[index - kept.length]
+    if (file) setFiles((previous) => removePendingFile(previous, file))
+  }
+
+  const attachLabel = comment.parent
+    ? t`Attach reply files`
+    : t`Attach comment files`
+
+  return (
+    <div
+      data-comment-editor=''
+      className={cn('space-y-2', isDragActive && dropActiveClass)}
+      {...dropzoneProps}
+    >
+      <MentionTextarea
+        className='placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50'
+        value={body}
+        onValueChange={(next) => {
+          setFailed(false)
+          setBody(next)
+        }}
+        maxLength={ENTITY_LIMIT.comment}
+        rows={3}
+        autoFocus
+        disabled={saving}
+        people={people}
+        onMentionSelect={(person) =>
+          setPicked((previous) =>
+            previous.some((other) => other.id === person.id)
+              ? previous
+              : [...previous, person]
+          )
+        }
+      />
+      <AttachmentComposer
+        items={items}
+        layout='grid'
+        preview='tile'
+        groupMedia
+        // Red and Retry describe files that did not go; a failed edit with
+        // none has only the toast to say so, as a comment without files does.
+        state={
+          saving ? 'uploading' : failed && files.length > 0 ? 'error' : 'idle'
+        }
+        onRemove={removeItem}
+        onRetry={trimmed ? () => void save() : undefined}
+      />
+      {saving && files.length > 0 && (
+        <UploadProgress progress={progress ?? null} />
+      )}
+      <div className='flex items-center justify-end gap-2'>
+        <input
+          ref={fileRef}
+          type='file'
+          multiple
+          onChange={(event) => {
+            if (event.target.files) addFiles(Array.from(event.target.files))
+            event.target.value = ''
+          }}
+          className='hidden'
+        />
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type='button'
+              variant='ghost'
+              size='icon'
+              className='size-7'
+              onClick={() => fileRef.current?.click()}
+              disabled={saving}
+              aria-label={attachLabel}
+            >
+              <Paperclip className='size-4' />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>{attachLabel}</TooltipContent>
+        </Tooltip>
+        <Button
+          variant='outline'
+          size='sm'
+          className='h-7 text-xs'
+          onClick={onClose}
+          disabled={saving}
+        >
+          <Trans>Cancel</Trans>
+        </Button>
+        <Button
+          size='sm'
+          className='h-7 text-xs'
+          disabled={!trimmed || !changed}
+          loading={saving}
+          icon={<Check className='size-4' />}
+          onClick={() => void save()}
+        >
+          <Trans>Save</Trans>
+        </Button>
+      </div>
+    </div>
   )
 }

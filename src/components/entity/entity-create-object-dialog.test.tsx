@@ -4,7 +4,7 @@
 // The create dialog's contract with a failed attempt: the object the first
 // try created is the one the retry finishes, and the sentence naming the
 // classes a parent may come from is built by the locale, not by joining.
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   act,
@@ -18,6 +18,7 @@ import {
 import { EntityCreateObjectDialog } from './entity-create-object-dialog'
 import type { EntityObject } from '../../types/entity-object'
 import { httpErrors } from '../../lib/http'
+import { connectionErrorMessage } from '../../lib/error-normalizer'
 
 function show(over: Record<string, unknown> = {}) {
   const createObject = vi.fn(async (..._args: unknown[]) => ({
@@ -49,22 +50,25 @@ function show(over: Record<string, unknown> = {}) {
     searchUsers: vi.fn(async () => ({ data: { results: [] } })),
     ...over,
   }
-  const dialog = (
+  const dialog = (open: boolean) => (
     <EntityCreateObjectDialog
       {...(props as Parameters<typeof EntityCreateObjectDialog>[0])}
+      open={open}
     />
   )
   // A test that reads the board's list brings its own client; the nearest
   // provider is the one the dialog uses.
   const client = over.client as QueryClient | undefined
-  render(
+  const tree = (open: boolean) =>
     client ? (
-      <QueryClientProvider client={client}>{dialog}</QueryClientProvider>
+      <QueryClientProvider client={client}>{dialog(open)}</QueryClientProvider>
     ) : (
-      dialog
+      dialog(open)
     )
-  )
-  return { createObject, setValue }
+  const view = render(tree(props.open as boolean))
+  // Opens the same form, as a page does that has held it closed meanwhile.
+  const reopen = () => view.rerender(tree(true))
+  return { createObject, setValue, reopen }
 }
 
 describe('EntityCreateObjectDialog', () => {
@@ -115,14 +119,47 @@ describe('EntityCreateObjectDialog', () => {
 
   // A body the server cuts off mid-transfer reaches the browser as a network
   // failure; the comparison with the client's English "Network Error" never
-  // matched once that text was translated.
-  it('says the files may be too large when the send fails in the network', async () => {
+  // matched once that text was translated. Only files can be too large: an
+  // item sent with none is told about the connection.
+  it('says the files may be too large when their upload fails in the network', async () => {
+    show({
+      uploadAttachments: vi.fn(async () => {
+        throw httpErrors.network({ url: '/upload' })
+      }),
+    })
+    const picker = document.querySelector<HTMLInputElement>('input[type=file]')!
+    fireEvent.change(picker, {
+      target: { files: [new File(['a'], 'a.txt', { type: 'text/plain' })] },
+    })
+    const create = await screen.findByRole('button', { name: 'Create' })
+    fireEvent.submit(create.closest('form') as HTMLFormElement)
+    expect(
+      await screen.findByText(/The files may be too large/)
+    ).toBeInTheDocument()
+  })
+
+  // The files go only in the last step: a failure before it is not theirs.
+  it('tells of the connection when the item, not its files, failed in the network', async () => {
+    const { createObject } = show()
+    createObject.mockRejectedValueOnce(httpErrors.network({ url: '/create' }))
+    const picker = document.querySelector<HTMLInputElement>('input[type=file]')!
+    fireEvent.change(picker, {
+      target: { files: [new File(['a'], 'a.txt', { type: 'text/plain' })] },
+    })
+    const create = await screen.findByRole('button', { name: 'Create' })
+    fireEvent.submit(create.closest('form') as HTMLFormElement)
+    expect(
+      await screen.findByText(connectionErrorMessage())
+    ).toBeInTheDocument()
+  })
+
+  it('tells an item sent without files lost on the network to check the connection', async () => {
     const { createObject } = show()
     createObject.mockRejectedValueOnce(httpErrors.network({ url: '/create' }))
     const create = await screen.findByRole('button', { name: 'Create' })
     fireEvent.submit(create.closest('form') as HTMLFormElement)
     expect(
-      await screen.findByText(/The files may be too large/)
+      await screen.findByText(connectionErrorMessage())
     ).toBeInTheDocument()
   })
 
@@ -400,5 +437,141 @@ describe('EntityCreateObjectDialog with a class that has no position', () => {
       )
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled()
+  })
+
+  // A select the design flags "remember" starts where the last item created
+  // on this device left it, as the calendars app keeps an event's all-day.
+  describe('remembering the last value', () => {
+    // Storage outside the shell keys on the app id the page names, and keeps
+    // nothing without one.
+    beforeEach(() => {
+      localStorage.clear()
+      const meta = document.createElement('meta')
+      meta.name = 'mochi:app:identifier'
+      meta.content = '1tests'
+      document.head.append(meta)
+    })
+    afterEach(() => {
+      document.head.querySelector('meta[name="mochi:app:identifier"]')?.remove()
+    })
+
+    const KEY = 'app:1tests:create:remembered'
+    const design = (flags = 'remember') => {
+      const base = createMockEntityDesign({ hierarchy: { task: [''] } })
+      return {
+        ...base,
+        fields: {
+          task: base.fields.task.map((f) =>
+            f.id === 'priority' ? { ...f, flags } : f
+          ),
+        },
+      }
+    }
+    const keep = (value: string) =>
+      localStorage.setItem(
+        KEY,
+        JSON.stringify({ r1: { task: { priority: value } } })
+      )
+    const stored = () => JSON.parse(localStorage.getItem(KEY) ?? '{}')
+    // Lets the stored values be read, or a write land, before going on.
+    const settle = () =>
+      act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      })
+    // The form a page has held closed while the stored values were read,
+    // then opened: the way it is almost always met.
+    const opened = async (over: Record<string, unknown>) => {
+      const shown = show({ ...over, open: false })
+      await settle()
+      shown.reopen()
+      return shown
+    }
+    const submit = async () => {
+      const create = await screen.findByRole('button', { name: 'Create' })
+      fireEvent.submit(create.closest('form') as HTMLFormElement)
+    }
+    const status = [{ field: 'status', value: 'todo' }]
+    const wrote = (setValue: ReturnType<typeof vi.fn>, field: string) =>
+      setValue.mock.calls.some((call) => call[2] === field)
+
+    it('starts a flagged select on the value the last item was created with', async () => {
+      keep('low')
+      const { setValue } = await opened({
+        design: design(),
+        defaultFields: status,
+      })
+      await submit()
+      await waitFor(() =>
+        expect(setValue).toHaveBeenCalledWith('r1', 'o1', 'priority', 'low')
+      )
+    })
+
+    it('takes it when the value is read only after the form has opened', async () => {
+      keep('low')
+      const { setValue } = show({ design: design(), defaultFields: status })
+      await settle()
+      await submit()
+      await waitFor(() =>
+        expect(setValue).toHaveBeenCalledWith('r1', 'o1', 'priority', 'low')
+      )
+    })
+
+    it('lets the column the item was created in win, and remembers that', async () => {
+      keep('low')
+      const { setValue } = await opened({ design: design() })
+      await submit()
+      await waitFor(() =>
+        expect(setValue).toHaveBeenCalledWith('r1', 'o1', 'priority', 'high')
+      )
+      await waitFor(() => expect(stored().r1.task.priority).toBe('high'))
+    })
+
+    it('ignores an option since deleted', async () => {
+      keep('gone')
+      const { setValue } = await opened({
+        design: design(),
+        defaultFields: status,
+      })
+      await submit()
+      await waitFor(() => expect(setValue).toHaveBeenCalled())
+      expect(wrote(setValue, 'priority')).toBe(false)
+    })
+
+    it('ignores a field the design does not flag', async () => {
+      keep('low')
+      const { setValue } = await opened({
+        design: design('sort'),
+        defaultFields: status,
+      })
+      await submit()
+      await waitFor(() => expect(setValue).toHaveBeenCalled())
+      expect(wrote(setValue, 'priority')).toBe(false)
+    })
+
+    it('remembers a field left empty as empty, over what was kept', async () => {
+      // Kept but since deleted, so the form opens with the field empty.
+      keep('gone')
+      const { setValue } = await opened({
+        design: design(),
+        defaultFields: status,
+      })
+      await submit()
+      await waitFor(() => expect(setValue).toHaveBeenCalled())
+      await waitFor(() => expect(stored().r1.task.priority).toBe(''))
+    })
+
+    it('neither fills nor records a copy, which repeats the copied item', async () => {
+      keep('low')
+      const { setValue } = await opened({
+        design: design(),
+        defaultFields: status,
+        defaultClass: 'task',
+      })
+      await submit()
+      await waitFor(() => expect(setValue).toHaveBeenCalled())
+      expect(wrote(setValue, 'priority')).toBe(false)
+      await settle()
+      expect(stored().r1.task.priority).toBe('low')
+    })
   })
 })

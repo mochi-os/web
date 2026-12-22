@@ -85,6 +85,8 @@ export interface EntityBoardColumnProps<TObject extends EntityObject> {
   borderField?: string
   classMap?: Record<string, EntityClass>
   peopleMap?: Record<string, string>
+  /** The board's objects' titles by id, naming an object field's value. */
+  titles?: ReadonlyMap<string, string>
   childrenByParent?: Record<string, TObject[]>
   hierarchy?: Record<string, string[]>
   onCardClick?: (object: TObject) => void
@@ -123,10 +125,12 @@ export interface EntityBoardColumnProps<TObject extends EntityObject> {
   moves?: { id: string; name: string }[]
 }
 
-/** Accessible names for the collapse control, from each app's own catalog. */
+/** The collapse control's words, from each app's own catalog. */
 export interface EntityBoardCollapseLabels {
   collapse: (columnName: string) => string
   expand: (columnName: string) => string
+  /** The item in a column's own menu, which needs no column name. */
+  menu: string
 }
 
 export function EntityBoardColumn<TObject extends EntityObject>({
@@ -145,6 +149,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
   borderField,
   classMap,
   peopleMap,
+  titles,
   childrenByParent,
   hierarchy,
   onCardClick,
@@ -566,6 +571,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
         borderField={borderField}
         classMap={classMap}
         peopleMap={peopleMap}
+        titles={titles}
         draggable={!!onDrop}
         onClick={() => onCardClick?.(object)}
         onDoubleClick={
@@ -640,7 +646,7 @@ export function EntityBoardColumn<TObject extends EntityObject>({
           onClick={onToggleCollapsed}
           aria-expanded={false}
           aria-label={collapseLabels.expand(name)}
-          className='flex flex-1 flex-col items-center gap-2 bg-primary/10 py-3 text-primary transition-colors hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset'
+          className='group/strip flex flex-1 flex-col items-center gap-2 bg-primary/10 py-3 text-primary transition-colors hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset'
         >
           {colour && (
             <span
@@ -651,7 +657,9 @@ export function EntityBoardColumn<TObject extends EntityObject>({
           <span className='text-sm font-medium [writing-mode:vertical-rl]'>
             {name}
           </span>
-          <span className='text-xs tabular-nums text-muted-foreground'>
+          {/* Shown on hover, and always on touch screens and keyboard
+              focus, where there is no hover to reveal it. */}
+          <span className='text-sm tabular-nums opacity-0 transition-opacity group-hover/strip:opacity-100 group-focus-within/strip:opacity-100 [@media(hover:none)]:opacity-100'>
             {totalCount}
           </span>
         </button>
@@ -698,45 +706,27 @@ export function EntityBoardColumn<TObject extends EntityObject>({
               style={{ backgroundColor: colour }}
             />
           )}
+          <span className='font-medium text-sm'>{name}</span>
+        </div>
+        {/* The count stands apart from the name, so a name ending in a
+            number does not run into it. Count and menu show on hover, while
+            the menu is open, and always on touch screens and keyboard focus,
+            where there is no hover to reveal them. */}
+        <div className='flex items-center gap-1 opacity-0 transition-opacity group-hover/column:opacity-100 group-focus-within/column:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-100'>
           <TooltipProvider delayDuration={0}>
             <Tooltip>
               <TooltipTrigger asChild>
-                <span className='flex items-baseline gap-2'>
-                  <span className='font-medium text-sm'>{name}</span>
-                  <span className='text-xs tabular-nums text-muted-foreground'>
-                    {totalCount}
-                  </span>
-                </span>
+                <span className='px-1 text-sm tabular-nums'>{totalCount}</span>
               </TooltipTrigger>
               <TooltipContent>
                 <Plural value={totalCount} one='# item' other='# items' />
               </TooltipContent>
             </Tooltip>
           </TooltipProvider>
-        </div>
-        <div className='flex items-center gap-1'>
-          {canCollapse && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type='button'
-                  data-column-menu
-                  onClick={onToggleCollapsed}
-                  aria-expanded
-                  aria-label={collapseLabels.collapse(name)}
-                  // Shown on hover, and always on touch screens and keyboard
-                  // focus, where there is no hover to reveal it.
-                  className='rounded p-1 opacity-0 transition-[opacity,background-color] group-hover/column:opacity-100 hover:bg-hover focus-visible:opacity-100 active:bg-interactive-active [@media(hover:none)]:opacity-100'
-                >
-                  <ArrowLeftToLine className='size-4 text-muted-foreground rtl:-scale-x-100' />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>{collapseLabels.collapse(name)}</TooltipContent>
-            </Tooltip>
-          )}
           {!isReordering &&
             (preview ||
               onCreateClick ||
+              canCollapse ||
               onRenameColumn ||
               (unused && onDeleteColumn)) && (
               <DropdownMenu>
@@ -745,9 +735,9 @@ export function EntityBoardColumn<TObject extends EntityObject>({
                     type='button'
                     data-column-menu
                     aria-label={t`Column actions`}
-                    className='rounded p-1 transition-colors hover:bg-hover active:bg-interactive-active'
+                    className='rounded p-1 transition-colors hover:bg-primary/15 active:bg-primary/20'
                   >
-                    <MoreHorizontal className='size-4 text-muted-foreground' />
+                    <MoreHorizontal className='size-4' />
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align='end'>
@@ -757,6 +747,12 @@ export function EntityBoardColumn<TObject extends EntityObject>({
                     >
                       <Plus className='size-4 me-2' />
                       <Trans>Create</Trans>
+                    </DropdownMenuItem>
+                  )}
+                  {canCollapse && (
+                    <DropdownMenuItem onClick={onToggleCollapsed}>
+                      <ArrowLeftToLine className='size-4 me-2 rtl:-scale-x-100' />
+                      {collapseLabels.menu}
                     </DropdownMenuItem>
                   )}
                   {(onRenameColumn || preview) && (

@@ -46,6 +46,29 @@ describe('paramShapes', () => {
     expect(paramShapes.id.test(ID.toUpperCase())).toBe(false)
     expect(paramShapes.id.test(`${ID}x`)).toBe(false)
   })
+
+  it.each(['1', '7', '10', '999999999999999'])(
+    'takes %s as a positive whole number',
+    (value) => {
+      expect(paramShapes.natural.test(value)).toBe(true)
+    }
+  )
+
+  it.each([
+    ['zero', '0'],
+    ['a leading zero', '07'],
+    ['a sign', '-1'],
+    ['a plus', '+1'],
+    ['letters', 'abc'],
+    ['a suffix parseInt drops', '3abc'],
+    ['a fraction', '1.5'],
+    ['an exponent', '1e3'],
+    ['empty', ''],
+    ['more digits than a number holds exactly', '9007199254740993'],
+    ['a trailing newline', '3\n'],
+  ])('refuses %s', (_name, value) => {
+    expect(paramShapes.natural.test(value)).toBe(false)
+  })
 })
 
 describe('guardParams', () => {

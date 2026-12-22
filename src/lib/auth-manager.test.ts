@@ -88,3 +88,93 @@ describe('authManager', () => {
     expect(initialize).not.toHaveBeenCalled()
   })
 })
+
+// The login page keeps the Mastodon server or Bluesky handle a network
+// sign-in began with (network-sign-in.ts), which would name the account to
+// whoever signs in next at this browser.
+describe('signing out', () => {
+  const original = window.location
+  let replace: ReturnType<typeof vi.fn>
+
+  // A manager of its own for each test: one that has signed out stays
+  // signed out, as the page it leaves for is a new one.
+  async function manager() {
+    vi.resetModules()
+    return (await import('./auth-manager')).authManager
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    replace = vi.fn()
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        ...original,
+        href: original.href,
+        origin: original.origin,
+        replace,
+      },
+    })
+    localStorage.clear()
+  })
+  afterEach(() => {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: original,
+    })
+    localStorage.clear()
+    sessionStorage.clear()
+    vi.restoreAllMocks()
+  })
+
+  // Kept as the login page keeps them, through the one module that knows
+  // where, so a move of the keys cannot leave this passing on stale ones.
+  it('forgets what each network sign-in began with, before it leaves', async () => {
+    const signIn = await import('./network-sign-in')
+    signIn.remember('mastodon', 'mastodon.social')
+    signIn.remember('bluesky', 'alice.bsky.social')
+    signIn.hold('mastodon')
+    localStorage.setItem('mochi:shell:theme', 'dark')
+    let kept: (string | null)[] = []
+    replace.mockImplementation(() => {
+      kept = [
+        signIn.remembered('mastodon'),
+        signIn.remembered('bluesky'),
+        signIn.held(),
+      ]
+    })
+    await (await manager()).logout()
+    expect(replace).toHaveBeenCalledWith('/')
+    // THE POINT: gone by the time the browser leaves, the network the tab
+    // held included.
+    expect(kept).toEqual(['', '', null])
+    expect(localStorage.getItem('mochi:shell:theme')).toBe('dark')
+  })
+
+  it('keeps them through a logout the session forced', async () => {
+    const signIn = await import('./network-sign-in')
+    signIn.remember('mastodon', 'mastodon.social')
+    await (await manager()).logout('Session expired')
+    expect(replace).toHaveBeenCalled()
+    // THE POINT: the user did not sign out.
+    expect(signIn.remembered('mastodon')).toBe('mastodon.social')
+  })
+
+  it('signs out where storage is refused', async () => {
+    const storage = Object.getOwnPropertyDescriptor(window, 'localStorage')
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('The operation is insecure.', 'SecurityError')
+      },
+    })
+    try {
+      await (await manager()).logout()
+    } finally {
+      if (storage) Object.defineProperty(window, 'localStorage', storage)
+      else Reflect.deleteProperty(window, 'localStorage')
+    }
+    // THE POINT: the refusal stops nothing.
+    expect(replace).toHaveBeenCalledWith('/')
+  })
+})

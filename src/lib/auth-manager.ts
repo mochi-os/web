@@ -9,6 +9,7 @@ import { setLogoutHandler } from './api-response-interceptors'
 import { getSafeNavigationTarget } from './safe-navigation'
 import { getAuthLoginUrl } from './app-path'
 import { mergeProfileCookie } from './profile-cookie'
+import { forget } from './network-sign-in'
 import { toast } from './toast-utils'
 
 const LOGOUT_REDIRECT_FAILSAFE_MS = 4000
@@ -81,8 +82,15 @@ class AuthManager {
       }
     }
 
-    // 3. Clear local state
+    // 3. Clear local state. A forced logout (session expired) is no sign-out
+    // by the user, who signs in again as before. A deliberate one forgets the
+    // servers and handles network sign-ins began with, so they name nothing
+    // of the account to whoever signs in next, and the network the tab held,
+    // which a login has spent by now.
     useAuthStore.getState().clearAuth()
+    if (!reason) {
+      forget()
+    }
 
     // 4. Redirect (full reload clears in-memory state)
     const redirectTarget = logoutRedirectTarget(reason, redirectUrl)

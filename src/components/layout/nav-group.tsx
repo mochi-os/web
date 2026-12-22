@@ -244,13 +244,21 @@ function NavTitle({ title, meta }: { title: string; meta?: string }) {
   )
 }
 
+// The row's tooltip: its title, and its meta under it, which the collapsed
+// sidebar hides with the title and an expanded row may cut short.
 function navLinkTooltip(
-  item: NavLink
-): string | { children: string; hidden: boolean } {
-  if (item.tooltipAlways) {
-    return { children: item.title, hidden: false }
-  }
-  return item.title
+  item: NavLink | NavAction
+): string | { children: ReactNode; hidden?: boolean } {
+  const children = item.meta ? (
+    <span className='flex flex-col'>
+      <span>{item.title}</span>
+      <span className='text-muted-foreground'>{item.meta}</span>
+    </span>
+  ) : (
+    item.title
+  )
+  if (item.tooltipAlways) return { children, hidden: false }
+  return item.meta ? { children } : item.title
 }
 
 function NavLinkTrailing({ item }: { item: NavLink | NavAction }) {
@@ -318,7 +326,7 @@ function SidebarMenuAction({ item }: { item: NavAction }) {
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
-        tooltip={item.title}
+        tooltip={navLinkTooltip(item)}
         isActive={item.isActive}
         role={item.checked === undefined ? undefined : 'checkbox'}
         aria-checked={item.checked}
@@ -336,7 +344,7 @@ function SidebarMenuAction({ item }: { item: NavAction }) {
       >
         <ItemIcon icon={item.icon} aggregate={item.aggregate} />
         <span className='min-w-0 flex-1 truncate text-start group-data-[collapsible=icon]:hidden'>
-          {item.title}
+          <NavTitle title={item.title} meta={item.meta} />
         </span>
         <NavLinkTrailing item={item} />
       </SidebarMenuButton>
@@ -353,6 +361,10 @@ function SidebarMenuLink({
   pathname: string
 }) {
   const { setOpenMobile } = useSidebar()
+  const followed = () => {
+    item.onSelect?.()
+    setOpenMobile(false)
+  }
   if (item.external) {
     // Use explicit isActive prop if provided, otherwise check pathname
     const isActive = item.isActive ?? checkIsActive(pathname, item)
@@ -364,7 +376,7 @@ function SidebarMenuLink({
           tooltip={navLinkTooltip(item)}
           className={item.className}
         >
-          <a href={item.url as string} onClick={() => setOpenMobile(false)}>
+          <a href={item.url as string} onClick={followed}>
             <ItemIcon icon={item.icon} aggregate={item.aggregate} />
             <span className='min-w-0 flex-1 truncate group-data-[collapsible=icon]:hidden'>
               <NavTitle title={item.title} meta={item.meta} />
@@ -386,11 +398,7 @@ function SidebarMenuLink({
         tooltip={navLinkTooltip(item)}
         className={item.className}
       >
-        <Link
-          preload={false}
-          to={item.url}
-          onClick={() => setOpenMobile(false)}
-        >
+        <Link preload={false} to={item.url} onClick={followed}>
           <ItemIcon icon={item.icon} aggregate={item.aggregate} />
           <span className='min-w-0 flex-1 truncate group-data-[collapsible=icon]:hidden'>
             <NavTitle title={item.title} meta={item.meta} />

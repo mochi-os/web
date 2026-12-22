@@ -407,7 +407,9 @@ export function formatWeekdayShort(date: Date, timezone?: string): string {
 
 // Whether Intl has no narrow weekdays of a language's own and answers the
 // root locale's, English initials, in their place: as it does for Bhojpuri,
-// Pashto, Swahili, Urdu and Yiddish. English's own are the same letters.
+// Pashto, Swahili, Urdu and Yiddish. English's own are the same letters, so
+// English is what a language is compared with: 'und' is no locale any engine
+// carries, and Intl resolves it to the browser's own language, not to root.
 const rootNarrow = new Map<string, boolean>()
 
 function narrowFallsBack(lang: string): boolean {
@@ -430,7 +432,7 @@ function narrowFallsBack(lang: string): boolean {
     } catch {
       english = lang.toLowerCase().startsWith('en')
     }
-    answer = !english && names(lang) === names('und')
+    answer = !english && names(lang) === names('en')
     rootNarrow.set(lang, answer)
   }
   return answer
@@ -819,9 +821,10 @@ export function parseDate(text: string, dateFormat: DateFormat): string | null {
     // Read by position, not by splitting on separators: a short month name may
     // itself hold marks, full stops or a space, as formatDate writes it. The
     // leading digits are the day, the trailing four the year, and what lies
-    // between is the month.
-    const found = /^(\d{1,2})(?!\d)(.*?)(?<!\d)(\d{4})$/su.exec(trimmed)
-    if (!found) return null
+    // between is the month, which must not end in a digit of a longer year.
+    // No lookbehind: Safari before 16.4 cannot compile one.
+    const found = /^(\d{1,2})(?!\d)(.*?)(\d{4})$/su.exec(trimmed)
+    if (!found || /\d$/.test(found[2])) return null
     const month = monthNumber(found[2])
     if (!month) return null
     return civilDay(Number(found[3]), month, Number(found[1]))

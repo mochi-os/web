@@ -231,15 +231,16 @@ function FileHeader({
   onToggle: () => void
   actions?: ComponentType<{ file: DiffFile }>
 }) {
-  // Pinned under the page header while its file scrolls past, so the lines on
-  // screen always have their path above them. The bar is opaque and the tint
-  // sits inside it: the lines must not show through. It stays under the
-  // page's own pinned bars.
+  // Pinned under the page header, and under the page's own pinned bar where
+  // it has one, while its file scrolls past, so the lines on screen always
+  // have their path above them. The bar is opaque and the tint sits inside
+  // it: the lines must not show through.
   const corners = collapsed ? 'rounded-lg' : 'rounded-t-lg'
   return (
     <StickyBar
+      nested
       data-slot='diff-file-header'
-      className={cn('z-10', corners, !collapsed && 'border-b')}
+      className={cn(corners, !collapsed && 'border-b')}
     >
       <div
         className={cn('bg-muted/50 flex items-center overflow-hidden', corners)}

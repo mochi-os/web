@@ -166,7 +166,7 @@ describe('a request refused before it was sent', () => {
   // the person sees the caller's own translated words, never that text.
   function refusal(): unknown {
     try {
-      return path`${'../delete'}/-/view`
+      return path`${'..'}/-/view`
     } catch (error) {
       return error
     }

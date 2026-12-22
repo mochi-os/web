@@ -122,6 +122,7 @@ export * from './lib/game-route'
 export * from './lib/route-params'
 export * from './lib/route-prefetch'
 export * from './lib/lazy-part'
+export * from './lib/part-failure'
 export * from './lib/request-path'
 export * from './lib/entity-endpoints'
 export * from './lib/entity-api'
@@ -270,6 +271,7 @@ export * from './hooks/use-notification-category-picker'
 export * from './hooks/use-push'
 export * from './hooks/use-page-title'
 export * from './hooks/use-page-visible'
+export * from './hooks/use-resync-on-open'
 export * from './lib/composing'
 export * from './hooks/useAuth'
 export * from './hooks/use-logout'
@@ -281,6 +283,7 @@ export * from './hooks/use-video-thumbnail'
 export * from './hooks/use-place-search'
 export * from './hooks/use-lightbox-hash'
 export * from './hooks/use-attachment-error'
+export * from './hooks/use-resend'
 export * from './hooks/use-image-object-urls'
 export * from './hooks/use-accounts'
 export * from './hooks/use-debounce'
@@ -322,6 +325,8 @@ export {
   type HttpResponseType,
   type MochiRequestOptions,
   type TransferProgress,
+  STALL,
+  Unanswered,
 } from './lib/http'
 export {
   createHttpClient,
@@ -410,6 +415,7 @@ export * as shellStorage from './lib/shell-storage'
 export { useShellStorage } from './hooks/use-shell-storage'
 export * from './lib/auth-endpoints'
 export * from './lib/auth-manager'
+export * as networkSignIn from './lib/network-sign-in'
 export * from './lib/cookies'
 export { connectionErrorMessage, extractStatus } from './lib/error-normalizer'
 export * from './lib/handle-server-error'

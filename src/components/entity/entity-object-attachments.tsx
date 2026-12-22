@@ -106,8 +106,10 @@ export function EntityObjectAttachments({
         queryKey: ['attachments', containerId, objectId],
       })
     },
-    onError: (error) => {
-      toast.error(attachmentError(error, t`Failed to upload attachment`))
+    onError: (error, files) => {
+      toast.error(
+        attachmentError(error, t`Failed to upload attachment`, files.length)
+      )
     },
     onSettled: () => setInFlight([]),
   })

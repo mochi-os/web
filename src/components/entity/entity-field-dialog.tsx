@@ -4,7 +4,7 @@
 // The field edit dialog from the design editor, shared by crm and projects.
 // Their copies were identical apart from the object type.
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, type ReactNode } from 'react'
 import { Trans } from '@lingui/react/macro'
 import { t } from '@lingui/core/macro'
 import {
@@ -38,6 +38,12 @@ interface EditFieldDialogProps {
   onAddOption: () => void
   onEditOption: (option: EntityFieldOption) => void
   onDeleteOption: (optionId: string) => void
+  /**
+   * The words of the switch that has a select keep, for the next new item,
+   * the value the last one was created with, from the app's own catalogue.
+   * Offered on selects, and only where passed.
+   */
+  remember?: ReactNode
 }
 
 export function EditFieldDialog({
@@ -51,6 +57,7 @@ export function EditFieldDialog({
   onAddOption,
   onEditOption,
   onDeleteOption,
+  remember,
 }: EditFieldDialogProps) {
   const fieldTypeLabels = useFieldTypeLabels()
   const [name, setName] = useState('')
@@ -274,6 +281,9 @@ export function EditFieldDialog({
               {[
                 { id: 'required', label: <Trans>Required</Trans> },
                 { id: 'sort', label: <Trans>Allow sort by</Trans> },
+                ...(remember && field.fieldtype === 'enumerated'
+                  ? [{ id: 'remember', label: remember }]
+                  : []),
               ].map((flag) => (
                 <SwitchLabel key={flag.id} label={flag.label}>
                   <Switch

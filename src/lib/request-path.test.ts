@@ -24,6 +24,16 @@ describe('path', () => {
     ['an ampersand', 'a&b=c', 'a%26b%3Dc'],
     ['a percent', '%2e%2e', '%252e%252e'],
     ['an encoded slash', 'a%2Fb', 'a%252Fb'],
+    // Core splits the escaped path before decoding each segment, so an
+    // encoded slash stays inside the value's segment.
+    ['a slash', 'a/b', 'a%2Fb'],
+    ['a climb', '../delete?x=', '..%2Fdelete%3Fx%3D'],
+    ['a leading slash', '/feeds', '%2Ffeeds'],
+    [
+      'a fediverse id',
+      'https://example.org/users/u',
+      'https%3A%2F%2Fexample.org%2Fusers%2Fu',
+    ],
     ['a space', 'a b', 'a%20b'],
     ['a non-ASCII name', 'café', 'caf%C3%A9'],
   ])('keeps %s inside one segment', (_name, value, encoded) => {
@@ -41,11 +51,6 @@ describe('path', () => {
     ['empty', ''],
     ['a dot', '.'],
     ['two dots', '..'],
-    // Core decodes the path before splitting it, so an encoded slash would
-    // still be a separator there.
-    ['a slash', 'a/b'],
-    ['a climb', '../delete?x='],
-    ['a leading slash', '/feeds'],
   ])('refuses %s', (_name, value) => {
     expect(() => path`${'E'}/-/objects/${value}`).toThrow(Error)
     expect(() => path`${value}/-/info`).toThrow(Error)

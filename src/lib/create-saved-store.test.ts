@@ -299,6 +299,48 @@ describe('createSavedStore', () => {
       expect(store.isSaved('b')).toBe(false)
     })
 
+    // A failed clear recorded its undo as the mirror as it stood, which a
+    // list replayed later took over the server's own answer.
+    it("shows the server's list after a clear it refused while a load was out", async () => {
+      const { store, api } = makeStore()
+      await store.loadSaved()
+      const answer = deferredList(api)
+      const loading = store.loadSaved()
+      api.clear.mockRejectedValueOnce(new Error('refused'))
+
+      store.clearSaved()
+      expect(store.getSaved()).toEqual([])
+      await flush()
+      // Saved on another device meanwhile; the load fetched it.
+      answer([
+        { id: 'a', name: 'Alpha' },
+        { id: 'n', name: 'New' },
+      ])
+      await loading
+
+      expect(store.getSaved().map((row) => row.id)).toEqual(['a', 'n'])
+    })
+
+    it('takes a refused write out from under the writes made after it', async () => {
+      const { store, api } = makeStore()
+      await store.loadSaved()
+      let refuse: (error: Error) => void = () => {}
+      api.clear.mockReturnValueOnce(new Promise((_, r) => (refuse = r)))
+      let answerAdd: (value: unknown) => void = () => {}
+      api.add.mockReturnValueOnce(new Promise((r) => (answerAdd = r)))
+
+      store.clearSaved()
+      store.addSaved({ id: 'b', name: 'Beta' })
+      refuse(new Error('refused'))
+      await flush()
+
+      // Alpha is back, and Beta, still on its way, stays.
+      expect(store.getSaved().map((row) => row.id)).toEqual(['b', 'a'])
+      answerAdd({})
+      await flush()
+      expect(store.getSaved().map((row) => row.id)).toEqual(['b', 'a'])
+    })
+
     it('leaves out an addition the server refused', async () => {
       const { store, api } = makeStore()
       api.add.mockRejectedValue(new Error('refused'))
@@ -387,6 +429,22 @@ describe('createSavedStore', () => {
       expect(store.isSaved('b')).toBe(true)
       expect(store.isSaved('c')).toBe(true)
       answerFirst({})
+    })
+
+    // The server made the change: a throw while reading its answer is no
+    // refusal, and must not undo the mirror.
+    it('keeps a change the server made when reading its answer throws', async () => {
+      const { store, api } = makeStore(() => {
+        throw new Error('unreadable answer')
+      })
+      await store.loadSaved()
+      api.add.mockResolvedValue({ saved: [null] })
+
+      store.addSaved({ id: 'b', name: 'Beta' })
+      await flush()
+
+      expect(store.isSaved('b')).toBe(true)
+      expect(store.isSaved('a')).toBe(true)
     })
 
     it('keeps the mirror when the answer holds no list', async () => {

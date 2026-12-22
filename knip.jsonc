@@ -31,7 +31,7 @@
     // feature returns. lingui reads the source; knip reads the import graph; the
     // file is an entry point to one and unreachable to the other.
     "apps/air/web": {
-      "entry": ["src/main.tsx", "src/test/setup.ts", "src/lib/parked.ts"],
+      "entry": ["src/main.tsx", "src/lib/parked.ts"],
       "project": ["src/**/*.{ts,tsx}"],
       "vite": false,
     },
@@ -58,6 +58,10 @@
     "@tailwindcss/vite",
     "@tanstack/router-plugin",
     "@testing-library/jest-dom",
+    // Loaded as plugins by @mochi/web/configuration/prettier, which each app's
+    // package.json names as its prettier config, a reference knip does not follow.
+    "@trivago/prettier-plugin-sort-imports",
+    "prettier-plugin-tailwindcss",
     // Imported only by vite.config.ts and vitest.config.ts (see "vite": false).
     "@vitejs/plugin-react-swc",
     "tailwindcss",

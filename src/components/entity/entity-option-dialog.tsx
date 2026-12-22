@@ -44,7 +44,8 @@ interface EntityOptionDialogProps {
   option?: EntityFieldOption | null
   onUpdate?: (updates: { name?: string; colour?: string }) => void
   onDelete?: () => void
-  onAdd?: (name: string, colour: string) => void | Promise<void>
+  /** Settles when the server has answered: the dialog waits on it. */
+  onAdd?: (name: string, colour: string) => Promise<void>
 }
 
 /**

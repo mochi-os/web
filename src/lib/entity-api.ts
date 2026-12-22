@@ -86,6 +86,17 @@ export interface EntityObjectListResponse<TObject> {
   }
 }
 
+export interface EntityCommentUpdateResponse {
+  data: {
+    success: boolean
+    /**
+     * The comment's attachments after the edit. Absent from a server older
+     * than attachment edits, so a caller refetches rather than relying on it.
+     */
+    attachments?: EntityAttachment[]
+  }
+}
+
 export interface EntityCommentListResponse {
   data: {
     comments: EntityComment[]
@@ -485,18 +496,42 @@ export function createEntityApi<TShapes extends EntityApiShapes>({
       )
     },
 
-    // Update comment; `mentions` as createComment sends it.
+    // Update comment; `mentions` as createComment sends it. `files` are added
+    // to the comment's attachments and `remove` names attachments of the
+    // comment to delete, sent as a JSON array. Either one makes the edit
+    // multipart, as createComment sends its files; a text-only edit stays a
+    // plain body.
     updateComment: async (
       entityId: string,
       objectId: string,
       commentId: string,
       content: string,
-      mentions?: string[]
-    ): Promise<EntitySuccessResponse> => {
-      return request.post<EntitySuccessResponse>(
-        endpoints.commentUpdate(entityId, objectId, commentId),
-        mentions ? { content, mentions: JSON.stringify(mentions) } : { content }
-      )
+      mentions?: string[],
+      files?: File[],
+      remove?: string[],
+      onProgress?: (event: TransferProgress) => void
+    ): Promise<EntityCommentUpdateResponse> => {
+      const route = endpoints.commentUpdate(entityId, objectId, commentId)
+      if (!files?.length && !remove?.length) {
+        return request.post<EntityCommentUpdateResponse>(
+          route,
+          mentions
+            ? { content, mentions: JSON.stringify(mentions) }
+            : { content }
+        )
+      }
+      const formData = new FormData()
+      formData.append('content', content)
+      if (mentions) formData.append('mentions', JSON.stringify(mentions))
+      if (remove?.length) formData.append('remove', JSON.stringify(remove))
+      if (!files?.length) {
+        return request.post<EntityCommentUpdateResponse>(route, formData)
+      }
+      files.forEach((file) => formData.append('files', file))
+      return request.post<EntityCommentUpdateResponse>(route, formData, {
+        timeout: 0,
+        onUploadProgress: onProgress,
+      })
     },
 
     // Delete comment

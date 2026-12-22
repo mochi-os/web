@@ -22,6 +22,7 @@ import {
   headerRecord,
   httpErrors,
   HttpError,
+  readable,
   rewritesPath,
   sendDirect,
   settle,
@@ -43,11 +44,20 @@ type Body =
   | { form: Array<[string, FormDataEntryValue]> }
   | undefined
 
+// The most bytes of the answer the shell reads for this page, a success's
+// and a failure's, as readable() in http.ts has them. A Blob's success names
+// none.
+type Maximum = { answer?: number; refusal: number }
+
 type Carried = {
   url: string
   method: string
   headers: Array<[string, string]>
   body: Body
+  maximum?: Maximum
+  // Answered with a Blob, whose bytes the browser keeps, rather than bytes
+  // the shell's page and this one hold.
+  blob: boolean
 }
 
 type Reply = {
@@ -55,10 +65,13 @@ type Reply = {
   refused?: boolean
   redirect?: boolean
   failed?: boolean
+  // The maximum the shell stopped reading the answer at, in place of a body.
+  large?: number
   status?: number
   statusText?: string
   headers?: Array<[string, string]>
-  body?: ArrayBuffer
+  // A Blob for a Blob request's success, from a shell that answers one.
+  body?: ArrayBuffer | Blob
 }
 
 /* eslint-disable lingui/no-unlocalized-strings -- for the redirect a write
@@ -203,14 +216,46 @@ function carried(config: HttpRequestConfig): Carried | null {
     method: (config.method ?? 'GET').toUpperCase(),
     headers: headerPairs(config.headers),
     body,
+    // The shell reads the whole answer before handing it over, so it is told
+    // where a direct request would stop: what a peer relayed in an answer
+    // cannot run the shell page, or this one, out of memory. A Blob's
+    // success is held to none, as on the direct path; its failure is the
+    // server's account of it, held as any failure is.
+    maximum:
+      config.responseType === 'blob'
+        ? { refusal: readable(config, true) }
+        : {
+            answer: readable(config, false),
+            refusal: readable(config, true),
+          },
+    blob: config.responseType === 'blob',
   }
 }
 
 function decode(
-  buffer: ArrayBuffer,
+  buffer: ArrayBuffer | Blob,
   config: HttpRequestConfig,
-  headers: Record<string, string>
+  headers: Record<string, string>,
+  status: number
 ): string | Blob | ArrayBuffer {
+  const failed = status < 200 || status >= 300
+  // The Blob the shell answers a Blob request's success with, never read into
+  // this page: typed as the one made from bytes below, which refers to it
+  // rather than copying it.
+  if (buffer instanceof Blob) {
+    if (failed || config.responseType !== 'blob')
+      throw httpErrors.network(config)
+    return new Blob([buffer], { type: headers['content-type'] ?? '' })
+  }
+  // A shell that predates the maximum sends the whole body however long it
+  // is: one past it fails here as the shell would fail it, never decoded.
+  if (failed || config.responseType !== 'blob') {
+    const maximum = readable(config, failed)
+    if (buffer.byteLength > maximum) throw httpErrors.large(config, maximum)
+  }
+  // A failure's bytes are the server's account of it, which settle reads as
+  // text whatever type was asked for.
+  if (failed) return new TextDecoder().decode(buffer)
   if (config.responseType === 'arraybuffer') return buffer
   if (config.responseType === 'blob') {
     return new Blob([buffer], { type: headers['content-type'] ?? '' })
@@ -271,6 +316,11 @@ export function shellAdapter(config: HttpRequestConfig): Promise<HttpResponse> {
         reject(new HttpError(redirectMessage, 'ERR_BAD_RESPONSE', config))
         return
       }
+      // Past the maximum the request carried: the shell stopped reading.
+      if (typeof reply.large === 'number') {
+        reject(httpErrors.large(config, reply.large))
+        return
+      }
       if (reply.failed || typeof reply.status !== 'number') {
         reject(httpErrors.network(config))
         return
@@ -283,7 +333,12 @@ export function shellAdapter(config: HttpRequestConfig): Promise<HttpResponse> {
             reply.status,
             reply.statusText ?? '',
             headers,
-            decode(reply.body ?? new ArrayBuffer(0), config, headers)
+            decode(
+              reply.body ?? new ArrayBuffer(0),
+              config,
+              headers,
+              reply.status
+            )
           )
         )
       } catch (error) {
@@ -308,6 +363,8 @@ export function shellAdapter(config: HttpRequestConfig): Promise<HttpResponse> {
         method: request.method,
         headers: request.headers,
         body: request.body,
+        ...(request.maximum ? { maximum: request.maximum } : {}),
+        ...(request.blob ? { blob: true } : {}),
       })
     } catch {
       // A body postMessage cannot clone: send it directly.
@@ -396,7 +453,9 @@ export function shellGet(
         reply.refused ||
         reply.redirect ||
         reply.failed ||
-        typeof reply.status !== 'number'
+        typeof reply.status !== 'number' ||
+        // Never asked for here.
+        reply.body instanceof Blob
       ) {
         resolve(null)
         return

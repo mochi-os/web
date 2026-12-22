@@ -204,11 +204,13 @@ describe('images through the shell', () => {
     const { carriedImage } = await import('./shell-image')
     expect(carriedImage('/feeds/abc/-/attachments/../../-/delete')).toBeNull()
     expect(carriedImage('/feeds/abc/-/attachments/%2e%2e/thumbnail')).toBeNull()
-    expect(carriedImage('/feeds/abc/-/attachments/x%2Fy/thumbnail')).toBeNull()
-    // CONTROL: the same address as written is carried.
+    // CONTROL: the same address as written is carried, and so is one whose id
+    // holds an encoded slash, which core keeps inside its segment.
     expect(carriedImage(THUMBNAIL)).toBe(
       `${window.location.origin}${THUMBNAIL}`
     )
+    const slashed = '/feeds/abc/-/attachments/x%2Fy/thumbnail'
+    expect(carriedImage(slashed)).toBe(`${window.location.origin}${slashed}`)
   })
 
   it('carries nothing without an asset token', async () => {
@@ -289,6 +291,68 @@ describe('avatars through the shell', () => {
     const element = view.container.querySelector('img')!
     expect(element.getAttribute('src')).toBe('blob:mochi/1')
     expect(element.getAttribute('alt')).toBe('Avatar for Alice')
+  })
+
+  async function avatar() {
+    const { EntityAvatar } = await import('../components/entity-avatar')
+    const { QueryClient, QueryClientProvider } =
+      await import('@tanstack/react-query')
+    const client = new QueryClient()
+    return () => (
+      <QueryClientProvider client={client}>
+        <EntityAvatar src='/feeds/abc/-/avatar' name='Alice' />
+      </QueryClientProvider>
+    )
+  }
+
+  it('hides the avatar while the shell fetches it', async () => {
+    await boot()
+    const Avatar = await avatar()
+    const view = render(<Avatar />)
+    await vi.waitFor(() => expect(requests()).toHaveLength(1))
+    const element = view.container.querySelector('img')!
+    expect(element.hasAttribute('src')).toBe(false)
+    expect(element.style.visibility).toBe('hidden')
+    await answer(0, image())
+    expect(element.style.visibility).toBe('')
+  })
+
+  it('shows a missing avatar faceless, and does not ask for it again when it remounts', async () => {
+    await boot()
+    const Avatar = await avatar()
+    const first = render(<Avatar />)
+    await answer(0, {
+      status: 404,
+      headers: [['content-type', 'text/plain']],
+      body: new ArrayBuffer(0),
+    })
+    // Faceless straight away: no <img> left to load the address itself.
+    expect(first.container.querySelector('img')).toBeNull()
+    first.unmount()
+
+    const second = render(<Avatar />)
+    await act(async () => {})
+    expect(second.container.querySelector('img')).toBeNull()
+    expect(requests()).toHaveLength(1)
+  })
+
+  it('asks again for an avatar refused for its token', async () => {
+    await boot()
+    const Avatar = await avatar()
+    const first = render(<Avatar />)
+    await answer(0, {
+      status: 401,
+      headers: [['content-type', 'text/plain']],
+      body: new ArrayBuffer(0),
+    })
+    // Not known to be missing: the <img> loads the address itself.
+    expect(first.container.querySelector('img')!.getAttribute('src')).toBe(
+      '/feeds/abc/-/avatar?token=asset-token'
+    )
+    first.unmount()
+
+    render(<Avatar />)
+    await vi.waitFor(() => expect(requests()).toHaveLength(2))
   })
 })
 

@@ -11,8 +11,7 @@ import { Loader2, Plus, type LucideIcon } from 'lucide-react'
 import { Button } from './button'
 import { prefetchAllowed } from '../../lib/route-prefetch'
 import { lazyPart, useLazyPart, usePreloadWhenIdle } from '../../lib/lazy-part'
-import { connectionErrorMessage } from '../../lib/error-normalizer'
-import { toast } from '../../lib/toast-utils'
+import { reportPartFailure } from '../../lib/part-failure'
 import {
   ResponsiveDialog,
   ResponsiveDialogClose,
@@ -127,10 +126,13 @@ export function CreateEntityDialog(props: CreateEntityDialogProps) {
 
   // The dialog cannot work without its form. It closes and says why, and the
   // next press asks for the packages again.
-  const failed = useCallback(() => {
-    setIsOpen(false)
-    toast.error(connectionErrorMessage())
-  }, [setIsOpen])
+  const failed = useCallback(
+    (error: unknown) => {
+      setIsOpen(false)
+      void reportPartFailure(error)
+    },
+    [setIsOpen]
+  )
   const packages = useLazyPart(form, isOpen, failed)
 
   // One dialog from the first press: its title shows at once, and the form

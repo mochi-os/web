@@ -1,16 +1,19 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-// Code a page mounts closed and only needs once it opens: a dialog, a picker
-// inside a dialog, a menu's list. Loading it on first open, rather than with
-// the page, keeps its packages off the first load.
+// Code a page mounts closed and only needs once it opens: a dialog, or a
+// picker inside a dialog. Loading it on first open, rather than with the
+// page, keeps its packages off the first load.
 //
 // Not React.lazy: lazy() keeps a failed load for the life of the page, so a
 // dropped connection would leave the part broken until a reload. A failed load
 // here is forgotten, here and by the app's module loader, so the next open
-// asks again.
+// asks again. Only a page built for the shell's frame has that loader: one
+// built as native modules (the sign-in page, the menu) keeps a failed import
+// until a reload in Chrome, so it bundles its parts rather than loading them
+// this way.
 
-import { useEffect, useState } from 'react'
+import { type RefObject, useEffect, useRef, useState } from 'react'
 import { prefetchAllowed } from './route-prefetch'
 
 export interface LazyPart<T> {
@@ -73,6 +76,44 @@ export function useLazyPart<T>(
 
   return module
 }
+
+/**
+ * Gives a part's first control the focus when the part arrives in a dialog
+ * that is already open. The dialog focused what it held as it opened, its
+ * close button or itself while the part was on its way, and does not look
+ * again, so without this a keystroke goes to the close button. A part already
+ * there as the dialog opened is left to the dialog, as is a focus outside it,
+ * and a field that already has the focus keeps it.
+ */
+export function useFocusOnArrival(
+  container: RefObject<HTMLElement | null>,
+  part: unknown
+) {
+  // What the last render held: the part arrives when that was nothing.
+  const held = useRef(part)
+  useEffect(() => {
+    const arrived = !held.current && part
+    held.current = part
+    const node = container.current
+    const active = document.activeElement
+    if (!arrived || !node || !(active instanceof HTMLElement)) return
+    if (!node.contains(active) || active.matches(EDITABLE)) return
+    for (const candidate of node.querySelectorAll<HTMLElement>(FOCUSABLE)) {
+      if (candidate === active || candidate.tabIndex < 0) continue
+      if (candidate.matches(UNREACHABLE) || candidate.closest(HIDDEN)) continue
+      candidate.focus()
+      // One that cannot take the focus (not displayed, inert) leaves it where
+      // it was, and the next is tried.
+      if (document.activeElement === candidate) return
+    }
+  }, [container, part])
+}
+
+const EDITABLE =
+  'input, select, textarea, [contenteditable]:not([contenteditable="false"])'
+const FOCUSABLE = `a[href], button, [tabindex], ${EDITABLE}`
+const UNREACHABLE = ':disabled, [type="hidden"]'
+const HIDDEN = '[aria-hidden="true"], [inert]'
 
 /**
  * Asks for the part once the page has settled, off the first load, unless

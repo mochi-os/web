@@ -265,6 +265,215 @@ describe('shellNavigateBack', () => {
   })
 })
 
+// What moves the shell's chrome goes on the page's own channel once the shell
+// says it takes it there: through the frame's window, it could come from any
+// page the frame holds later.
+describe('shellChrome', () => {
+  const ready = async (init: Record<string, unknown>) => {
+    const bridge = await import('./shell-bridge')
+    const waiting = bridge.initShellBridge()
+    dispatchFromParent({ type: 'init', token: 't', inShell: true, ...init })
+    await waiting
+    parentPostMessage.mockClear()
+    return bridge
+  }
+
+  it('sends on the channel to a shell that takes it there', async () => {
+    const send = vi.fn()
+    Object.defineProperty(window, '__mochi_send', {
+      configurable: true,
+      value: send,
+    })
+    try {
+      const bridge = await ready({ chrome: true })
+      bridge.shellSetTitle('Feeds')
+      bridge.shellNavigateExternal('/settings/')
+      bridge.shellSetImmersive(true)
+      expect(send.mock.calls.map(([message]) => message.type)).toEqual([
+        'title',
+        'navigate-external',
+        'immersive',
+      ])
+      expect(parentPostMessage).not.toHaveBeenCalled()
+    } finally {
+      delete (window as unknown as { __mochi_send?: unknown }).__mochi_send
+    }
+  })
+
+  // The shell keeps the width for every app, so it is chrome like the
+  // sidebar's open state: a shell that takes chrome on the channel reads it
+  // from nowhere else.
+  it('sends the sidebar width on the channel to a shell that takes it there', async () => {
+    const send = vi.fn()
+    Object.defineProperty(window, '__mochi_send', {
+      configurable: true,
+      value: send,
+    })
+    try {
+      const bridge = await ready({ chrome: true })
+      bridge.shellSetSidebarWidth(320)
+      bridge.shellSetSidebarWidth(null)
+      expect(send.mock.calls.map(([message]) => message)).toEqual([
+        { type: 'sidebar-width', width: 320 },
+        { type: 'sidebar-width', width: null },
+      ])
+      expect(parentPostMessage).not.toHaveBeenCalled()
+    } finally {
+      delete (window as unknown as { __mochi_send?: unknown }).__mochi_send
+    }
+  })
+
+  it('sends through the window to a shell that does not say so', async () => {
+    const send = vi.fn()
+    Object.defineProperty(window, '__mochi_send', {
+      configurable: true,
+      value: send,
+    })
+    try {
+      const bridge = await ready({})
+      bridge.shellSetTitle('Feeds')
+      expect(send).not.toHaveBeenCalled()
+      expect(parentPostMessage).toHaveBeenCalledWith(
+        { type: 'title', title: 'Feeds' },
+        window.location.origin
+      )
+    } finally {
+      delete (window as unknown as { __mochi_send?: unknown }).__mochi_send
+    }
+  })
+
+  // A page sends its title as it mounts, before the shell's init has come.
+  const chromeTypes = () =>
+    parentPostMessage.mock.calls
+      .map(([message]) => (message as { type: string }).type)
+      .filter((type) => type !== 'ready')
+
+  it('holds what it sends before the init, and sends it on the channel once the init says so', async () => {
+    const send = vi.fn()
+    Object.defineProperty(window, '__mochi_send', {
+      configurable: true,
+      value: send,
+    })
+    try {
+      const bridge = await import('./shell-bridge')
+      const waiting = bridge.initShellBridge()
+      bridge.shellSetTitle('Mochi')
+      bridge.shellSetImmersive(true)
+      bridge.shellNavigateExternal('/settings/')
+      bridge.shellSetTitle('Feeds')
+      bridge.shellNavigateExternal('/people/')
+      expect(send).not.toHaveBeenCalled()
+      expect(chromeTypes()).toEqual([])
+
+      dispatchFromParent({ type: 'init', token: 't', inShell: true, chrome: true })
+      await waiting
+      // The title keeps only its latest; each navigation keeps its place.
+      expect(send.mock.calls.map(([message]) => message)).toEqual([
+        { type: 'title', title: 'Feeds' },
+        { type: 'immersive', on: true },
+        { type: 'navigate-external', url: '/settings/' },
+        { type: 'navigate-external', url: '/people/' },
+      ])
+      expect(chromeTypes()).toEqual([])
+
+      bridge.shellSetTitle('Posts')
+      expect(send).toHaveBeenLastCalledWith({ type: 'title', title: 'Posts' })
+    } finally {
+      delete (window as unknown as { __mochi_send?: unknown }).__mochi_send
+    }
+  })
+
+  it('sends what it held through the window when the init does not say so', async () => {
+    const send = vi.fn()
+    Object.defineProperty(window, '__mochi_send', {
+      configurable: true,
+      value: send,
+    })
+    try {
+      const bridge = await import('./shell-bridge')
+      const waiting = bridge.initShellBridge()
+      bridge.shellSetTitle('Feeds')
+      expect(chromeTypes()).toEqual([])
+      dispatchFromParent({ type: 'init', token: 't', inShell: true })
+      await waiting
+      expect(send).not.toHaveBeenCalled()
+      expect(parentPostMessage).toHaveBeenCalledWith(
+        { type: 'title', title: 'Feeds' },
+        window.location.origin
+      )
+    } finally {
+      delete (window as unknown as { __mochi_send?: unknown }).__mochi_send
+    }
+  })
+
+  it('holds no more than its bound before the init', async () => {
+    const send = vi.fn()
+    Object.defineProperty(window, '__mochi_send', {
+      configurable: true,
+      value: send,
+    })
+    try {
+      const bridge = await import('./shell-bridge')
+      const waiting = bridge.initShellBridge()
+      for (let i = 0; i < 40; i++) bridge.shellNavigateExternal(`/feeds/${i}`)
+      dispatchFromParent({ type: 'init', token: 't', inShell: true, chrome: true })
+      await waiting
+      expect(send).toHaveBeenCalledTimes(32)
+      expect(send).toHaveBeenLastCalledWith({
+        type: 'navigate-external',
+        url: '/feeds/31',
+      })
+    } finally {
+      delete (window as unknown as { __mochi_send?: unknown }).__mochi_send
+    }
+  })
+
+  it('sends at once through the window from a page served with no channel', async () => {
+    const bridge = await import('./shell-bridge')
+    void bridge.initShellBridge()
+    bridge.shellSetTitle('Feeds')
+    expect(parentPostMessage).toHaveBeenCalledWith(
+      { type: 'title', title: 'Feeds' },
+      window.location.origin
+    )
+  })
+})
+
+// A page running as the top window, opened straight from a link: the tab
+// holds no page before it, and history.back() does nothing there.
+describe('shellNavigateBack in the top window', () => {
+  beforeEach(() => {
+    Object.defineProperty(window, 'parent', {
+      configurable: true,
+      get() {
+        return window
+      },
+    })
+  })
+
+  it("takes the page's way out where the tab has nowhere to go back to", async () => {
+    const { shellNavigateBack } = await import('./shell-bridge')
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
+    const length = vi.spyOn(window.history, 'length', 'get')
+    try {
+      const otherwise = vi.fn()
+      length.mockReturnValue(1)
+      shellNavigateBack(otherwise)
+      expect(otherwise).toHaveBeenCalledTimes(1)
+      expect(back).not.toHaveBeenCalled()
+
+      length.mockReturnValue(3)
+      shellNavigateBack(otherwise)
+      expect(back).toHaveBeenCalledTimes(1)
+      expect(otherwise).toHaveBeenCalledTimes(1)
+      expect(parentPostMessage).not.toHaveBeenCalled()
+    } finally {
+      back.mockRestore()
+      length.mockRestore()
+    }
+  })
+})
+
 describe('isInShell', () => {
   it('returns true when in a sandboxed iframe', async () => {
     const { isInShell } = await import('./shell-bridge')
@@ -458,25 +667,66 @@ describe('authenticatedUrl', () => {
 
   // A host can carry several routes: example.org/ for one entity and
   // example.org/shop for another app. The page's own are under the path its
-  // route matched, which core names in the mochi:domain meta.
-  it('on a route beside others on its host, only that route qualifies', async () => {
+  // route matched, which core names in the mochi:domain meta of a page it
+  // serves outside the shell, where no token is added to anything.
+  it('outside the shell, on a route beside others on its host, only that route is its own', async () => {
+    Object.defineProperty(window, 'parent', {
+      configurable: true,
+      get() {
+        return window
+      },
+    })
     const route = document.createElement('meta')
     route.name = 'mochi:domain'
     route.content = '/shop'
     document.head.append(route)
     try {
       window.history.replaceState(null, '', '/shop/')
-      const { authenticatedUrl } = await loadInShell('test-token', {
-        domain: { fingerprint: '9AbCdEfGh' },
-      })
-      expect(authenticatedUrl('/shop/-/attachments/1')).toBe(
-        '/shop/-/attachments/1?token=test-token'
+      const { authenticatedUrl, isInShell, isOwnResource } = await import(
+        './shell-bridge'
       )
-      expect(authenticatedUrl('/-/attachments/1')).toBe('/-/attachments/1')
-      expect(authenticatedUrl('/blog/-/x')).toBe('/blog/-/x')
+      expect(isInShell()).toBe(false)
+      expect(isOwnResource('/shop/-/attachments/1')).toBe(true)
+      expect(isOwnResource('/-/attachments/1')).toBe(false)
+      expect(isOwnResource('/blog/-/x')).toBe(false)
+      expect(authenticatedUrl('/shop/-/attachments/1')).toBe(
+        '/shop/-/attachments/1'
+      )
     } finally {
       route.remove()
     }
+  })
+
+  // A core that names no path in the init leaves the frame taking the whole
+  // host as its route, so another route's resources on that host pass as its
+  // own and are given its token.
+  it('in the frame, with no path in the init, takes the whole host as the route', async () => {
+    window.history.replaceState(null, '', '/shop/')
+    const { authenticatedUrl, isOwnResource } = await loadInShell(
+      'test-token',
+      { domain: { fingerprint: '9AbCdEfGh' } }
+    )
+    expect(isOwnResource('/shop/-/attachments/1')).toBe(true)
+    expect(isOwnResource('/blog/-/x')).toBe(true)
+    expect(authenticatedUrl('/blog/-/x')).toBe('/blog/-/x?token=test-token')
+  })
+
+  // The shell's frame carries no metas: the route's path comes in the init.
+  it('in the frame, takes the route from the init', async () => {
+    window.history.replaceState(null, '', '/shop/')
+    const { authenticatedUrl, isOwnResource } = await loadInShell(
+      'test-token',
+      { domain: { method: 'app', path: '/shop' } }
+    )
+    expect(isOwnResource('/shop/-/attachments/1')).toBe(true)
+    expect(isOwnResource('/-/attachments/1')).toBe(false)
+    expect(authenticatedUrl('/-/attachments/1')).toBe('/-/attachments/1')
+    expect(authenticatedUrl('/shop/-/attachments/1')).toBe(
+      '/shop/-/attachments/1?token=test-token'
+    )
+    const paths = await import('./app-path')
+    expect(paths.getRouterBasepath()).toBe('/shop/')
+    expect(paths.getApiBasepath()).toBe('/shop/-/')
   })
 
   it("never adds the token to core's own routes on a whole-domain route", async () => {
@@ -523,6 +773,41 @@ describe('authenticatedUrl', () => {
   it('returns the URL unchanged when the shell supplied no asset token', async () => {
     const { authenticatedUrl } = await loadInShell('')
     expect(authenticatedUrl('/chat/x')).toBe('/chat/x')
+  })
+})
+
+// A copy can carry, beside its plain text, formats a page of this browser
+// reads back on paste: they ride on the copy event the page's own copy fires.
+describe('clipboard write with further formats', () => {
+  it('sets the plain text and each format on the copy event', async () => {
+    Object.defineProperty(window, 'parent', {
+      configurable: true,
+      get: () => window,
+    })
+    const set: Record<string, string> = {}
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: () => {
+        const event = new Event('copy', { cancelable: true })
+        Object.defineProperty(event, 'clipboardData', {
+          value: { setData: (type: string, value: string) => (set[type] = value) },
+        })
+        document.dispatchEvent(event)
+        return event.defaultPrevented
+      },
+    })
+    const { shellClipboardWrite } = await import('./shell-bridge')
+    expect(
+      await shellClipboardWrite('a star', { 'application/x-test': '\\*a\\* star' })
+    ).toBe(true)
+    expect(set).toEqual({
+      'text/plain': 'a star',
+      'application/x-test': '\\*a\\* star',
+    })
+    // A later copy with none sets nothing of its own.
+    for (const key of Object.keys(set)) delete set[key]
+    document.execCommand('copy')
+    expect(set).toEqual({})
   })
 })
 
@@ -817,6 +1102,19 @@ describe('installShellLinkInterceptor', () => {
     ['tab inside the slashes', '/\t/evil.example/settings/'],
     ['absolute', 'https://evil.example/settings/'],
   ])('sends a %s link to another host to a new tab', async (_name, href) => {
+    const { link, event, routed } = await click(href)
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(event.defaultPrevented).toBe(false)
+    expect(routed).toEqual([])
+  })
+
+  // A link to this server written out whole, as remote HTML carries it,
+  // would otherwise load inside the frame: the scheme's case is the
+  // author's, and the browser follows HTTPS:// as https://.
+  it.each([
+    ['lower case', `${window.location.origin}/feeds/x`],
+    ['upper case', `${window.location.origin.toUpperCase()}/feeds/x`],
+  ])('sends an absolute link to this server in %s to a new tab', async (_name, href) => {
     const { link, event, routed } = await click(href)
     expect(link.getAttribute('target')).toBe('_blank')
     expect(event.defaultPrevented).toBe(false)

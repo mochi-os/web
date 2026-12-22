@@ -37,6 +37,8 @@ type NavLink = BaseNavItem & {
   external?: boolean // For cross-app navigation
   isActive?: boolean // Override active state for external links
   onClick?: never
+  /** Called when the reader follows the link, as it navigates. */
+  onSelect?: () => void
   menu?: NavMenuItem[]
   /** Show title tooltip even when the sidebar is expanded (truncated labels). */
   tooltipAlways?: boolean
@@ -50,6 +52,11 @@ type NavAction = BaseNavItem & {
   isActive?: boolean
   /** Per-row overflow menu, as a link row carries one. */
   menu?: NavMenuItem[]
+  /**
+   * Show the tooltip even when the sidebar is expanded: a row whose `meta`
+   * is a reason the row's width cuts short (a load that failed).
+   */
+  tooltipAlways?: boolean
   /**
    * Makes the row a checkbox: the calendars sidebar toggles a calendar on and
    * off rather than navigating to it, and screen readers need to hear that.
