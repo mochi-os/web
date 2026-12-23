@@ -37,6 +37,14 @@ describe('useGameReplay', () => {
     expect(result.current.index).toBe(0)
   })
 
+  it('jumps to a position, held to the range', () => {
+    const { result } = renderHook(() => useGameReplay(5))
+    act(() => result.current.goTo(2))
+    expect(result.current.index).toBe(2)
+    act(() => result.current.goTo(99))
+    expect(result.current.index).toBe(4)
+  })
+
   it('goes back to the end when the record changes', () => {
     const { result, rerender } = renderHook(({ n }) => useGameReplay(n), {
       initialProps: { n: 4 },

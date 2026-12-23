@@ -159,3 +159,26 @@ describe('the sender’s name', () => {
     expect(alice[1].parentElement).toHaveTextContent('tomorrow')
   })
 })
+
+describe('without a move line', () => {
+  const move = () => chat({ type: 'move', body: 'e4' })
+
+  it('leaves the moves out and keeps the rest', () => {
+    show([move(), chat({ body: 'hello' }), move()], { renderMove: undefined })
+    expect(screen.queryByText('e4')).toBeNull()
+    expect(screen.getByText('hello')).toBeInTheDocument()
+  })
+
+  it('says the chat is empty only once every page is in', () => {
+    const paging = { ...query, hasNextPage: true } as Props['messagesQuery']
+    const { unmount } = show([move()], {
+      renderMove: undefined,
+      messagesQuery: paging,
+    })
+    expect(screen.queryByText('No messages')).toBeNull()
+    unmount()
+
+    show([move()], { renderMove: undefined })
+    expect(screen.getByText('No messages')).toBeInTheDocument()
+  })
+})

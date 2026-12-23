@@ -23,6 +23,8 @@ export interface GameReplay {
   back: () => void
   forward: () => void
   last: () => void
+  /** Show the position at `index`, held to the range. */
+  goTo: (index: number) => void
 }
 
 interface UseGameReplayOptions {
@@ -63,6 +65,7 @@ export function useGameReplay(
   const back = useCallback(() => go((i) => i - 1), [go])
   const forward = useCallback(() => go((i) => i + 1), [go])
   const last = useCallback(() => go(() => Number.MAX_SAFE_INTEGER), [go])
+  const goTo = useCallback((index: number) => go(() => index), [go])
 
   useEffect(() => {
     if (!keyboard || count < 2) return
@@ -95,5 +98,6 @@ export function useGameReplay(
     back,
     forward,
     last,
+    goTo,
   }
 }
