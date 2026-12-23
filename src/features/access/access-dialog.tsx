@@ -21,7 +21,7 @@ import {
   TabsList,
   TabsTrigger,
 } from '../../components/ui/tabs'
-import { Card, CardContent } from '../../components/ui/card'
+import { Card } from '../../components/ui/card'
 import {
   Select,
   SelectContent,
@@ -226,9 +226,11 @@ export function AccessDialog({
               ) : (
                 <div className='max-h-48 overflow-y-auto rounded-md border'>
                   {userSearchResults.map((user) => (
-                    <div
+                    <button
+                      type='button'
                       key={user.id}
-                      className={`flex cursor-pointer items-center gap-2 px-3 py-2 transition-colors ${
+                      aria-pressed={selectedUser?.id === user.id}
+                      className={`focus-visible:ring-ring flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-start outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset ${
                         selectedUser?.id === user.id
                           ? 'bg-hover text-hover-foreground'
                           : 'hover:bg-hover'
@@ -237,7 +239,7 @@ export function AccessDialog({
                     >
                       <User className='h-4 w-4 shrink-0' />
                       <span className='truncate text-sm'>{user.name}</span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
@@ -263,9 +265,11 @@ export function AccessDialog({
               ) : (
                 <div className='max-h-48 overflow-y-auto rounded-md border'>
                   {groups.map((group) => (
-                    <div
+                    <button
+                      type='button'
                       key={group.id}
-                      className={`flex cursor-pointer items-center gap-2 px-3 py-2 transition-colors ${
+                      aria-pressed={selectedGroup?.id === group.id}
+                      className={`focus-visible:ring-ring flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-start outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset ${
                         selectedGroup?.id === group.id
                           ? 'bg-hover text-hover-foreground'
                           : 'hover:bg-hover'
@@ -273,15 +277,15 @@ export function AccessDialog({
                       onClick={() => setSelectedGroup(group)}
                     >
                       <UsersRound className='h-4 w-4 shrink-0' />
-                      <div className='min-w-0'>
+                      <span className='block min-w-0'>
                         <span className='truncate text-sm'>{group.name}</span>
                         {group.description && (
-                          <p className='text-muted-foreground truncate text-xs'>
+                          <span className='text-muted-foreground block truncate text-xs'>
                             {group.description}
-                          </p>
+                          </span>
                         )}
-                      </div>
-                    </div>
+                      </span>
+                    </button>
                   ))}
                 </div>
               )}
@@ -297,28 +301,32 @@ export function AccessDialog({
                 {specialSubjects().map((special) => (
                   <Card
                     key={special.id}
-                    className={`cursor-pointer py-0 transition-colors ${
+                    className={`py-0 transition-colors ${
                       selectedSpecial?.id === special.id
                         ? 'border-primary'
                         : 'hover:bg-hover'
                     }`}
-                    onClick={() => setSelectedSpecial(special)}
                   >
-                    <CardContent className='flex items-center gap-2 px-3 py-2'>
+                    <button
+                      type='button'
+                      aria-pressed={selectedSpecial?.id === special.id}
+                      className='focus-visible:ring-ring flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-start outline-none focus-visible:ring-2'
+                      onClick={() => setSelectedSpecial(special)}
+                    >
                       {special.id === '*' ? (
                         <Globe className='h-4 w-4 shrink-0' />
                       ) : (
                         <Users className='h-4 w-4 shrink-0' />
                       )}
-                      <div className='min-w-0'>
+                      <span className='block min-w-0'>
                         <span className='text-sm font-medium'>
                           {special.name}
                         </span>
-                        <p className='text-muted-foreground text-xs'>
+                        <span className='text-muted-foreground block text-xs'>
                           {special.description}
-                        </p>
-                      </div>
-                    </CardContent>
+                        </span>
+                      </span>
+                    </button>
                   </Card>
                 ))}
               </div>
