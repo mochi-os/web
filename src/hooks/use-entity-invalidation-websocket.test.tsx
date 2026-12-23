@@ -121,6 +121,19 @@ describe('useEntityInvalidationWebsocket', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['objects', 'abc'] })
   })
 
+  // The manager sends it after a drop, and what was sent meanwhile is lost.
+  it('invalidates the key when the socket reopens', () => {
+    const { invalidate } = setup({
+      fingerprint: 'abc',
+      eventTypes: ['object.created'],
+      queryKey: ['objects', 'abc'],
+    })
+
+    lastListener()({ type: 'socket/reopen' })
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['objects', 'abc'] })
+  })
+
   it('leaves the cache alone for an event it was not asked about', () => {
     const { invalidate } = setup({
       fingerprint: 'abc',

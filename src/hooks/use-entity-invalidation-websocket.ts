@@ -20,7 +20,7 @@ export interface UseEntityInvalidationWebsocketOptions {
 
 /**
  * Subscribe to an entity's WebSocket events and invalidate a query key when
- * any specified event type is received.
+ * any specified event type is received, or the socket opens again after a drop.
  */
 export function useEntityInvalidationWebsocket({
   fingerprint,
@@ -44,7 +44,9 @@ export function useEntityInvalidationWebsocket({
     if (!fingerprint) return
 
     const handleMessage = (data: EntityWebsocketEvent) => {
-      if (eventTypes.includes(data.type)) {
+      // A socket opened again after a drop has lost what was sent meanwhile,
+      // which may have been any of them.
+      if (data.type === 'socket/reopen' || eventTypes.includes(data.type)) {
         void queryClient.invalidateQueries({ queryKey })
       }
     }
