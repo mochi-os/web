@@ -38,10 +38,22 @@ export interface GameStatsOpponent extends GameStatsTotals {
   last: number
 }
 
+/** One ended game, for the list of games against an opponent. */
+export interface GameStatsGame {
+  id: string
+  result: GameResult
+  /** When it last changed, which is when it ended. In seconds. */
+  ended: number
+  /** The other players' identities. */
+  opponents: string[]
+}
+
 export interface GameStats {
   totals: GameStatsTotals
   /** Most games first, then the most recent. */
   opponents: GameStatsOpponent[]
+  /** The ended games, newest first. */
+  games: GameStatsGame[]
 }
 
 /**
@@ -74,11 +86,18 @@ export function summariseGames(
 ): GameStats {
   const totals = emptyTotals()
   const byOpponent = new Map<string, GameStatsOpponent>()
+  const games: GameStatsGame[] = []
 
   for (const record of records) {
     if (isLive(record)) continue
     const result = gameResult(record, me)
     add(totals, result)
+    games.push({
+      id: record.id,
+      result,
+      ended: record.updated,
+      opponents: record.opponents.map((opponent) => opponent.id),
+    })
 
     for (const opponent of record.opponents) {
       if (!opponent.id || opponent.id === me) continue
@@ -103,5 +122,6 @@ export function summariseGames(
   const opponents = [...byOpponent.values()].sort(
     (a, b) => b.played - a.played || b.last - a.last
   )
-  return { totals, opponents }
+  games.sort((a, b) => b.ended - a.ended)
+  return { totals, opponents, games }
 }

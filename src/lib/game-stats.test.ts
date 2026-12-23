@@ -91,4 +91,19 @@ describe('summariseGames', () => {
     )
     expect(stats.opponents.map((o) => o.id)).toEqual(['ann'])
   })
+
+  it('lists the ended games newest first, with everyone they were against', () => {
+    const stats = summariseGames(
+      [
+        game('1', 'finished', 'ann', [ann], 2),
+        game('2', 'active', null, [ann], 9),
+        game('3', 'finished', me, [ann, bob], 5),
+      ],
+      me
+    )
+    expect(stats.games).toEqual([
+      { id: '3', result: 'won', ended: 5, opponents: ['ann', 'bob'] },
+      { id: '1', result: 'lost', ended: 2, opponents: ['ann'] },
+    ])
+  })
 })

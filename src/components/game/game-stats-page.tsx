@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The stats page shared by chess, go and words: totals over the ended games,
-// then the record against each opponent. Every string arrives resolved from
+// then the record against each opponent, whose name opens the ended games
+// against them. Every string arrives resolved from
 // the app, as in the rest of the shared game shell, so no lingui string lives
 // here and nothing lands in the catalogs of the apps that are not games.
 
 import { type ReactNode } from 'react'
+import { Link, useRouter } from '@tanstack/react-router'
 import { type LucideIcon } from 'lucide-react'
 import { PageHeader } from '../layout/page-header'
 import { Main } from '../layout/main'
@@ -22,7 +24,9 @@ import {
   TableHeader,
   TableRow,
 } from '../ui/table'
+import { useFormat } from '../../hooks/use-format'
 import { getAppPath } from '../../lib/app-path'
+import { path, tryPath } from '../../lib/request-path'
 import type { GameStats, GameStatsTotals } from '../../lib/game-stats'
 
 export interface GameStatsLabels {
@@ -31,6 +35,10 @@ export interface GameStatsLabels {
   lost: string
   drawn: string
   opponent: string
+  date: string
+  result: string
+  /** The back button on one opponent's games. */
+  back: string
   /** Shown in place of the page while no game has ended. */
   empty: string
 }
@@ -40,6 +48,8 @@ interface GameStatsPageProps {
   title: ReactNode
   stats: GameStats
   labels: GameStatsLabels
+  /** From the address: show the games against this opponent instead. */
+  opponentId?: string
   /** Defaults to the calling app's own `images/icon.svg`. */
   icon?: LucideIcon | string
   /** The games list has not arrived yet. */
@@ -49,18 +59,82 @@ interface GameStatsPageProps {
   onRetry?: () => void
 }
 
+// Typed wide: every app type-checks this file, and only the games have the
+// route.
+const STATS_ROUTE: string = '/stats'
+
+// Stretched over its row, so the whole row is the target.
+const ROW_LINK = 'after:absolute after:inset-0 hover:underline'
+
 const COLUMNS: (keyof GameStatsTotals)[] = ['played', 'won', 'lost', 'drawn']
 
 export function GameStatsPage({
   title,
   stats,
   labels,
+  opponentId,
   icon,
   isLoading,
   error,
   onRetry,
 }: GameStatsPageProps) {
   const { totals, opponents } = stats
+  const router = useRouter()
+  const { formatDate } = useFormat()
+  const selected = opponentId
+    ? opponents.find((row) => row.id === opponentId)
+    : undefined
+
+  if (selected && !isLoading && !error) {
+    return (
+      <div className='flex h-full flex-col overflow-hidden'>
+        <PageHeader
+          title={selected.name}
+          back={{
+            label: labels.back,
+            onFallback: () => router.navigate({ to: STATS_ROUTE }),
+          }}
+        />
+        <Main className='min-h-0 flex-1 overflow-y-auto p-4'>
+          <Card className='py-0'>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{labels.date}</TableHead>
+                  <TableHead className='text-end'>{labels.result}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {stats.games
+                  .filter((game) => game.opponents.includes(selected.id))
+                  .map((game) => {
+                    // An id that cannot be one path segment has no page.
+                    const url = tryPath(() => path`/${game.id}`)
+                    const date = formatDate(new Date(game.ended * 1000))
+                    return (
+                      <TableRow key={game.id} className='relative'>
+                        <TableCell className='font-medium tabular-nums'>
+                          {url ? (
+                            <Link preload={false} to={url} className={ROW_LINK}>
+                              {date}
+                            </Link>
+                          ) : (
+                            date
+                          )}
+                        </TableCell>
+                        <TableCell className='text-end'>
+                          {labels[game.result]}
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
+              </TableBody>
+            </Table>
+          </Card>
+        </Main>
+      </div>
+    )
+  }
 
   return (
     <div className='flex h-full flex-col overflow-hidden'>
@@ -113,9 +187,16 @@ export function GameStatsPage({
                   </TableHeader>
                   <TableBody>
                     {opponents.map((row) => (
-                      <TableRow key={row.id}>
+                      <TableRow key={row.id} className='relative'>
                         <TableCell className='max-w-48 truncate font-medium'>
-                          {row.name}
+                          <Link
+                            preload={false}
+                            to={STATS_ROUTE}
+                            search={{ opponent: row.id } as never}
+                            className={ROW_LINK}
+                          >
+                            {row.name}
+                          </Link>
                         </TableCell>
                         {COLUMNS.map((key) => (
                           <TableCell
