@@ -6,6 +6,8 @@ import { useCallback, useRef, useState } from 'react'
 interface UsePendingItemsResult {
   count: number
   add: (id?: string, group?: string) => void
+  /** Stop counting an item that is gone before anyone asked for it. */
+  remove: (id: string) => void
   clear: () => string[]
 }
 
@@ -21,6 +23,10 @@ export function usePendingItems(): UsePendingItemsResult {
     setCount(itemsRef.current.size)
   }, [])
 
+  const remove = useCallback((id: string) => {
+    if (itemsRef.current.delete(id)) setCount(itemsRef.current.size)
+  }, [])
+
   const clear = useCallback((): string[] => {
     const groups = Array.from(
       new Set(
@@ -34,5 +40,5 @@ export function usePendingItems(): UsePendingItemsResult {
     return groups
   }, [])
 
-  return { count, add, clear }
+  return { count, add, remove, clear }
 }
