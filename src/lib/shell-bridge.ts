@@ -490,10 +490,20 @@ export function shellSetTitle(title: string): void {
   }
 }
 
-/** Notify the shell of sidebar state changes */
+/** Save whether the sidebar is open, for every app. Only for the user's own
+ * choice on a wide window; see shellSetSidebarShown for what is on screen. */
 export function shellSetSidebarState(open: boolean): void {
   if (isInShell()) {
     shellChrome({ type: 'sidebar-state', open })
+  }
+}
+
+/** Tell the shell whether the sidebar is open on screen right now, which it
+ * does not save. A message of its own rather than a flag on sidebar-state, so a
+ * shell that does not know it ignores it instead of saving it. */
+export function shellSetSidebarShown(open: boolean): void {
+  if (isInShell()) {
+    shellChrome({ type: 'sidebar-shown', open })
   }
 }
 

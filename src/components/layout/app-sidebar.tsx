@@ -78,7 +78,7 @@ export function AppSidebar({
   hideMenu,
 }: AppSidebarProps) {
   const { t } = useLingui()
-  const { isMobile, state, setOpenMobile } = useSidebar()
+  const { isMobile, resizable, state, setOpenMobile } = useSidebar()
 
   return (
     <Sidebar collapsible='icon' variant='sidebar'>
@@ -224,7 +224,8 @@ export function AppSidebar({
       {/* The collapse button sits above the handle, at the middle of the
           same edge, so a press there still toggles. */}
       {!isMobile && <SidebarResizeHandle />}
-      {!isMobile && <CollapseBtn />}
+      {/* Below 1024px the shell's top bar has its own navigation button. */}
+      {!isMobile && (resizable || !hideMenu) && <CollapseBtn />}
     </Sidebar>
   )
 }

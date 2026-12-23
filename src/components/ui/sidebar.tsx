@@ -13,6 +13,7 @@ import {
   isInShell,
   onShellMessage,
   safeCookieSet,
+  shellSetSidebarShown,
   shellSetSidebarState,
   shellSetSidebarWidth,
 } from '../../lib/shell-bridge'
@@ -139,25 +140,25 @@ function SidebarProvider({
     shellSetSidebarWidth(value)
   }, [])
 
-  // This is the internal state of the sidebar.
-  // We use openProp and setOpenProp for control from outside the component.
-  // Collapse by default between 768–900px; above 900px honour the saved
-  // preference. One rule for the first render and for the shell's saved state,
-  // which arrives after it.
-  const startsOpen = (saved: boolean) =>
-    isTablet && width < 900 ? false : saved
-  const startsOpenRef = React.useRef(startsOpen)
-  startsOpenRef.current = startsOpen
-  const [_open, _setOpen] = React.useState(() => startsOpen(defaultOpen))
-  const open = openProp ?? _open
+  // The saved preference and what a narrow tablet shows are kept apart.
+  // Between 768 and 900px the sidebar starts collapsed whatever was saved, and
+  // opening it there lasts only while the window stays that narrow, so the
+  // saved preference is back as soon as the window is wide again.
+  const isCramped = isTablet && width < 900
+  const [_open, _setOpen] = React.useState(defaultOpen)
+  const [openCramped, setOpenCramped] = React.useState(false)
+  const open = openProp ?? (isCramped ? openCramped : _open)
   const setOpen = React.useCallback(
     (value: boolean | ((value: boolean) => boolean)) => {
       const openState = typeof value === 'function' ? value(open) : value
       if (setOpenProp) {
         setOpenProp(openState)
+      } else if (isCramped) {
+        setOpenCramped(openState)
       } else {
         _setOpen(openState)
       }
+      if (isCramped) return
 
       // Persist sidebar state: cookie for non-shell, postMessage for shell
       safeCookieSet(
@@ -165,20 +166,36 @@ function SidebarProvider({
       )
       shellSetSidebarState(openState)
     },
-    [setOpenProp, open]
+    [setOpenProp, open, isCramped]
   )
 
-  // Helper to toggle the sidebar.
+  // Leaving a width drops what was opened for it, so coming back to it starts
+  // from collapsed, and from a closed phone sheet, again.
+  React.useEffect(() => {
+    if (!isCramped) setOpenCramped(false)
+  }, [isCramped])
+  React.useEffect(() => {
+    if (!isMobile) setOpenMobile(false)
+  }, [isMobile])
+
+  // Helper to toggle the sidebar. The phone sheet is never saved: it says
+  // nothing about how the sidebar should be on a wide window.
   const toggleSidebar = React.useCallback(() => {
     if (isMobile) {
-      setOpenMobile((open) => {
-        shellSetSidebarState(!open)
-        return !open
-      })
+      setOpenMobile((open) => !open)
     } else {
       setOpen((open) => !open)
     }
   }, [isMobile, setOpen, setOpenMobile])
+
+  // Tell the shell what is on screen, however it came about: its menu takes
+  // its shape, and its navigation button its icon, from this. Held back until
+  // the shell's saved state is in, since before that `open` is a guess.
+  const [shellReady, setShellReady] = React.useState(false)
+  const shown = isMobile ? openMobile : open
+  React.useEffect(() => {
+    if (shellReady) shellSetSidebarShown(shown)
+  }, [shellReady, shown])
 
   React.useEffect(() => {
     if (!isInShell()) return
@@ -203,10 +220,10 @@ function SidebarProvider({
     initShellBridge().then((init) => {
       if (cancelled) return
       setSettling(true)
-      if (init.sidebarOpen !== undefined)
-        _setOpen(startsOpenRef.current(init.sidebarOpen))
+      if (init.sidebarOpen !== undefined) _setOpen(init.sidebarOpen)
       if (init.sidebarWidth !== undefined)
         setSavedWidth(parseSidebarWidth(init.sidebarWidth))
+      setShellReady(true)
     })
     return () => {
       cancelled = true
