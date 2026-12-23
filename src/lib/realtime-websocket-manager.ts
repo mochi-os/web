@@ -45,7 +45,11 @@ export interface ChatWebsocketManagerOptions {
   idle?: number
   /** Reconnect backoff in milliseconds: the first delay, and the ceiling it grows to. */
   delay?: { base?: number; maximum?: number }
-  /** Reconnect attempts before a connection is given up as failed. */
+  /**
+   * Reconnect attempts before a connection is given up as failed. None by
+   * default: a connection something is subscribed to is retried for as long as
+   * it is.
+   */
   retries?: number
   key?: (chat: string) => Promise<string | undefined>
   token?: () => string | undefined
@@ -69,7 +73,6 @@ interface ConnectionEntry {
 
 const DEFAULT_BASE_DELAY = 1000
 const DEFAULT_MAX_DELAY = 30_000
-const DEFAULT_MAX_RETRIES = 10
 const DEFAULT_IDLE_DISCONNECT = 10_000
 
 // Core serves the socket at /_/websocket, so the default base is /_/ on this
@@ -111,7 +114,7 @@ export class ChatWebsocketManager {
       base: options.delay?.base ?? DEFAULT_BASE_DELAY,
       maximum: options.delay?.maximum ?? DEFAULT_MAX_DELAY,
     }
-    this.retries = options.retries ?? DEFAULT_MAX_RETRIES
+    this.retries = options.retries ?? Infinity
     this.key = options.key
     this.token = options.token
     this.online = typeof navigator === 'undefined' ? true : navigator.onLine
@@ -119,6 +122,7 @@ export class ChatWebsocketManager {
     if (typeof window !== 'undefined') {
       window.addEventListener('online', this.handleOnline)
       window.addEventListener('offline', this.handleOffline)
+      document.addEventListener('visibilitychange', this.handleVisible)
     }
   }
 
@@ -222,6 +226,7 @@ export class ChatWebsocketManager {
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', this.handleOnline)
       window.removeEventListener('offline', this.handleOffline)
+      document.removeEventListener('visibilitychange', this.handleVisible)
     }
   }
 
@@ -625,6 +630,22 @@ export class ChatWebsocketManager {
         entry.retries = 0
         this.closeSocket(entry, 'force')
       }
+    })
+  }
+
+  // A hidden tab stretches its timers to a minute or worse, so a socket that
+  // dropped in the background is still waiting out its retry when the user
+  // returns. Shown again, each one without a socket is tried at once.
+  private readonly handleVisible = () => {
+    // Being shown is no evidence the network is back: 'online' says that.
+    if (document.hidden || !this.online) return
+    this.connections.forEach((entry) => {
+      if (entry.socket || entry.connectPromise || !this.hasListeners(entry)) {
+        return
+      }
+      this.clearReconnectTimer(entry)
+      entry.retries = 0
+      void this.ensureSocket(entry)
     })
   }
 

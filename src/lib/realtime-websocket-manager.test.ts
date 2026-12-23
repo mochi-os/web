@@ -275,6 +275,106 @@ describe('ChatWebsocketManager readiness', () => {
   })
 })
 
+// After ten tries, about three minutes, it used to give up for good: the open
+// conversation or game stayed without live updates once the server was back.
+describe('ChatWebsocketManager through a long outage', () => {
+  let manager: ChatWebsocketManager
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    MockWebSocket.instances = []
+    vi.stubGlobal('WebSocket', MockWebSocket)
+    manager = new ChatWebsocketManager({ base: 'http://localhost' })
+  })
+
+  afterEach(() => {
+    manager.dispose()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  const latest = () =>
+    MockWebSocket.instances[MockWebSocket.instances.length - 1]
+
+  // Every socket opened is refused, for this many milliseconds.
+  async function refuse(milliseconds: number) {
+    for (let passed = 0; passed < milliseconds; passed += 1000) {
+      if (latest().readyState === MockWebSocket.CONNECTING)
+        latest().finishClose()
+      await vi.advanceTimersByTimeAsync(1000)
+    }
+  }
+
+  it('goes on trying, no more than twice a minute, and opens once the server is back', async () => {
+    const statuses: string[] = []
+    manager.subscribe('c1', {
+      chatKey: 'k1',
+      onStatusChange: (snapshot) => statuses.push(snapshot.status),
+    })
+    await flush()
+    await refuse(30 * 60_000)
+    const before = MockWebSocket.instances.length
+    await refuse(10 * 60_000)
+    const tries = MockWebSocket.instances.length - before
+    expect(tries).toBeGreaterThan(10)
+    expect(tries).toBeLessThan(26)
+
+    await vi.advanceTimersByTimeAsync(40_000)
+    latest().open()
+    expect(statuses.at(-1)).toBe('ready')
+  })
+
+  it('stops trying once nothing is subscribed', async () => {
+    const unsubscribe = manager.subscribe('c1', {
+      chatKey: 'k1',
+      onMessage: () => {},
+    })
+    await flush()
+    await refuse(5 * 60_000)
+    unsubscribe()
+    if (latest().readyState === MockWebSocket.CONNECTING) latest().finishClose()
+    const before = MockWebSocket.instances.length
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(MockWebSocket.instances).toHaveLength(before)
+  })
+
+  it('gives up where a limit is asked for', async () => {
+    const limited = new ChatWebsocketManager({
+      base: 'http://localhost',
+      retries: 2,
+    })
+    limited.subscribe('c1', { chatKey: 'k1', onMessage: () => {} })
+    await flush()
+    await refuse(10 * 60_000)
+    expect(MockWebSocket.instances).toHaveLength(3)
+    limited.dispose()
+  })
+
+  it('tries at once as the tab is shown, one socket for each, and leaves an open one', async () => {
+    manager.subscribe('down', { chatKey: 'k1', onMessage: () => {} })
+    await flush()
+    await refuse(5 * 60_000)
+    if (latest().readyState === MockWebSocket.CONNECTING) latest().finishClose()
+    manager.subscribe('up', { chatKey: 'k2', onMessage: () => {} })
+    await flush()
+    latest().open()
+    const before = MockWebSocket.instances.length
+
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flush()
+    expect(MockWebSocket.instances).toHaveLength(before)
+
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flush()
+    expect(MockWebSocket.instances).toHaveLength(before + 1)
+    expect(latest().url).toContain('key=k1')
+  })
+})
+
 // The handshake carries the app token in its subprotocol, so it needs the same
 // same-origin gate api-client.ts applies to the Authorization header.
 describe('ChatWebsocketManager token scoping', () => {
