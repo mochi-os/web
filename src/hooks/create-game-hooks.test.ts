@@ -8,7 +8,7 @@ import {
   QueryClientProvider,
   focusManager,
 } from '@tanstack/react-query'
-import { act, renderHook } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { GameWebsocketContext } from '../context/game-websocket-context'
 import type { ChatWebsocketManager } from '../lib/realtime-websocket-manager'
 import { createGameHooks, type GameApiShape } from './create-game-hooks'
@@ -257,5 +257,154 @@ describe('useGamesQuery polling', () => {
     })
     await settle()
     expect(list).toHaveBeenCalledTimes(2)
+  })
+})
+
+interface Row {
+  id: string
+  game: string
+  member: string
+  name: string
+  body: string
+  type: string
+  created: number
+}
+
+const row = (created: number): Row => ({
+  id: `m${created}`,
+  game: 'g1',
+  member: 'alice',
+  name: 'Alice',
+  body: `row ${created}`,
+  type: 'move',
+  created,
+})
+
+/** An api whose messages endpoint pages a store as the servers do. */
+function paged(count: number) {
+  const store = Array.from({ length: count }, (_, i) => row(i + 1))
+  const messages = vi.fn(
+    (_gameId: string, options: { before?: string; limit?: number }) => {
+      const before = options.before ? Number(options.before) : Infinity
+      const older = store.filter((message) => message.created < before)
+      const page = older.slice(-(options.limit ?? 30))
+      const more = older.length > page.length
+      return Promise.resolve({
+        messages: page,
+        more,
+        cursor: more ? String(page[0].created) : undefined,
+      })
+    }
+  )
+  const add = () => store.push(row(store.length + 1))
+  const { api } = playable()
+  return {
+    store,
+    messages,
+    add,
+    api: {
+      ...api,
+      messages,
+      sendMessage: vi.fn(() => {
+        add()
+        return Promise.resolve({ id: 'sent' })
+      }),
+      move: vi.fn((_gameId: string, _payload: MovePayload) => {
+        add()
+        return Promise.resolve({ id: 'moved' })
+      }),
+    },
+  }
+}
+
+describe('refreshing a game’s messages', () => {
+  afterEach(() => focusManager.setFocused(undefined))
+
+  // 70 messages, so three pages, all of them loaded as the clocks do.
+  async function open(count = 70) {
+    const server = paged(count)
+    const hooks = createGameHooks(server.api)
+    const { result } = renderHook(
+      () => ({
+        messages: hooks.useInfiniteMessagesQuery('g1'),
+        send: hooks.useSendMessageMutation(),
+        move: hooks.useMoveMutation(),
+      }),
+      { wrapper: wrap(new QueryClient()) }
+    )
+    const load = async () => {
+      await waitFor(() =>
+        expect(result.current.messages.isFetching).toBe(false)
+      )
+      while (result.current.messages.hasNextPage) {
+        const held = result.current.messages.data!.pages.length
+        await act(() => result.current.messages.fetchNextPage())
+        await waitFor(() =>
+          expect(result.current.messages.data!.pages.length).toBeGreaterThan(
+            held
+          )
+        )
+      }
+    }
+    await waitFor(() => expect(result.current.messages.data).toBeDefined())
+    await load()
+    const shown = () =>
+      result.current.messages
+        .data!.pages.toReversed()
+        .flatMap((page) => page.messages.map((message) => message.id))
+    const stored = () => server.store.map((message) => message.id)
+    expect(shown()).toEqual(stored())
+    server.messages.mockClear()
+    return { ...server, result, load, shown, stored }
+  }
+
+  it('asks for one page after a move, and after a message', async () => {
+    const { messages, result, shown, stored } = await open()
+
+    await act(() =>
+      result.current.move.mutateAsync({ gameId: 'g1', fen: 'after' })
+    )
+    await waitFor(() => expect(shown()).toEqual(stored()))
+    expect(messages).toHaveBeenCalledTimes(1)
+
+    await act(() => result.current.send.mutateAsync({ gameId: 'g1' } as never))
+    await waitFor(() => expect(shown()).toEqual(stored()))
+    expect(messages).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks for one page when the window regains focus', async () => {
+    const { add, messages, shown, stored } = await open()
+    add()
+
+    act(() => {
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+    })
+    await waitFor(() => expect(shown()).toEqual(stored()))
+    expect(messages).toHaveBeenCalledTimes(1)
+  })
+
+  it('reloads every page when more was missed than one page holds', async () => {
+    const { add, messages, load, shown, stored, result } = await open()
+    for (let i = 0; i < 40; i++) add()
+
+    await act(() =>
+      result.current.move.mutateAsync({ gameId: 'g1', fen: 'after' })
+    )
+    await waitFor(() => expect(shown()).toContain(stored().at(-1)))
+    expect(messages.mock.calls.length).toBeGreaterThan(1)
+    // The reload can end short of the oldest messages, paged in again as ever.
+    await load()
+    expect(shown()).toEqual(stored())
+  })
+
+  it('reloads the one page of a short game', async () => {
+    const { messages, result, shown, stored } = await open(5)
+
+    await act(() =>
+      result.current.move.mutateAsync({ gameId: 'g1', fen: 'after' })
+    )
+    await waitFor(() => expect(shown()).toEqual(stored()))
+    expect(messages).toHaveBeenCalledTimes(1)
   })
 })

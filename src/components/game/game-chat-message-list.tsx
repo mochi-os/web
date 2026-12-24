@@ -191,16 +191,25 @@ export function GameChatMessageList<M extends GameChatMessage>({
     )
   }
 
-  if (messagesError) {
+  const errorNotice = messagesError ? (
+    <GeneralError
+      error={messagesError}
+      minimal
+      mode='inline'
+      // Only the page that failed, where it was an older one.
+      reset={
+        messagesQuery.isFetchNextPageError
+          ? handleLoadMore
+          : messagesQuery.refetch
+      }
+      className='w-full max-w-md'
+    />
+  ) : null
+
+  if (errorNotice && chatMessages.length === 0) {
     return (
       <div className='flex w-full flex-1 flex-col items-center justify-center py-4'>
-        <GeneralError
-          error={messagesError}
-          minimal
-          mode='inline'
-          reset={messagesQuery.refetch}
-          className='w-full max-w-md'
-        />
+        {errorNotice}
       </div>
     )
   }
@@ -218,9 +227,14 @@ export function GameChatMessageList<M extends GameChatMessage>({
       ref={scrollContainerRef}
       className='flex w-full flex-1 flex-col justify-start gap-2 overflow-y-auto py-2 px-3 pb-3'
     >
+      {/* Above the messages held, where the ones that failed belong. */}
+      {errorNotice ? (
+        <div className='flex justify-center'>{errorNotice}</div>
+      ) : null}
+      {/* Off after a failure: in view, it would ask again without end. */}
       <LoadMoreTrigger
         onLoadMore={handleLoadMore}
-        hasMore={messagesQuery.hasNextPage ?? false}
+        hasMore={!messagesError && (messagesQuery.hasNextPage ?? false)}
         isLoading={messagesQuery.isFetchingNextPage}
         rootMargin='100px'
       />

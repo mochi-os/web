@@ -5,8 +5,18 @@
 // lingui.config.js scans lib/web/src/**, so fixtures would be extracted.
 
 import type { ComponentProps } from 'react'
-import { afterAll, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { i18n } from '@lingui/core'
+import { I18nProvider } from '@lingui/react'
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
 import {
   GameChatMessageList,
   type GameChatMessage,
@@ -60,17 +70,20 @@ function chat(fields: Partial<GameChatMessage>): GameChatMessage {
 }
 
 function show(messages: GameChatMessage[], props: Partial<Props> = {}) {
+  // The error notice's own button is translated.
   return render(
-    <GameChatMessageList
-      messagesQuery={query}
-      chatMessages={messages}
-      isLoadingMessages={false}
-      messagesError={null}
-      currentUserIdentity='me'
-      emptyLabel='No messages'
-      renderMove={(message) => message.body}
-      {...props}
-    />
+    <I18nProvider i18n={i18n}>
+      <GameChatMessageList
+        messagesQuery={query}
+        chatMessages={messages}
+        isLoadingMessages={false}
+        messagesError={null}
+        currentUserIdentity='me'
+        emptyLabel='No messages'
+        renderMove={(message) => message.body}
+        {...props}
+      />
+    </I18nProvider>
   )
 }
 
@@ -180,5 +193,59 @@ describe('without a move line', () => {
 
     show([move()], { renderMove: undefined })
     expect(screen.getByText('No messages')).toBeInTheDocument()
+  })
+})
+
+describe('a page that failed', () => {
+  const failed = () => {
+    const fetchNextPage = vi.fn()
+    const refetch = vi.fn()
+    const messagesQuery = {
+      ...query,
+      hasNextPage: true,
+      isFetchNextPageError: true,
+      fetchNextPage,
+      refetch,
+    } as unknown as Props['messagesQuery']
+    return { fetchNextPage, refetch, messagesQuery }
+  }
+
+  // An observer whose target is always in view, as the top of a short chat is.
+  beforeEach(() => {
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(private seen: (entries: unknown[]) => void) {}
+        observe() {
+          this.seen([{ isIntersecting: true }])
+        }
+        disconnect() {}
+      }
+    )
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('leaves the messages already loaded on screen', () => {
+    const { fetchNextPage, refetch, messagesQuery } = failed()
+    show([chat({ body: 'hello' })], {
+      messagesQuery,
+      messagesError: new Error('No connection'),
+    })
+
+    expect(screen.getByText('hello')).toBeInTheDocument()
+    // Asked for by hand only: in view, the trigger would ask without end.
+    expect(fetchNextPage).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button'))
+    expect(fetchNextPage).toHaveBeenCalledTimes(1)
+    expect(refetch).not.toHaveBeenCalled()
+  })
+
+  it('takes the chat’s place while there is nothing to show', () => {
+    const { messagesQuery } = failed()
+    show([], { messagesQuery, messagesError: new Error('No connection') })
+
+    expect(screen.getByRole('button')).toBeInTheDocument()
+    expect(screen.queryByText('No messages')).toBeNull()
   })
 })

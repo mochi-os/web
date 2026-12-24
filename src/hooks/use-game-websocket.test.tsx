@@ -22,6 +22,7 @@ import {
   useGameWebsocket,
   type GameWebsocketGame,
   type MergeMovePayload,
+  mergeNewestMessages,
 } from './use-game-websocket'
 
 const keys = {
@@ -258,5 +259,73 @@ describe('useGameWebsocket reconnects', () => {
     act(() => socket.status('error'))
     act(() => socket.status('ready'))
     expect(stale(keys.all())).toBe(true)
+  })
+})
+
+describe('mergeNewestMessages', () => {
+  const message = (created: number, fields = {}) => ({
+    id: `m${created}`,
+    game: 'g1',
+    member: 'alice',
+    name: 'Alice',
+    body: `row ${created}`,
+    type: 'move',
+    created,
+    ...fields,
+  })
+  const held = (messages: ReturnType<typeof message>[]) => ({
+    pages: [
+      { messages, more: true, cursor: '3' },
+      { messages: [message(1), message(2)], more: false, cursor: undefined },
+    ],
+    pageParams: [undefined, '3'],
+  })
+  const newest = (...created: number[]) => ({
+    messages: created.map((time) => message(time)),
+    more: true,
+    cursor: 'moved on',
+  })
+
+  it('keeps older rows, the first page’s cursor and the pages after it', () => {
+    const before = held([message(3), message(4), message(5)])
+    const after = mergeNewestMessages(before, newest(4, 5, 6))!
+    expect(after.pages[0].messages.map((m) => m.id)).toEqual([
+      'm3',
+      'm4',
+      'm5',
+      'm6',
+    ])
+    expect(after.pages[0].cursor).toBe('3')
+    expect(after.pages[1]).toBe(before.pages[1])
+    expect(after.pageParams).toBe(before.pageParams)
+  })
+
+  it('puts the stored row in place of the one its frame made', () => {
+    const live = message(5, { id: 'ws-5' })
+    const after = mergeNewestMessages(
+      held([message(3), message(4), live]),
+      newest(4, 5)
+    )!
+    expect(after.pages[0].messages.map((m) => m.id)).toEqual(['m3', 'm4', 'm5'])
+  })
+
+  it('keeps a row whose frame came after the server answered', () => {
+    const live = message(6, { id: 'ws-6' })
+    const after = mergeNewestMessages(
+      held([message(3), message(4), message(5), live]),
+      newest(4, 5)
+    )!
+    expect(after.pages[0].messages.map((m) => m.id)).toEqual([
+      'm3',
+      'm4',
+      'm5',
+      'ws-6',
+    ])
+  })
+
+  it('gives nothing when the page does not meet the rows held', () => {
+    expect(
+      mergeNewestMessages(held([message(3), message(4)]), newest(40, 41))
+    ).toBeNull()
   })
 })
