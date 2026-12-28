@@ -78,6 +78,7 @@ import { getAppPath } from '../../lib/app-path'
 import { path, tryPath } from '../../lib/request-path'
 import { arraysEqual } from '../../lib/change-detection'
 import { canCreate, canDesign, canWrite } from '../../lib/entity-access'
+import { GeneralError } from '../../features/errors/general-error'
 import { getErrorMessage } from '../../lib/handle-server-error'
 import { exportEntityArchive, exportName } from '../../lib/entity-export'
 import { entityParentOf, isUnder } from '../../lib/entity-tree'
@@ -594,9 +595,16 @@ export function EntityObjectsPage<TObject extends EntityObject>({
   const queryClient = useQueryClient()
 
   // Load objects
-  const { data: listed, isLoading: objectsLoading } = useQuery(
-    entityObjectsQuery(api.listObjects, containerId)
-  )
+  const {
+    data: listed,
+    isLoading: objectsLoading,
+    isError: objectsError,
+    error: objectsFailure,
+    refetch: refetchObjects,
+  } = useQuery(entityObjectsQuery(api.listObjects, containerId))
+  // A failed first load is not an empty board. A list already held stays on
+  // screen when a later reload fails.
+  const objectsMissing = objectsError && !listed
   // The moves and reparents still being written, in the order made, drawn
   // over the list as the server sent it (see EntityWrite).
   const [writes, setWrites] = useState<EntityWrite<TObject>[]>([])
@@ -1768,11 +1776,22 @@ export function EntityObjectsPage<TObject extends EntityObject>({
         {/* Content area */}
         <EntityContentScroller
           layout={activeView?.viewtype === 'list' ? 'list' : 'board'}
-          bare={!populated || objectsLoading}
+          bare={!populated || objectsLoading || objectsMissing}
         >
           <div ref={contentRef} className='contents'>
           {!populated || objectsLoading ? (
             <LoadingContent />
+          ) : objectsMissing ? (
+            <div className='p-4'>
+              <GeneralError
+                error={objectsFailure}
+                minimal
+                mode='inline'
+                reset={() => {
+                  void refetchObjects()
+                }}
+              />
+            </div>
           ) : activeView?.viewtype === 'list' ? (
             renderTree({
               objects: filteredObjects,

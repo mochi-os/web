@@ -168,6 +168,8 @@ export interface EntityCreateObjectRequest {
   title?: string
   template?: string
   parent?: string
+  /** The new object's other field values, by field. */
+  values?: Record<string, string>
 }
 
 export interface EntityCreateViewRequest {

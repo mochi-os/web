@@ -210,6 +210,39 @@ describe('EntityObjectsPage', () => {
     error.mockRestore()
   })
 
+  // A server error drew an empty board, as if every item had gone.
+  it('says the items failed to load, and offers to try again', async () => {
+    const api = makeApi([])
+    ;(api.listObjects as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce(new Error('items are down'))
+      .mockResolvedValue({
+        data: { objects: createMockEntityObjects(1), watched: [] },
+      })
+    renderPage({ api })
+    expect(await screen.findByText('items are down')).toBeInTheDocument()
+    expect(screen.queryByTestId('board')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByTestId('board')).toBeInTheDocument()
+    expect(screen.queryByText('items are down')).toBeNull()
+  })
+
+  it('keeps the items on screen when a later reload fails', async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const api = makeApi(createMockEntityObjects(1))
+    renderPage({ api }, undefined, client)
+    expect(await screen.findByTestId('board')).toBeInTheDocument()
+    ;(api.listObjects as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error('items are down')
+    )
+    await act(() => client.invalidateQueries({ queryKey: ['objects', 'c1'] }))
+    expect(client.getQueryState(['objects', 'c1'])?.status).toBe('error')
+    expect(screen.getByTestId('board')).toBeInTheDocument()
+    expect(screen.queryByText('items are down')).toBeNull()
+  })
+
   // j/k stepped an index through the list as the server sent it, drawn
   // nowhere, and Enter opened whatever item that index named.
   it('steps j/k through the items in the order the view draws them, and draws the selection', async () => {

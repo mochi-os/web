@@ -36,6 +36,7 @@ import {
   getFileIcon,
   pendingFileKey,
 } from '../../lib/attachment-utils'
+import { GeneralError } from '../../features/errors/general-error'
 import { getErrorMessage } from '../../lib/handle-server-error'
 import { useAttachmentError } from '../../hooks/use-attachment-error'
 import { authenticatedUrl, shellDownload } from '../../lib/shell-bridge'
@@ -86,7 +87,7 @@ export function EntityObjectAttachments({
   const { progress: uploadProgress, upload } = useUploadProgress()
   const attachmentError = useAttachmentError()
 
-  const { data, isLoading } = useQuery(
+  const { data, isLoading, isError, error, refetch } = useQuery(
     entityAttachmentsQuery(listAttachments, containerId, objectId)
   )
 
@@ -173,7 +174,10 @@ export function EntityObjectAttachments({
     )
   }
 
-  if (attachments.length === 0 && readOnly) {
+  // A failed first load is not an item without files.
+  const failed = isError && !data
+
+  if (attachments.length === 0 && readOnly && !failed) {
     return null
   }
 
@@ -187,6 +191,16 @@ export function EntityObjectAttachments({
         <Trans>Files</Trans>
       </label>
       <div className='min-w-0 space-y-2 pt-1'>
+        {failed && (
+          <GeneralError
+            error={error}
+            minimal
+            mode='inline'
+            reset={() => {
+              void refetch()
+            }}
+          />
+        )}
         {images.length > 0 && (
           <AttachmentGallery
             attachments={images}
