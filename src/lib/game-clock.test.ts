@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from 'vitest'
-import { formatTimeUsed, timeUsed } from './game-clock'
+import { endedBetweenMoves, formatTimeUsed, timeUsed } from './game-clock'
 
 describe('timeUsed', () => {
   it('charges each gap to the player who moved', () => {
@@ -16,7 +16,7 @@ describe('timeUsed', () => {
 
   it('charges the player to move for the time since the last move', () => {
     const moves = [{ member: 'w', created: 110 }]
-    expect(timeUsed(moves, 100, { toMove: 'b', now: 150 })).toEqual({
+    expect(timeUsed(moves, 100, { toMove: 'b', until: 150 })).toEqual({
       w: 10,
       b: 40,
     })
@@ -32,7 +32,45 @@ describe('timeUsed', () => {
   })
 
   it('starts the first player at nothing before any move', () => {
-    expect(timeUsed([], 100, { toMove: 'w', now: 100 })).toEqual({ w: 0 })
+    expect(timeUsed([], 100, { toMove: 'w', until: 100 })).toEqual({ w: 0 })
+  })
+})
+
+describe('endedBetweenMoves', () => {
+  const system = (event: string) => ({ type: 'system', event })
+
+  it('gives the last change of a game that was resigned', () => {
+    expect(endedBetweenMoves({ status: 'resigned', updated: 900 }, [])).toBe(
+      900
+    )
+  })
+
+  it('gives the last change of a draw the players agreed', () => {
+    expect(
+      endedBetweenMoves({ status: 'draw', updated: 900 }, [
+        system('draw_offer'),
+        { type: 'move' },
+        system('draw_accept'),
+      ])
+    ).toBe(900)
+  })
+
+  it('gives nothing for a game a move or a count ended', () => {
+    const offered = [system('draw_offer'), system('draw_decline')]
+    for (const status of ['checkmate', 'stalemate', 'draw', 'finished']) {
+      expect(endedBetweenMoves({ status, updated: 900 }, offered)).toBeNull()
+    }
+  })
+
+  it('makes the clocks add up to the length of a resigned game', () => {
+    const moves = [
+      { member: 'w', created: 110 },
+      { member: 'b', created: 140 },
+    ]
+    const until = endedBetweenMoves({ status: 'resigned', updated: 400 }, [])!
+    const used = timeUsed(moves, 100, { toMove: 'w', until })
+    expect(used).toEqual({ w: 270, b: 30 })
+    expect(used.w + used.b).toBe(400 - 100)
   })
 })
 

@@ -66,10 +66,14 @@ export function GamePlayerBar({
         size='sm'
         className='shrink-0'
       />
-      <span className='flex min-w-0 items-center gap-1.5'>
+      {/* Cut off on a narrow board, not run under the clock beside it. */}
+      <span className='flex min-w-0 items-center gap-1.5 overflow-hidden'>
         <span className='truncate font-semibold'>{name}</span>
         <GameHeaderStoneDot color={color} />
-        <span className='text-muted-foreground shrink-0'>{colorLabel}</span>
+        {/* Gives way before the name does: the dot already shows the colour. */}
+        <span className='text-muted-foreground min-w-0 shrink-[99] truncate'>
+          {colorLabel}
+        </span>
       </span>
       <span className='flex min-w-0 flex-1 items-center justify-end gap-2 overflow-hidden'>
         {captures}

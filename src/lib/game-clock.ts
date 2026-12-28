@@ -14,13 +14,14 @@ export interface GameMoveStamp {
 
 /**
  * Seconds used per player. The first move is timed from the start of the
- * game. While the game is live, pass `toMove` and `now` and the player to move
- * is also charged for the time since the last move.
+ * game. The wait after the last move leaves no line of its own: pass `toMove`
+ * and `until` to charge it to the player to move, up to now on a live game or
+ * up to `endedBetweenMoves` on one that stopped during that wait.
  */
 export function timeUsed(
   moves: GameMoveStamp[],
   start: number,
-  live?: { toMove: string; now: number }
+  wait?: { toMove: string; until: number }
 ): Record<string, number> {
   const used: Record<string, number> = {}
   let previous = start
@@ -30,11 +31,29 @@ export function timeUsed(
       (used[move.member] ?? 0) + Math.max(0, move.created - previous)
     previous = Math.max(previous, move.created)
   }
-  if (live) {
-    used[live.toMove] =
-      (used[live.toMove] ?? 0) + Math.max(0, live.now - previous)
+  if (wait) {
+    used[wait.toMove] =
+      (used[wait.toMove] ?? 0) + Math.max(0, wait.until - previous)
   }
   return used
+}
+
+/**
+ * When a game stopped while a player was still to move: by resignation or an
+ * agreed draw. Null for one a move ended, whose last gap that move already
+ * accounts for. Both write the game's row, so its last change is the end. A
+ * status of 'draw' covers stalemates and equal scores too, so only the
+ * activity tells an agreed one.
+ */
+export function endedBetweenMoves(
+  game: { status: string; updated: number },
+  activity: { type: string; event?: string }[]
+): number | null {
+  const agreed = () =>
+    activity.some((m) => m.type === 'system' && m.event === 'draw_accept')
+  return game.status === 'resigned' || (game.status === 'draw' && agreed())
+    ? game.updated
+    : null
 }
 
 /** `0:42`, `12:05`, `1:02:05`. */
