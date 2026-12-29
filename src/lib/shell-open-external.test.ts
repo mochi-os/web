@@ -81,13 +81,30 @@ describe('shellOpenExternal in the shell', () => {
 })
 
 describe('shellOpenExternal out of the shell', () => {
-  it('sends the other site no referrer', () => {
-    open.mockReturnValue(null)
+  it('says the tab opened, and sends the other site no referrer', () => {
+    const page = document.implementation.createHTMLDocument()
+    const tab = { ...blank(), document: page }
+    const clicked = vi.fn()
+    page.addEventListener('click', (event) => {
+      const link = event.target as HTMLAnchorElement
+      clicked(link.href, link.rel, tab.opener)
+    })
+    open.mockReturnValue(tab)
+
     expect(shellOpenExternal('https://example.org/')).toBe(true)
-    expect(open).toHaveBeenCalledWith(
+
+    expect(open).toHaveBeenCalledWith('about:blank', '_blank')
+    expect(clicked).toHaveBeenCalledExactlyOnceWith(
       'https://example.org/',
-      '_blank',
-      'noopener,noreferrer'
+      'noreferrer',
+      null
     )
+    // It would send this page's address.
+    expect(tab.location.replace).not.toHaveBeenCalled()
+  })
+
+  it('says a blocked tab did not open', () => {
+    open.mockReturnValue(null)
+    expect(shellOpenExternal('https://example.org/')).toBe(false)
   })
 })

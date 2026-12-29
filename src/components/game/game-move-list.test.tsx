@@ -25,6 +25,15 @@ describe('GameMoveList', () => {
     )
   })
 
+  // The theme has no accent colour, so a mark drawn with it only turns bold.
+  it('tints the marked move, on a live game as on an ended one', () => {
+    const { rerender } = render(<GameMoveList moves={moves} current={2} />)
+    expect(screen.getByText('e5')).toHaveClass('bg-primary/10', 'text-primary')
+    expect(screen.getByText('e4')).not.toHaveClass('bg-primary/10')
+    rerender(<GameMoveList moves={moves} current={2} onSelect={() => {}} />)
+    expect(screen.getByText('e5')).toHaveClass('bg-primary/10', 'text-primary')
+  })
+
   it('shows the position after a move when one is picked', () => {
     const onSelect = vi.fn()
     render(<GameMoveList moves={moves} current={3} onSelect={onSelect} />)

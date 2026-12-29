@@ -476,19 +476,24 @@ export function shellOpenExternal(url: string): boolean {
   // A javascript: address would run in the blank tab below, as this page.
   if (target.protocol !== 'http:' && target.protocol !== 'https:') return false
 
-  // With noopener, window.open answers null whether or not the tab opened.
-  // Out of the shell the page has an address to keep from the other site, and
-  // only noreferrer keeps it, so there a blocked tab goes unnoticed.
-  if (!isInShell()) {
-    window.open(target.href, '_blank', 'noopener,noreferrer') // method-ok: shellOpenExternal: an address off this origin
-    return true
-  }
-
-  // In the shell the frame's origin is opaque, so no referrer is sent. The tab
-  // opens blank and lets go of this page before it leaves for the address.
+  // With noopener, window.open answers null whether or not the tab opened. So
+  // the tab opens blank, and lets go of this page before it leaves.
   const tab = window.open('about:blank', '_blank') // method-ok: shellOpenExternal: a blank tab
   if (!tab) return false
   tab.opener = null
+
+  // Out of the shell the page has an address to keep from the other site, and
+  // location.replace would send it. A noreferrer link in the tab does not.
+  if (!isInShell()) {
+    const link = tab.document.createElement('a')
+    link.href = target.href
+    link.rel = 'noreferrer'
+    tab.document.body.append(link)
+    link.click()
+    return true
+  }
+
+  // In the shell the frame's origin is opaque, so no referrer is sent.
   tab.location.replace(target.href)
   return true
 }
