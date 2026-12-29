@@ -48,7 +48,7 @@ export function GameMoveList({
     const isCurrent = position === current
     const shared = cn(
       'min-w-0 truncate rounded px-1.5 py-0.5 text-start tabular-nums',
-      isCurrent && 'bg-accent text-accent-foreground font-semibold'
+      isCurrent && 'bg-primary/10 text-primary font-semibold'
     )
     return onSelect ? (
       <button
