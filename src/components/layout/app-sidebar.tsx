@@ -51,7 +51,8 @@ function CollapseBtn() {
             'absolute -end-3 top-1/2 z-50 -translate-y-1/2',
             'h-6 w-6 rounded-full border bg-background shadow-md',
             'hover:bg-hover hover:text-hover-foreground',
-            'inline-flex'
+            'inline-flex',
+            'opacity-0 transition-opacity group-hover:opacity-100 group-data-[state=collapsed]:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100'
           )}
           onClick={toggleSidebar}
         >
@@ -77,7 +78,7 @@ export function AppSidebar({
   hideMenu,
 }: AppSidebarProps) {
   const { t } = useLingui()
-  const { isMobile, state, setOpenMobile } = useSidebar()
+  const { isMobile, resizable, state, setOpenMobile } = useSidebar()
 
   return (
     <Sidebar collapsible='icon' variant='sidebar'>
@@ -223,7 +224,8 @@ export function AppSidebar({
       {/* The collapse button sits above the handle, at the middle of the
           same edge, so a press there still toggles. */}
       {!isMobile && <SidebarResizeHandle />}
-      {!isMobile && <CollapseBtn />}
+      {/* Below 1024px the shell's top bar has its own navigation button. */}
+      {!isMobile && (resizable || !hideMenu) && <CollapseBtn />}
     </Sidebar>
   )
 }

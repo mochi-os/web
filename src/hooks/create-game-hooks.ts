@@ -5,7 +5,9 @@
 // move-history query, pass mutation and create mutation; response types are
 // inferred from the app's own api client.
 
+import { useEffect } from 'react'
 import {
+  focusManager,
   useMutation,
   useQueryClient,
   type InfiniteData,
@@ -19,7 +21,11 @@ import {
   useInfiniteQueryWithError,
 } from './use-query-with-error'
 import { useGameWebsocketReady } from './use-game-websocket-manager'
-import { patchListedGame } from './use-game-websocket'
+import {
+  mergeNewestMessages,
+  patchListedGame,
+  type GameWebsocketMessage,
+} from './use-game-websocket'
 
 /** One page of chat messages. Both apps' message endpoint answers this shape. */
 export interface GameMessagesPage {
@@ -111,6 +117,36 @@ export function createGameHooks<A extends GameApiShape>(
     })
   }
 
+  /**
+   * Asks again for a game's newest messages. An infinite query reloads every
+   * page it holds, and chess and go hold them all for their clocks, so with
+   * more than one held only the newest is fetched and put in its place. All of
+   * them are reloaded when that cannot be done: the request failed, the new
+   * page does not meet the held ones, or another fetch would write over it.
+   */
+  const refreshMessages = async (queryClient: QueryClient, gameId: string) => {
+    type Page = GameMessagesPage & { messages: GameWebsocketMessage[] }
+    const queryKey = gameQueryKeys.messages(gameId)
+    const held = () => queryClient.getQueryData<InfiniteData<Page>>(queryKey)
+    const fetching = () => queryClient.isFetching({ queryKey }) > 0
+
+    if ((held()?.pages.length ?? 0) > 1 && !fetching()) {
+      const newest = await gamesApi
+        .messages(gameId, { limit: DEFAULT_PAGE_SIZE })
+        .catch(() => null)
+      const current = held()
+      const merged =
+        newest && current && !fetching()
+          ? mergeNewestMessages(current, newest as Page)
+          : null
+      if (merged) {
+        queryClient.setQueryData(queryKey, merged)
+        return
+      }
+    }
+    await queryClient.invalidateQueries({ queryKey })
+  }
+
   const useGameDetailQuery = (
     gameId?: string,
     options?: Omit<
@@ -181,8 +217,21 @@ export function createGameHooks<A extends GameApiShape>(
   const useInfiniteMessagesQuery = (
     gameId?: string,
     options?: { enabled?: boolean }
-  ) =>
-    useInfiniteQueryWithError<
+  ) => {
+    const queryClient = useQueryClient()
+    const enabled = Boolean(gameId) && (options?.enabled ?? true)
+
+    // In place of the query's own refetch on focus, which reloads every page.
+    useEffect(() => {
+      if (!enabled || !gameId) return
+      return focusManager.subscribe((focused) => {
+        const queryKey = gameQueryKeys.messages(gameId)
+        if (!focused || queryClient.isFetching({ queryKey }) > 0) return
+        void refreshMessages(queryClient, gameId)
+      })
+    }, [enabled, gameId, queryClient])
+
+    return useInfiniteQueryWithError<
       MessagesResponse,
       Error,
       InfiniteData<MessagesResponse>,
@@ -190,7 +239,8 @@ export function createGameHooks<A extends GameApiShape>(
       string | undefined
     >({
       queryKey: gameQueryKeys.messages(gameId ?? 'unknown'),
-      enabled: Boolean(gameId) && (options?.enabled ?? true),
+      enabled,
+      refetchOnWindowFocus: false,
       initialPageParam: undefined,
       queryFn: ({ pageParam }) => {
         if (!gameId) {
@@ -219,6 +269,7 @@ export function createGameHooks<A extends GameApiShape>(
         return lastPage.cursor
       },
     })
+  }
 
   const useSendMessageMutation = (
     options?: UseMutationOptions<
@@ -234,9 +285,7 @@ export function createGameHooks<A extends GameApiShape>(
       mutationFn: ({ gameId, ...payload }) =>
         gamesApi.sendMessage(gameId, payload as never) as Promise<SendResponse>,
       onSuccess: (data, variables, context, mutation) => {
-        queryClient.invalidateQueries({
-          queryKey: gameQueryKeys.messages(variables.gameId),
-        })
+        void refreshMessages(queryClient, variables.gameId)
         onSuccess?.(data, variables, context, mutation)
       },
       ...restOptions,
@@ -257,9 +306,7 @@ export function createGameHooks<A extends GameApiShape>(
       mutationFn: ({ gameId, ...payload }) =>
         gamesApi.move(gameId, payload as never) as Promise<MoveResponse>,
       onSuccess: (data, variables, context, mutation) => {
-        queryClient.invalidateQueries({
-          queryKey: gameQueryKeys.messages(variables.gameId),
-        })
+        void refreshMessages(queryClient, variables.gameId)
         queryClient.invalidateQueries({
           queryKey: gameQueryKeys.detail(variables.gameId),
           exact: true,

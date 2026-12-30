@@ -463,10 +463,39 @@ export function shellNavigateExternal(url: string): void {
 /**
  * Open a genuinely off-origin URL in a new tab. Not shellNavigateExternal: that
  * one crosses between Mochi apps, and the shell silently drops anything off its
- * own origin.
+ * own origin. False when the browser blocked the tab, or the address is not a
+ * web page's.
  */
 export function shellOpenExternal(url: string): boolean {
-  return window.open(url, '_blank', 'noopener,noreferrer') !== null // method-ok: shellOpenExternal: an address off this origin
+  let target: URL
+  try {
+    target = new URL(url, window.location.href)
+  } catch {
+    return false
+  }
+  // A javascript: address would run in the blank tab below, as this page.
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') return false
+
+  // With noopener, window.open answers null whether or not the tab opened. So
+  // the tab opens blank, and lets go of this page before it leaves.
+  const tab = window.open('about:blank', '_blank') // method-ok: shellOpenExternal: a blank tab
+  if (!tab) return false
+  tab.opener = null
+
+  // Out of the shell the page has an address to keep from the other site, and
+  // location.replace would send it. A noreferrer link in the tab does not.
+  if (!isInShell()) {
+    const link = tab.document.createElement('a')
+    link.href = target.href
+    link.rel = 'noreferrer'
+    tab.document.body.append(link)
+    link.click()
+    return true
+  }
+
+  // In the shell the frame's origin is opaque, so no referrer is sent.
+  tab.location.replace(target.href)
+  return true
 }
 
 /**
@@ -490,10 +519,20 @@ export function shellSetTitle(title: string): void {
   }
 }
 
-/** Notify the shell of sidebar state changes */
+/** Save whether the sidebar is open, for every app. Only for the user's own
+ * choice on a wide window; see shellSetSidebarShown for what is on screen. */
 export function shellSetSidebarState(open: boolean): void {
   if (isInShell()) {
     shellChrome({ type: 'sidebar-state', open })
+  }
+}
+
+/** Tell the shell whether the sidebar is open on screen right now, which it
+ * does not save. A message of its own rather than a flag on sidebar-state, so a
+ * shell that does not know it ignores it instead of saving it. */
+export function shellSetSidebarShown(open: boolean): void {
+  if (isInShell()) {
+    shellChrome({ type: 'sidebar-shown', open })
   }
 }
 

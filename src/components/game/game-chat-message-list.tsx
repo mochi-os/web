@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The in-game chat list shared by chess, go and words. The move line is a
-// render prop so each game keeps its own wording; every other string arrives
-// resolved from the app.
+// render prop, which chess and go omit: their move list shows the moves. Every
+// other string arrives resolved from the app.
 
 import {
   Fragment,
@@ -63,8 +63,8 @@ interface GameChatMessageListProps<M extends GameChatMessage> {
   currentUserIdentity: string
   emptyLabel: string
   systemLabels?: GameChatSystemLabels
-  /** The move line. chess marks captures, go localises "Pass". */
-  renderMove: (message: M, isSent: boolean) => ReactNode
+  /** The move line. Omit to leave moves out, where a move list shows them. */
+  renderMove?: (message: M, isSent: boolean) => ReactNode
   /**
    * Name the sender above the first bubble of each run of received messages
    * from one member. Words sets it when a game has more than one opponent;
@@ -80,7 +80,7 @@ function isBubble(message: GameChatMessage): boolean {
 
 export function GameChatMessageList<M extends GameChatMessage>({
   messagesQuery,
-  chatMessages,
+  chatMessages: activity,
   isLoadingMessages,
   messagesError,
   currentUserIdentity,
@@ -97,6 +97,18 @@ export function GameChatMessageList<M extends GameChatMessage>({
   const skipNextAutoScrollRef = useRef(false)
   const isInitialLoadRef = useRef(true)
   const prevMessageCountRef = useRef<number>(0)
+
+  const showMoves = Boolean(renderMove)
+  const chatMessages = useMemo(
+    () => (showMoves ? activity : activity.filter((m) => m.type !== 'move')),
+    [activity, showMoves]
+  )
+  // Pages holding only moves say nothing about the chat, so it is not known
+  // to be empty until the last page is in.
+  const stillLooking =
+    !showMoves &&
+    chatMessages.length === 0 &&
+    Boolean(messagesQuery.hasNextPage)
 
   // Grouped by the day each message has in the user's zone, the zone its
   // time is shown in, so a message never sits under another day's heading.
@@ -156,7 +168,7 @@ export function GameChatMessageList<M extends GameChatMessage>({
     prevMessageCountRef.current = currentCount
   }, [chatMessages])
 
-  if (isLoadingMessages) {
+  if (isLoadingMessages || (stillLooking && !messagesError)) {
     return (
       <div className='flex flex-1 w-full flex-col justify-end gap-3 p-3'>
         {Array.from({ length: 3 }).map((_, i) => (
@@ -179,16 +191,25 @@ export function GameChatMessageList<M extends GameChatMessage>({
     )
   }
 
-  if (messagesError) {
+  const errorNotice = messagesError ? (
+    <GeneralError
+      error={messagesError}
+      minimal
+      mode='inline'
+      // Only the page that failed, where it was an older one.
+      reset={
+        messagesQuery.isFetchNextPageError
+          ? handleLoadMore
+          : messagesQuery.refetch
+      }
+      className='w-full max-w-md'
+    />
+  ) : null
+
+  if (errorNotice && chatMessages.length === 0) {
     return (
       <div className='flex w-full flex-1 flex-col items-center justify-center py-4'>
-        <GeneralError
-          error={messagesError}
-          minimal
-          mode='inline'
-          reset={messagesQuery.refetch}
-          className='w-full max-w-md'
-        />
+        {errorNotice}
       </div>
     )
   }
@@ -206,9 +227,14 @@ export function GameChatMessageList<M extends GameChatMessage>({
       ref={scrollContainerRef}
       className='flex w-full flex-1 flex-col justify-start gap-2 overflow-y-auto py-2 px-3 pb-3'
     >
+      {/* Above the messages held, where the ones that failed belong. */}
+      {errorNotice ? (
+        <div className='flex justify-center'>{errorNotice}</div>
+      ) : null}
+      {/* Off after a failure: in view, it would ask again without end. */}
       <LoadMoreTrigger
         onLoadMore={handleLoadMore}
-        hasMore={messagesQuery.hasNextPage ?? false}
+        hasMore={!messagesError && (messagesQuery.hasNextPage ?? false)}
         isLoading={messagesQuery.isFetchingNextPage}
         rootMargin='100px'
       />
@@ -268,7 +294,7 @@ export function GameChatMessageList<M extends GameChatMessage>({
                   className='flex justify-center py-0.5'
                 >
                   <span className='text-[11px] text-muted-foreground/60'>
-                    {renderMove(message, isSent)}
+                    {renderMove?.(message, isSent)}
                   </span>
                 </div>
               )

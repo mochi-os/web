@@ -120,6 +120,44 @@ const isSameMessage = (
   incoming.name === existing.name &&
   incoming.type === existing.type
 
+/**
+ * Puts a freshly fetched newest page of a game's messages into the pages held,
+ * oldest message first in each. The first page keeps what is older than the
+ * fetched one, so its cursor, and every page after it, still holds. A row not
+ * in the fetched page stays: its frame arrived after the server answered.
+ *
+ * Null when the two do not meet, which leaves unknown what lies between them.
+ */
+export const mergeNewestMessages = <
+  P extends { messages: GameWebsocketMessage[] },
+>(
+  held: InfiniteData<P>,
+  newest: P
+): InfiniteData<P> | null => {
+  const same = (a: GameWebsocketMessage, b: GameWebsocketMessage) =>
+    a.id === b.id || isSameMessage(a, b)
+
+  const [first, ...older] = held.pages
+  const start = newest.messages[0]
+  if (!first || !start) return null
+  const meets = first.messages.findIndex((message) => same(message, start))
+  if (meets < 0) return null
+
+  const late = first.messages
+    .slice(meets)
+    .filter((message) => !newest.messages.some((row) => same(message, row)))
+  const recent = [...newest.messages, ...late].sort(
+    (a, b) => a.created - b.created
+  )
+  return {
+    ...held,
+    pages: [
+      { ...first, messages: [...first.messages.slice(0, meets), ...recent] },
+      ...older,
+    ],
+  }
+}
+
 const createMessageFromPayload = (
   gameId: string,
   payload: ChatWebsocketMessagePayload,

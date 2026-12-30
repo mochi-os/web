@@ -34,11 +34,18 @@ interface GameChatPanelBaseProps {
 interface GameChatSidebarProps extends GameChatPanelBaseProps {
   /** Visibility and width classes. The games differ on the breakpoint. */
   className?: string
+  /**
+   * Above the chat in the column only, never in the sheet: chess and go put
+   * the game's state, actions and moves here.
+   */
+  aside?: ReactNode
 }
 
 interface GameChatSheetProps extends GameChatPanelBaseProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** Above the messages: chess and go put the move list here. */
+  aside?: ReactNode
 }
 
 type ChatComposerProps = Omit<GameChatPanelBaseProps, 'title' | 'messageList'>
@@ -80,12 +87,19 @@ function ChatPanelBody({
 export function GameChatSidebar({
   title,
   className,
+  aside,
   ...body
 }: GameChatSidebarProps) {
   return (
     // No display class in the base: the caller passes `hidden lg:flex` plus
     // its width, and the column is laid out by whatever it gives.
     <div className={cn('flex-col border-s', className)}>
+      {aside ? (
+        // Up to half the column, so the chat always keeps the rest.
+        <div className='flex max-h-[50%] min-h-0 shrink-0 flex-col border-b'>
+          {aside}
+        </div>
+      ) : null}
       <div className='border-b px-3 py-2'>
         <h3 className='text-sm font-medium'>{title}</h3>
       </div>
@@ -98,6 +112,7 @@ export function GameChatSheet({
   title,
   open,
   onOpenChange,
+  aside,
   messageList,
   ...composer
 }: GameChatSheetProps) {
@@ -111,6 +126,7 @@ export function GameChatSheet({
       <SidePanelHeader>
         <SidePanelTitle>{title}</SidePanelTitle>
       </SidePanelHeader>
+      {aside ? <div className='shrink-0 border-b p-3'>{aside}</div> : null}
       {messageList}
       {/* The composer is the footer. The input carries its own padding, so
           the footer only adds the rule above it. */}

@@ -24,22 +24,33 @@ interface GameChatPanelsProps {
   footer?: ReactNode
   /** Visibility and width classes for the column. */
   sidebarClassName?: string
+  /** Above the chat in the column only. See GameChatSidebar. */
+  sidebarAside?: ReactNode
+  /** Above the messages in the sheet only. See GameChatSheet. */
+  sheetAside?: ReactNode
   sheetOpen: boolean
   onSheetOpenChange: (open: boolean) => void
 }
 
 export function GameChatPanels({
   sidebarClassName,
+  sidebarAside,
+  sheetAside,
   sheetOpen,
   onSheetOpenChange,
   ...panel
 }: GameChatPanelsProps) {
   return (
     <>
-      <GameChatSidebar className={sidebarClassName} {...panel} />
+      <GameChatSidebar
+        className={sidebarClassName}
+        aside={sidebarAside}
+        {...panel}
+      />
       <GameChatSheet
         open={sheetOpen}
         onOpenChange={onSheetOpenChange}
+        aside={sheetAside}
         {...panel}
       />
     </>

@@ -107,4 +107,20 @@ describe('GameChatSheet', () => {
 
     expect(screen.getByText('composer')).toBeInTheDocument()
   })
+
+  it('renders the aside above the messages', () => {
+    render(
+      <GameChatSheet
+        {...base}
+        open
+        onOpenChange={vi.fn()}
+        aside={<div data-testid='aside'>moves</div>}
+      />
+    )
+
+    const position = screen
+      .getByTestId('aside')
+      .compareDocumentPosition(screen.getByTestId('messages'))
+    expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
 })

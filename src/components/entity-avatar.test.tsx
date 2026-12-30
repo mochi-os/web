@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 
 import { EntityAvatar } from './entity-avatar'
-import { GameHeader } from './layout/game-header'
+import { GamePlayerBar } from './game/game-player-bar'
 
 function wrap(children: ReactNode) {
   const client = new QueryClient({
@@ -102,7 +102,7 @@ describe('EntityAvatar accent', () => {
   })
 })
 
-describe('GameHeader opponent assets', () => {
+describe('GamePlayerBar player assets', () => {
   beforeEach(() => {
     under('/chess/g1')
   })
@@ -110,12 +110,13 @@ describe('GameHeader opponent assets', () => {
   it('renders the avatar and fetches the accent from the game-bound URLs', async () => {
     render(
       wrap(
-        <GameHeader
-          title='Opponent'
-          status='Your move'
-          opponentName='Opponent'
-          opponentAvatarUrl='/chess/g1/-/user/p2/asset/avatar'
-          opponentStyleUrl='/chess/g1/-/user/p2/asset/style'
+        <GamePlayerBar
+          name='Opponent'
+          color='black'
+          colorLabel='Black'
+          avatarName='Opponent'
+          avatarUrl='/chess/g1/-/user/p2/asset/avatar'
+          avatarStyleUrl='/chess/g1/-/user/p2/asset/style'
         />
       )
     )
@@ -131,17 +132,19 @@ describe('GameHeader opponent assets', () => {
     )
   })
 
-  it('shows no avatar and asks the people app nothing when the game supplies no URLs', async () => {
+  it('shows initials and asks the people app nothing when the game supplies no URLs', async () => {
     render(
       wrap(
-        <GameHeader
-          title='Opponent'
-          status='Your move'
-          opponentName='Opponent'
+        <GamePlayerBar
+          name='Opponent'
+          color='black'
+          colorLabel='Black'
+          avatarName='Opponent'
         />
       )
     )
-    expect(screen.queryByRole('img')).toBeNull()
+    expect(screen.getByRole('img')).not.toHaveAttribute('src')
+    expect(screen.getByRole('img')).toHaveTextContent(/^O$/)
     await Promise.resolve()
     expect(fetched).not.toHaveBeenCalled()
   })
