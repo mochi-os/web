@@ -338,7 +338,11 @@
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* 0s, not a tiny duration: every element's transition-property is all by
+     * default, so any duration above zero animates the first styles of a page
+     * in from the browser's own, and draws one frame of white borders and
+     * margins. */
+    transition-duration: 0s !important;
     scroll-behavior: auto !important;
   }
 
