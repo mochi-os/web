@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useBlocker } from '@tanstack/react-router'
 
+import { holdLeave } from '../lib/leave-hold'
 import {
   isInShell,
   onShellMessage,
@@ -18,7 +19,8 @@ type Place = { pathname: string }
  * answers. The page's own links go through the router's blocker. Inside the
  * shell, back, forward and a cross-app link replace the frame without the
  * router seeing them, so the shell asks the page first, and an unload of the
- * shell gets the browser's own prompt.
+ * shell gets the browser's own prompt. A reload the page starts itself
+ * (reloadPage) asks through leave-hold.ts.
  *
  * `leaves` says which router navigations leave the page; by default a change
  * of path, so a page keeping its own state in the search moves within itself.
@@ -36,7 +38,10 @@ export function useLeaveGuard(
   // Read when a navigation starts, which can be before the next render: a page
   // that clears its edits and navigates in one handler must not be held.
   const held = useRef(unsaved)
-  held.current = unsaved
+  // Set once the user has let a reload go ahead: the page is on its way out,
+  // and a render before it goes must not hold it again.
+  const left = useRef(false)
+  held.current = unsaved && !left.current
 
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) => held.current && leaves(current, next),
@@ -45,6 +50,8 @@ export function useLeaveGuard(
   })
 
   const [asked, setAsked] = useState(false)
+  // The reload waiting for the user's answer
+  const [reload, setReload] = useState<(() => void) | null>(null)
 
   useEffect(() => {
     shellSetUnsaved(unsaved)
@@ -60,16 +67,31 @@ export function useLeaveGuard(
     })
   }, [])
 
+  useEffect(
+    () =>
+      holdLeave({
+        held: () => held.current,
+        ask: (go) => setReload(() => go),
+      }),
+    []
+  )
+
   const blocked = blocker.status === 'blocked'
 
   return {
-    asking: blocked || asked,
+    asking: blocked || asked || reload !== null,
     proceed: () => {
       held.current = false
       if (blocked) blocker.proceed?.()
       if (asked) {
         setAsked(false)
         shellAnswerLeave(true)
+      }
+      if (reload) {
+        left.current = true
+        setReload(null)
+        shellSetUnsaved(false)
+        reload()
       }
     },
     stay: () => {
@@ -78,6 +100,7 @@ export function useLeaveGuard(
         setAsked(false)
         shellAnswerLeave(false)
       }
+      setReload(null)
     },
     release: () => {
       held.current = false

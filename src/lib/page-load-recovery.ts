@@ -13,6 +13,7 @@
 // any such failure reloads the document once, which starts a fresh module map.
 
 import type { AnyRouter } from '@tanstack/react-router'
+import { whenLeaveAllowed } from './leave-hold'
 
 // The browsers' messages for a dynamic import that could not be fetched, and
 // Vite's for a stylesheet a page chunk depends on
@@ -115,10 +116,13 @@ export function pageAddress(
 
 // Load the page in view again from the server, marked as loaded again so a
 // second failure on it shows the error screen. `shell` keeps the shell frame's
-// marker on the address.
+// marker on the address. The mark counts up from the document's own: an address
+// that differs from it in nothing, or only after the '#', is a move within the
+// page to the browser, which then loads nothing.
 export function loadPageAgain(router: AnyRouter, shell: boolean) {
   const page = pageAddress(router)
-  page.searchParams.set(RELOAD_PARAM, '1')
+  const mark = new URL(window.location.href).searchParams.get(RELOAD_PARAM)
+  page.searchParams.set(RELOAD_PARAM, String((Number(mark) || 0) + 1))
   if (shell) page.searchParams.set(SHELL_PARAM, '1')
   window.location.replace(page.href)
 }
@@ -130,11 +134,14 @@ let watched: AnyRouter | null = null
  * Load the page in view again from the server, for a caller with no router to
  * hand, such as a part of the page whose file a deploy removed. `shell` as for
  * loadPageAgain. Without a watched router (an app that never started the
- * recovery) the document reloads at its own address.
+ * recovery) the document reloads at its own address. A page with unsaved edits
+ * (useLeaveGuard) asks first.
  */
 export function reloadPage(shell: boolean) {
-  if (watched) loadPageAgain(watched, shell)
-  else window.location.reload()
+  whenLeaveAllowed(() => {
+    if (watched) loadPageAgain(watched, shell)
+    else window.location.reload()
+  })
 }
 
 // Take the reload mark off the router's address, and so off the browser's.

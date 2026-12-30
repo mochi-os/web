@@ -1,8 +1,9 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { cn } from '../lib/utils'
+import { lazyPart, useLazyPart } from '../lib/lazy-part'
 import { zoneCity } from '../lib/locale-format'
 import { useFormat } from '../hooks/use-format'
 
@@ -26,14 +27,13 @@ export interface TimezoneMapData {
   land: Record<string, string>
 }
 
-let loading: Promise<TimezoneMapData> | null = null
-
-function loadMap(): Promise<TimezoneMapData> {
-  loading ??= import('../data/timezones.json').then(
+// A failed load is forgotten, so the next map asks again. Until then the map
+// stays empty and the list beside it still chooses.
+const map = lazyPart(() =>
+  import('../data/timezones.json').then(
     (module) => (module.default ?? module) as TimezoneMapData
   )
-  return loading
-}
+)
 
 // The data's licence notice, verbatim in every locale.
 const ATTRIBUTION = '© OpenStreetMap contributors'
@@ -71,19 +71,9 @@ export function TimezoneMap({
   className,
 }: TimezoneMapProps) {
   const format = useFormat()
-  const [data, setData] = useState<TimezoneMapData | null>(null)
+  const data = useLazyPart(map, true)
   const [own, setOwn] = useState<string | null>(null)
   const pointed = hovered ?? own
-
-  useEffect(() => {
-    let cancelled = false
-    loadMap().then((loaded) => {
-      if (!cancelled) setData(loaded)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [])
 
   const point = (zone: string | null) => {
     setOwn(zone)
