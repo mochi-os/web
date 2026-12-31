@@ -17,7 +17,10 @@ import { GeneralError } from './general-error'
  * import, so the router's reset would only throw it again. Any other error
  * loads the routes in view again, data included.
  */
-export function RouteError({ error }: ErrorComponentProps) {
+export function RouteError({
+  error,
+  fallbackMode = 'inline',
+}: ErrorComponentProps & { fallbackMode?: 'fullscreen' | 'inline' }) {
   const router = useRouter()
   // Loads the routes in view again. The boundary's own reset only draws the
   // page again, and a route whose data failed keeps that error until it loads.
@@ -34,19 +37,24 @@ export function RouteError({ error }: ErrorComponentProps) {
   }
   const { t } = useLingui()
   const failed = isLoadFailure(error)
-  return (
-    <div className='p-4'>
-      <GeneralError
-        error={
-          failed
-            ? new Error(t`Please check your internet connection and try again.`)
-            : error
-        }
-        reset={failed ? reload : retry}
-        retrying={retrying}
-        minimal
-        mode='inline'
-      />
-    </div>
+  const inline = failed || fallbackMode === 'inline'
+  const notice = (
+    <GeneralError
+      error={
+        failed
+          ? new Error(t`Please check your internet connection and try again.`)
+          : error
+      }
+      reset={failed ? reload : retry}
+      retrying={retrying}
+      minimal={inline}
+      mode={inline ? 'inline' : 'fullscreen'}
+    />
   )
+  return inline ? <div className='p-4'>{notice}</div> : notice
+}
+
+/** Keep a route's fullscreen error layout for errors after its code loads. */
+export function FullscreenRouteError(props: ErrorComponentProps) {
+  return <RouteError {...props} fallbackMode='fullscreen' />
 }
