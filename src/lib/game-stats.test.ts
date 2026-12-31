@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect } from 'vitest'
-import { gameResult, summariseGames, type GameStatsRecord } from './game-stats'
+import {
+  gameResult,
+  summariseGames,
+  summariseResults,
+  type GameStatsRecord,
+} from './game-stats'
 
 const me = 'me'
 const ann = { id: 'ann', name: 'Ann' }
@@ -102,8 +107,50 @@ describe('summariseGames', () => {
       me
     )
     expect(stats.games).toEqual([
-      { id: '3', result: 'won', ended: 5, opponents: ['ann', 'bob'] },
-      { id: '1', result: 'lost', ended: 2, opponents: ['ann'] },
+      {
+        id: '3',
+        result: 'won',
+        ended: 5,
+        opponents: ['ann', 'bob'],
+        deleted: false,
+      },
+      { id: '1', result: 'lost', ended: 2, opponents: ['ann'], deleted: false },
     ])
+  })
+})
+
+describe('summariseResults', () => {
+  const row = {
+    id: '1',
+    players: [{ id: me, name: 'Me' }, ann],
+    status: 'resigned',
+    winner: me,
+    ended: 3,
+    deleted: false,
+  }
+
+  it('counts a deleted game, and marks it', () => {
+    const stats = summariseResults(
+      [row, { ...row, id: '2', winner: 'ann', ended: 5, deleted: true }],
+      me
+    )
+    expect(stats.totals).toEqual({ played: 2, won: 1, lost: 1, drawn: 0 })
+    expect(stats.games.map((g) => [g.id, g.ended, g.deleted])).toEqual([
+      ['2', 5, true],
+      ['1', 3, false],
+    ])
+  })
+
+  it('reads an empty winner as a draw', () => {
+    const stats = summariseResults([{ ...row, winner: '' }], me)
+    expect(stats.totals.drawn).toBe(1)
+  })
+
+  it('leaves the viewer out of the opponents', () => {
+    const stats = summariseResults(
+      [{ ...row, players: [ann, bob, row.players[0]] }],
+      me
+    )
+    expect(stats.games[0].opponents).toEqual(['ann', 'bob'])
   })
 })

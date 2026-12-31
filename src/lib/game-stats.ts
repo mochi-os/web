@@ -1,9 +1,9 @@
 // Copyright © 2026 Mochisoft OÜ
 // SPDX-License-Identifier: Apache-2.0
 
-// Win, loss and draw totals for chess, go and words, worked out from the games
-// list each app already loads. Nothing here asks the server for more: every
-// ended game keeps its status and winner, and that is all a result needs.
+// Win, loss and draw totals for chess, go and words, worked out from the
+// finished games each server answers at -/results. Those include the games the
+// viewer has since deleted, which the games list no longer holds.
 
 export type GameResult = 'won' | 'lost' | 'drawn'
 
@@ -12,7 +12,21 @@ export interface GameStatsPlayer {
   name: string
 }
 
-/** One game, reduced to what a result needs. Each app maps its own rows. */
+/** One finished game, as -/results answers it in every game. */
+export interface GameResultRow {
+  id: string
+  /** Everyone in the game, the viewer included. */
+  players: GameStatsPlayer[]
+  status: string
+  /** The winning identity. Empty on a draw. */
+  winner: string
+  /** In seconds. */
+  ended: number
+  /** The viewer deleted the game, so it has no page to open. */
+  deleted: boolean
+}
+
+/** One game, reduced to what a result needs. */
 export interface GameStatsRecord {
   id: string
   status: string
@@ -21,6 +35,8 @@ export interface GameStatsRecord {
   /** Everyone in the game except the viewer. words can have three. */
   opponents: GameStatsPlayer[]
   updated: number
+  /** The game is gone and only its result is left. */
+  deleted?: boolean
 }
 
 export interface GameStatsTotals {
@@ -46,6 +62,8 @@ export interface GameStatsGame {
   ended: number
   /** The other players' identities. */
   opponents: string[]
+  /** Only its result is left, so it has no page to open. */
+  deleted: boolean
 }
 
 export interface GameStats {
@@ -97,6 +115,7 @@ export function summariseGames(
       result,
       ended: record.updated,
       opponents: record.opponents.map((opponent) => opponent.id),
+      deleted: record.deleted ?? false,
     })
 
     for (const opponent of record.opponents) {
@@ -124,4 +143,23 @@ export function summariseGames(
   )
   games.sort((a, b) => b.ended - a.ended)
   return { totals, opponents, games }
+}
+
+/**
+ * The same for the rows of -/results, every one of which is over. A game of
+ * three or four counts once against each other player.
+ */
+export function summariseResults(rows: GameResultRow[], me: string): GameStats {
+  return summariseGames(
+    rows.map((row) => ({
+      id: row.id,
+      status: row.status,
+      winner: row.winner,
+      updated: row.ended,
+      opponents: row.players.filter((player) => player.id !== me),
+      deleted: row.deleted,
+    })),
+    me,
+    () => false
+  )
 }
