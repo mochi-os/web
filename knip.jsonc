@@ -30,8 +30,9 @@
     // the translations vanish from all 105 locales and have to be redone when the
     // feature returns. lingui reads the source; knip reads the import graph; the
     // file is an entry point to one and unreachable to the other.
+    // Its model viewer loads each file in src/game/motion by import.meta.glob.
     "apps/air/web": {
-      "entry": ["src/main.tsx", "src/lib/parked.ts"],
+      "entry": ["src/main.tsx", "src/lib/parked.ts", "src/game/motion/*.ts"],
       "project": ["src/**/*.{ts,tsx}"],
       "vite": false,
     },
