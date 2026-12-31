@@ -52,9 +52,9 @@ interface GameStatsPageProps {
   opponentId?: string
   /** Defaults to the calling app's own `images/icon.svg`. */
   icon?: LucideIcon | string
-  /** The games list has not arrived yet. */
+  /** The finished games have not arrived yet. */
   isLoading?: boolean
-  /** The games list failed to load. Shown with a retry. */
+  /** The finished games failed to load. Shown with a retry. */
   error?: unknown
   onRetry?: () => void
 }
@@ -108,8 +108,11 @@ export function GameStatsPage({
                 {stats.games
                   .filter((game) => game.opponents.includes(selected.id))
                   .map((game) => {
-                    // An id that cannot be one path segment has no page.
-                    const url = tryPath(() => path`/${game.id}`)
+                    // A deleted game has no page, nor has an id that cannot
+                    // be one path segment.
+                    const url = game.deleted
+                      ? null
+                      : tryPath(() => path`/${game.id}`)
                     const date = formatDate(new Date(game.ended * 1000))
                     return (
                       <TableRow key={game.id} className='relative'>
