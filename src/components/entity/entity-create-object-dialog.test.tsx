@@ -337,6 +337,55 @@ describe('EntityCreateObjectDialog making a copy', () => {
     expect(copyAttachments).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['First value', ''])(
+    'saves a field changed back to %j after another upload failure',
+    async (finalValue) => {
+      const onCreated = vi.fn()
+      const uploadAttachments = vi
+        .fn(async () => ({}))
+        .mockRejectedValueOnce(new Error('first upload refused'))
+        .mockRejectedValueOnce(new Error('second upload refused'))
+      const { setValue } = show({
+        defaultFields: [{ field: 'description', value: 'First value' }],
+        uploadAttachments,
+        onCreated,
+        createObject: vi.fn(async () => ({
+          data: { id: 'o1', values: { description: 'First value' } },
+        })),
+      })
+      const input = document.querySelector(
+        'input[type="file"]'
+      ) as HTMLInputElement
+      fireEvent.change(input, {
+        target: { files: [new File(['x'], 'extra.txt')] },
+      })
+      await submit()
+      await screen.findByText('first upload refused')
+      fireEvent.change(screen.getByDisplayValue('First value'), {
+        target: { value: 'Second value' },
+      })
+      await submit()
+      await screen.findByText('second upload refused')
+      expect(setValue).toHaveBeenLastCalledWith(
+        'r1',
+        'o1',
+        'description',
+        'Second value'
+      )
+      fireEvent.change(screen.getByDisplayValue('Second value'), {
+        target: { value: finalValue },
+      })
+      await submit()
+      await waitFor(() => expect(onCreated).toHaveBeenCalled())
+      expect(setValue).toHaveBeenLastCalledWith(
+        'r1',
+        'o1',
+        'description',
+        finalValue
+      )
+    }
+  )
+
   it('copies nothing for a new item that is no copy', async () => {
     const copyAttachments = vi.fn(async (..._args: unknown[]) => ({}))
     const { createObject } = show({ copyAttachments })
