@@ -5,7 +5,6 @@
 // comes from shell init data, else navigator.language. The full BCP 47 tag is
 // kept end-to-end; variant trimming is the server-side resolver's job.
 import { useEffect, useState } from 'react'
-import { Loader2 } from 'lucide-react'
 import { i18n, type Messages } from '@lingui/core'
 import { I18nProvider as LinguiProvider } from '@lingui/react'
 import {
@@ -13,6 +12,7 @@ import {
   initShellBridge,
   onShellMessage,
 } from '../lib/shell-bridge'
+import { FirstLoadSpinner } from '../components/first-load'
 import { applyDocumentDir, textDirection } from '../lib/rtl'
 import { topShellAnswer } from '../lib/shell-answer'
 import { DirectionProvider as RdxDirProvider } from '@radix-ui/react-direction'
@@ -326,16 +326,7 @@ export function I18nProvider({
   if (!ready) {
     return (
       <RdxDirProvider dir={dir}>
-        {bootstrapFallback ?? (
-          <div
-            className='text-muted-foreground flex min-h-[50vh] flex-col items-center justify-center gap-3'
-            role='status'
-            aria-busy='true'
-            aria-live='polite'
-          >
-            <Loader2 className='size-6 animate-spin' />
-          </div>
-        )}
+        {bootstrapFallback ?? <FirstLoadSpinner />}
       </RdxDirProvider>
     )
   }

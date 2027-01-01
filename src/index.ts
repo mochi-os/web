@@ -239,6 +239,7 @@ export * from './components/post-tags'
 export * from './components/action-pill'
 export * from './components/view-tabs'
 export * from './components/lazy-boundary'
+export { FirstLoad } from './components/first-load'
 
 // Context Providers
 export * from './context/theme-provider'
