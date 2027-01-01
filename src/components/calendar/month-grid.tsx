@@ -13,11 +13,13 @@ import { useLingui } from '@lingui/react/macro'
 import { Bell, Copy, Repeat, Repeat2 } from 'lucide-react'
 import { cn, naturalCompare } from '../../lib/utils'
 import { useFormat } from '../../hooks/use-format'
+import { Popover, PopoverAnchor, PopoverContent } from '../ui/popover'
 import {
   addDays,
   coveredDays,
   daysBetween,
   finished,
+  fitEntries,
   monthOf,
   shiftedEvent,
   weekNumber,
@@ -40,11 +42,17 @@ import { useEventTooltip } from './tooltip'
 import { Scroll, Wheel } from './wheel'
 import type { CalendarEvent, DayMove } from './types'
 
+// The space after each of a day's lines, which the heights below include.
+const GAP = 2
 // An all-day or multi-day event's one line.
 const BAR = 28
 // A timed event's two lines: its title, then its time and marks.
 const CHIP = 40
-const HEADER = 28
+// The line under a day's events that counts those it has no room for.
+const MORE = 20
+// What a week's row spends on other than events, until it is measured: its
+// border, its day numbers, and the space above and below a day's events.
+const HEADER = 27
 // Milliseconds without a wheel event before scrolling weeks settle on one.
 const SETTLE = 150
 
@@ -78,6 +86,12 @@ export interface MonthGridProps {
   onMove: (move: DayMove) => void
   /** A day number clicked. */
   onDay: (day: string) => void
+  /**
+   * Words the line under a day holding more events than it has room for,
+   * "+3 more"; it opens a list of the whole day. Without it the line is the
+   * count alone, "+3".
+   */
+  more?: (count: number) => string
   /**
    * The wheel over the grid, or a chip held at its top or bottom edge: 1 for
    * the next range, -1 for the previous. A scrolling grid steps by weeks, as
@@ -132,6 +146,7 @@ export function MonthGrid({
   onCreateRange,
   onMove,
   onDay,
+  more,
   onStep,
   buffer = 0,
 }: MonthGridProps) {
@@ -143,6 +158,7 @@ export function MonthGrid({
   const track = useRef<HTMLDivElement>(null)
   const ghost = useRef<HTMLDivElement>(null)
   const [rowHeight, setRowHeight] = useState(120)
+  const [header, setHeader] = useState(HEADER)
   const [wheel] = useState(() => new Wheel())
   const [scroll] = useState(() => new Scroll())
   // The first day a scrolling step asked for, until the range arrives there.
@@ -163,7 +179,14 @@ export function MonthGrid({
   const touch = useRef(false)
   const edge = useRef(new Hold())
   const arming = useRef<(() => void) | null>(null)
-  const refocus = useRef<string | null>(null)
+  const refocus = useRef<{ key: string; day: string } | null>(null)
+  // The day whose whole list is open, and its cell, which the list is by.
+  const [listed, setListed] = useState<{
+    day: string
+    cell: HTMLElement
+  } | null>(null)
+  // Whether the press now under way closed that list, and so does no more.
+  const closing = useRef(false)
 
   const rows = useMemo(
     () => weekRows(days[0] ?? today, days.length),
@@ -184,8 +207,20 @@ export function MonthGrid({
   useLayoutEffect(() => {
     const element = body.current
     if (!element) return
-    const measure = () =>
+    const measure = () => {
       setRowHeight(element.clientHeight / Math.max(1, rows.length))
+      // A theme may size the text and the spacing, and the header with them.
+      const box = element.querySelector<HTMLElement>('[data-events]')
+      const row = box?.closest<HTMLElement>('[data-week]')
+      const tall = row?.getBoundingClientRect().height
+      if (!box || !tall) return
+      const { paddingTop, paddingBottom } = getComputedStyle(box)
+      const inside =
+        box.getBoundingClientRect().height -
+        (parseFloat(paddingTop) || 0) -
+        (parseFloat(paddingBottom) || 0)
+      setHeader(tall - inside)
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(element)
@@ -287,26 +322,6 @@ export function MonthGrid({
     return out
   }, [laid, drawn, tentative, allday, format])
 
-  /**
-   * The most height each of a day's groups but the last may take: what
-   * leaves room for one entry of every group after it, below those before
-   * it, and never less than one of its own; the rest of it scrolls. The last
-   * takes what is left of the day. Each entry takes its group's line, gap
-   * and a held group's bottom margin included.
-   */
-  const holds = (groups: { events: CalendarEvent[]; line: number }[]) => {
-    let room = rowHeight - HEADER - 2
-    return groups.map((group, index) => {
-      if (index === groups.length - 1) return undefined
-      const reserve = groups
-        .slice(index + 1)
-        .reduce((sum, later) => sum + later.line, 0)
-      const most = Math.max(group.line, room - reserve)
-      room -= Math.min(group.events.length * group.line, most)
-      return most
-    })
-  }
-
   // --- Dragging a chip onto another day ---
 
   /** The page a chip resting at the grid's top or bottom wants. */
@@ -347,7 +362,8 @@ export function MonthGrid({
     if (!current) return
     setDragging(null)
     hover(null)
-    if (current.keyboard) refocus.current = current.event.key
+    if (current.keyboard)
+      refocus.current = { key: current.event.key, day: current.day }
     if (current.calendar) {
       if (!current.keyboard) swallow()
       onMove({
@@ -369,7 +385,8 @@ export function MonthGrid({
 
   const cancel = useCallback(() => {
     const current = draggingRef.current
-    if (current?.keyboard) refocus.current = current.event.key
+    if (current?.keyboard)
+      refocus.current = { key: current.event.key, day: current.from }
     setDragging(null)
     hover(null)
   }, [])
@@ -382,7 +399,12 @@ export function MonthGrid({
   /** Draws the weeks at the scroll's offset, held within the buffer. */
   const place = () => {
     const element = track.current
-    if (!element || !buffer) return
+    if (!element) return
+    if (!buffer) {
+      // The view that scrolls left its weeks moved.
+      element.style.transform = ''
+      return
+    }
     const most = buffer * rowHeight
     const offset = Math.max(-most, Math.min(most, scroll.offset))
     element.style.transform = `translateY(${-most - offset}px)`
@@ -424,18 +446,14 @@ export function MonthGrid({
 
   const roll = (event: WheelEvent) => {
     if (!buffer) {
-      // A day whose events overflow it scrolls them; the rest of the grid
-      // pages.
-      if (scrolls(event.target)) return
       const direction = wheel.step(event)
       if (direction) onStep?.(direction)
       return
     }
-    // A day whose events overflow it scrolls them, unless the weeks are
-    // already moving and have brought it under the pointer.
-    if (!scroll.active(event.timeStamp) && scrolls(event.target)) return
     if (event.deltaY === 0) return
     event.preventDefault()
+    // The weeks move out from under an open list before the range steps.
+    setListed(null)
     const animated = scroll.input(event, rowHeight)
     clearTimeout(motion.current.timer)
     motion.current.timer = setTimeout(() => {
@@ -547,18 +565,14 @@ export function MonthGrid({
     }
   }, [pointing])
 
-  // The lifted copy leads its group in every day it would cover, so each
-  // of those lists shows its top however far it was scrolled.
+  // A day's whole list closes when the range moves on, and when an event
+  // dragged out of it is let go: until then it is only out of sight, since a
+  // finger's drag ends if what it went down on leaves the page.
+  const first = days[0]
+  const lifted = dragging !== null
   useEffect(() => {
-    if (!tentative) return
-    const copies = body.current?.querySelectorAll<HTMLElement>(
-      '[data-testid="ghost"]'
-    )
-    for (const element of copies ?? []) {
-      const list = element.closest<HTMLElement>('[data-list], [data-band]')
-      if (list) list.scrollTop = 0
-    }
-  }, [lists, tentative])
+    if (!lifted) setListed(null)
+  }, [first, lifted])
 
   // A keyboard drag keeps focus on the chip as it moves, and gives it back
   // to the chip when it ends.
@@ -569,16 +583,27 @@ export function MonthGrid({
     }
     return null
   }
+  /** The line on a day that counts the events it has no room for, if any. */
+  const moreOf = (day: string) =>
+    body.current?.querySelector<HTMLElement>(
+      `[data-day="${day}"] [data-more]`
+    ) ?? null
   useEffect(() => {
     if (dragging?.keyboard) {
       ;(ghost.current ?? chipOf(dragging.event.key))?.focus()
     }
     if (!dragging && refocus.current) {
-      const key = refocus.current
+      const { key, day } = refocus.current
       refocus.current = null
-      chipOf(key)?.focus()
+      ;(chipOf(key) ?? moreOf(day))?.focus()
     }
   }, [dragging])
+
+  /** Opens an event, closing the day's list it may have been chosen from. */
+  const select = (key: string, element: HTMLElement) => {
+    onSelect(key, listed?.cell ?? element)
+    setListed(null)
+  }
 
   /** The first day of an occurrence taken by its entry on `day`. */
   const firstDay = (item: CalendarEvent, day: string, bar: boolean) =>
@@ -636,7 +661,7 @@ export function MonthGrid({
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       if (own) finish()
-      else onSelect(item.key, event.currentTarget as HTMLElement)
+      else select(item.key, event.currentTarget as HTMLElement)
       return
     }
     if (event.key === 'Escape') {
@@ -688,7 +713,8 @@ export function MonthGrid({
    * swipe still scrolls.
    */
   const startChoose = (event: React.PointerEvent, day: string) => {
-    if (!onCreateRange) return
+    closing.current = listed !== null
+    if (!onCreateRange || closing.current) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
     if ((event.target as Element).closest('button')) return
     touch.current = event.pointerType === 'touch'
@@ -837,7 +863,7 @@ export function MonthGrid({
         }}
         onClick={(pointer) => {
           pointer.stopPropagation()
-          onSelect(event.key, pointer.currentTarget)
+          select(event.key, pointer.currentTarget)
         }}
         onKeyDown={(pointer) => keyed(pointer, event, day, day)}
         title={tooltip(event)}
@@ -886,7 +912,7 @@ export function MonthGrid({
         }}
         onClick={(pointer) => {
           pointer.stopPropagation()
-          onSelect(event.key, pointer.currentTarget)
+          select(event.key, pointer.currentTarget)
         }}
         onKeyDown={(pointer) => keyed(pointer, event, day, start)}
         className={cn(
@@ -906,6 +932,71 @@ export function MonthGrid({
         )}
       </button>
     )
+  }
+
+  /** A day's events in the groups it stacks from its top, none empty. */
+  const groupsOf = (day: string) => {
+    const list = lists.get(day)
+    const carried = {
+      name: 'carried',
+      events: list?.carried ?? [],
+      line: BAR,
+      draw: barButton,
+      band: true,
+    }
+    const bars = {
+      name: 'bars',
+      events: list?.bars ?? [],
+      line: BAR,
+      draw: barButton,
+      band: true,
+    }
+    const chips = {
+      name: 'chips',
+      events: list?.chips ?? [],
+      line: CHIP,
+      draw: chipButton,
+      band: false,
+    }
+    return (allday === 'last' ? [carried, chips, bars] : [bars, chips]).filter(
+      (group) => group.events.length > 0
+    )
+  }
+
+  /**
+   * Whether a day draws an event however full it is: the lifted copy where
+   * it would land, and the event it was lifted from, which holds a finger's
+   * drag and takes the focus back from a keyboard's.
+   */
+  const held = (event: CalendarEvent, day: string) =>
+    event.key === tentative?.key ||
+    (day === dragging?.from && event.key === dragging.event.key)
+
+  /**
+   * A day's groups cut to the entries its cell has room for, and how many
+   * that leaves out. A grid not yet laid out has no height to cut to.
+   */
+  const fitted = (day: string) => {
+    const groups = groupsOf(day)
+    const { shown, hidden } = fitEntries(
+      groups.map((group) => ({
+        count: group.events.length,
+        line: group.line,
+        held: group.events.filter((event) => held(event, day)).length,
+      })),
+      // No gap follows the last line.
+      rowHeight > 0 ? rowHeight - header + GAP : Infinity,
+      MORE
+    )
+    const cut = groups.map((group, index) => {
+      let free =
+        shown[index] - group.events.filter((event) => held(event, day)).length
+      return {
+        ...group,
+        events: group.events.filter((event) => held(event, day) || free-- > 0),
+      }
+    })
+    return { groups: cut.filter((group) => group.events.length > 0), hidden }
   }
 
   return (
@@ -941,6 +1032,7 @@ export function MonthGrid({
           {drawn.map((week, index) => (
             <div
               key={week[0]}
+              data-week=''
               className={cn(
                 'flex border-b',
                 buffer > 0 ? 'shrink-0' : 'min-h-0 flex-1'
@@ -953,34 +1045,7 @@ export function MonthGrid({
               <div className='grid flex-1 grid-cols-7'>
                 {week.map((day, column) => {
                   const outside = month !== undefined && monthOf(day) !== month
-                  const list = lists.get(day)
-                  const carried = {
-                    name: 'carried',
-                    events: list?.carried ?? [],
-                    line: BAR,
-                    draw: barButton,
-                    band: true,
-                  }
-                  const bars = {
-                    name: 'bars',
-                    events: list?.bars ?? [],
-                    line: BAR,
-                    draw: barButton,
-                    band: true,
-                  }
-                  const chips = {
-                    name: 'chips',
-                    events: list?.chips ?? [],
-                    line: CHIP,
-                    draw: chipButton,
-                    band: false,
-                  }
-                  // The groups stack from the top of the day; each but the last
-                  // is held so one of every later group stays in view.
-                  const groups = (
-                    allday === 'last' ? [carried, chips, bars] : [bars, chips]
-                  ).filter((group) => group.events.length > 0)
-                  const heights = holds(groups)
+                  const { groups, hidden } = fitted(day)
                   const landing =
                     dragging && !dragging.calendar && dragging.day === day
                       ? dragging
@@ -1003,8 +1068,10 @@ export function MonthGrid({
                       )}
                       onPointerDown={(pointer) => startChoose(pointer, day)}
                       onClick={(pointer) => {
-                        // Anywhere in the cell but on an event or its number.
-                        if (!(pointer.target as Element).closest('button'))
+                        // Anywhere in the cell but on an event or its number,
+                        // unless the press only closed a day's list.
+                        if (closing.current) closing.current = false
+                        else if (!(pointer.target as Element).closest('button'))
                           onCreate(day)
                       }}
                     >
@@ -1047,31 +1114,47 @@ export function MonthGrid({
                           {format.formatDayNumber(noon)}
                         </button>
                       </div>
-                      <div className='flex min-h-0 flex-1 flex-col px-0.5 pt-1 pb-0.5'>
-                        {groups.map((group, index) => {
-                          const most = heights[index]
-                          const held = most !== undefined
-                          return (
-                            <div
-                              key={group.name}
-                              {...(group.band
-                                ? { 'data-band': '' }
-                                : { 'data-list': '' })}
-                              className={cn(
-                                'flex flex-col gap-0.5 overflow-y-auto overscroll-contain',
-                                held ? 'shrink-0' : 'min-h-0 flex-1',
-                                held && 'pb-0.5'
-                              )}
-                              style={
-                                held ? { maxHeight: `${most}px` } : undefined
-                              }
-                            >
-                              {group.events.map((event) =>
-                                group.draw(event, day)
-                              )}
-                            </div>
-                          )
-                        })}
+                      <div
+                        data-events=''
+                        className='flex min-h-0 flex-1 flex-col gap-[2px] overflow-hidden px-0.5 pt-1 pb-0.5'
+                      >
+                        {groups.map((group) => (
+                          <div
+                            key={group.name}
+                            {...(group.band
+                              ? { 'data-band': '' }
+                              : { 'data-list': '' })}
+                            className='flex shrink-0 flex-col gap-[2px]'
+                          >
+                            {group.events.map((event) =>
+                              group.draw(event, day)
+                            )}
+                          </div>
+                        ))}
+                        {hidden > 0 && (
+                          <button
+                            type='button'
+                            data-more=''
+                            aria-haspopup='dialog'
+                            aria-expanded={listed?.day === day}
+                            onClick={(pointer) => {
+                              const cell =
+                                pointer.currentTarget.closest<HTMLElement>(
+                                  '[data-day]'
+                                )
+                              setListed(
+                                cell && listed?.day !== day
+                                  ? { day, cell }
+                                  : null
+                              )
+                            }}
+                            className='text-muted-foreground hover:bg-hover w-full shrink-0 truncate rounded-md px-2 text-start text-xs/4.5'
+                            style={{ height: `${MORE - GAP}px` }}
+                          >
+                            {more?.(hidden) ??
+                              `+${format.formatNumber(hidden)}`}
+                          </button>
+                        )}
                       </div>
                     </div>
                   )
@@ -1081,6 +1164,43 @@ export function MonthGrid({
           ))}
         </div>
       </div>
+      {/* Outside the cells, which would take a press in it for their own. */}
+      {listed && (
+        <Popover
+          open
+          onOpenChange={(open) => {
+            if (!open) setListed(null)
+          }}
+        >
+          <PopoverAnchor virtualRef={{ current: listed.cell }} />
+          <PopoverContent
+            align='start'
+            aria-label={dayName(listed.day)}
+            className={cn(
+              'flex max-h-(--radix-popover-content-available-height) flex-col gap-1 p-2',
+              lifted && 'invisible'
+            )}
+            collisionPadding={8}
+            onEscapeKeyDown={() => moreOf(listed.day)?.focus()}
+            onInteractOutside={(event) => {
+              // The line that opened the list closes it by its own click.
+              if (moreOf(listed.day)?.contains(event.target as Node))
+                event.preventDefault()
+            }}
+          >
+            <h2 className='shrink-0 px-2 text-sm font-semibold'>
+              {dayName(listed.day)}
+            </h2>
+            <div className='flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain'>
+              {groupsOf(listed.day).flatMap((group) =>
+                group.events
+                  .filter((event) => event.key !== tentative?.key)
+                  .map((event) => group.draw(event, listed.day))
+              )}
+            </div>
+          </PopoverContent>
+        </Popover>
+      )}
       {dragging && !dragging.calendar && (
         <span className='sr-only' aria-live='polite'>
           {t`Moving to ${dayName(dragging.day)}`}
@@ -1088,13 +1208,6 @@ export function MonthGrid({
       )}
     </div>
   )
-}
-
-/** Whether a wheel over this element scrolls one of a day's lists. */
-function scrolls(target: EventTarget | null) {
-  if (!(target instanceof Element)) return false
-  const list = target.closest<HTMLElement>('[data-list], [data-band]')
-  return list !== null && list.scrollHeight > list.clientHeight
 }
 
 function WeekNumber({

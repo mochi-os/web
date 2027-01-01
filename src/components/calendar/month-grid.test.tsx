@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { I18nProvider } from '@lingui/react'
 import { i18n } from '@lingui/core'
 import { addDays } from './layout'
@@ -62,89 +62,6 @@ const cell = (container: HTMLElement, day: string) =>
   container.querySelector(`[data-day="${day}"]`) as HTMLElement
 
 describe('MonthGrid', () => {
-  describe('a day too full for its cell', () => {
-    const day = '2026-09-23'
-    const start = Date.UTC(2026, 8, 23, 9) / 1000
-    // A 78 px list holding 25 chips of 38 px, 2 px apart: two show whole.
-    const events: CalendarEvent[] = Array.from({ length: 25 }, (_, index) => ({
-      key: `event-${index}`,
-      title: `Event ${index}`,
-      colour: '#60a5fa',
-      start: start + index * 60,
-      finish: start + index * 60 + 30,
-      allday: false,
-    }))
-    const scroll = { top: 0 }
-    const spies: { mockRestore: () => void }[] = []
-
-    beforeEach(() => {
-      scroll.top = 0
-      const list = (element: Element) =>
-        (element as HTMLElement).dataset?.list !== undefined
-      spies.push(
-        vi
-          .spyOn(Element.prototype, 'clientHeight', 'get')
-          .mockImplementation(function (this: Element) {
-            return list(this) ? 78 : 0
-          }),
-        vi
-          .spyOn(Element.prototype, 'scrollHeight', 'get')
-          .mockImplementation(function (this: Element) {
-            return list(this) ? 25 * 38 + 24 * 2 : 0
-          }),
-        vi
-          .spyOn(Element.prototype, 'getBoundingClientRect')
-          .mockImplementation(function (this: Element) {
-            if (list(this)) return { top: 0, bottom: 78 } as DOMRect
-            const key = (this as HTMLElement).dataset?.key ?? ''
-            const index = Number(key.replace('event-', ''))
-            if (!key.startsWith('event-'))
-              return { top: 0, bottom: 0 } as DOMRect
-            const top = index * 40 - scroll.top
-            return { top, bottom: top + 38 } as DOMRect
-          })
-      )
-    })
-
-    afterEach(() => {
-      spies.splice(0).forEach((spy) => spy.mockRestore())
-    })
-
-    const draw = (onDay = vi.fn()) =>
-      render(
-        <I18nProvider i18n={i18n}>
-          <MonthGrid
-            days={WEEK}
-            events={events}
-            today={day}
-            onSelect={vi.fn()}
-            onCreate={vi.fn()}
-            onMove={vi.fn()}
-            onDay={onDay}
-          />
-        </I18nProvider>
-      )
-
-    it('keeps every event in the list it scrolls, with no count of the rest', () => {
-      const { container } = draw()
-      expect(
-        container.querySelectorAll(`[data-day="${day}"] [data-list] [data-key]`)
-      ).toHaveLength(25)
-      expect(screen.queryByRole('button', { name: /more/ })).toBeNull()
-      // Half a chip down, the cell still says nothing of what it cuts off.
-      scroll.top = 20
-      fireEvent.scroll(container.querySelector('[data-list]')!)
-      expect(screen.queryByRole('button', { name: /more/ })).toBeNull()
-    })
-
-    it('opens the day from its number', () => {
-      const onDay = vi.fn()
-      draw(onDay)
-      fireEvent.click(screen.getByRole('button', { name: '23' }))
-      expect(onDay).toHaveBeenCalledWith(day)
-    })
-  })
-
   it("puts today's number inside a band in the primary colour across its cell", () => {
     const today = cell(show('2026-09-22'), '2026-09-22')
     const number = today.querySelector('button') as HTMLElement
@@ -257,13 +174,13 @@ describe('MonthGrid scrolling', () => {
   afterEach(() => tall.mockRestore())
 
   function grid(from: string, onStep = vi.fn()) {
-    const element = (start: string) => (
+    const element = (start: string, buffer = 2) => (
       <I18nProvider i18n={i18n}>
         <MonthGrid
           days={weeks(start)}
           events={[]}
           today='2026-09-22'
-          buffer={2}
+          buffer={buffer}
           onSelect={vi.fn()}
           onCreate={vi.fn()}
           onMove={vi.fn()}
@@ -283,6 +200,7 @@ describe('MonthGrid scrolling', () => {
         for (const deltaY of deltas) fireEvent.wheel(weeksBox, { deltaY })
       },
       move: (start: string) => rerender(element(start)),
+      page: (start: string) => rerender(element(start, 0)),
     }
   }
 
@@ -345,6 +263,12 @@ describe('MonthGrid scrolling', () => {
     roll(10, 20, 30)
     move('2027-01-04')
     expect(track.style.transform).toBe('translateY(-300px)')
+  })
+
+  it('leaves no week moved when it becomes a grid that pages', () => {
+    const { track, page } = grid('2026-09-21')
+    page('2026-08-31')
+    expect(track.style.transform).toBe('')
   })
 
   it('scrolls back as well as forward', () => {
@@ -472,9 +396,10 @@ describe('MonthGrid event appearance', () => {
   })
 })
 
-describe('MonthGrid day lists', () => {
+describe('MonthGrid full days', () => {
+  const day = '2026-09-23'
   const at = (hour: number) => Date.UTC(2026, 8, 23, hour) / 1000
-  // Eight timed events on the 23rd, more than any cell has room for.
+  // Eight timed events on the 23rd, 40 pixels each.
   const busy = Array.from({ length: 8 }, (_, index) => ({
     key: `busy${index}`,
     title: `Busy ${index}`,
@@ -484,65 +409,181 @@ describe('MonthGrid day lists', () => {
     allday: false,
   }))
 
-  function draw(onStep = vi.fn(), onCreate = vi.fn()) {
-    const { container } = render(
+  /** Draws the week in a row `height` pixels tall, 25 of them not for events. */
+  function draw(events: CalendarEvent[] = busy, height = 150) {
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(
+      function (this: Element) {
+        return (this as HTMLElement).dataset?.testid === 'weeks' ? height : 0
+      }
+    )
+    const calls = {
+      onSelect: vi.fn(),
+      onCreate: vi.fn(),
+      onDay: vi.fn(),
+      onStep: vi.fn(),
+    }
+    const grid = (days: string[]) => (
       <I18nProvider i18n={i18n}>
         <MonthGrid
-          days={WEEK}
+          days={days}
           month={9}
-          events={busy}
+          events={events}
           today='2026-09-22'
-          onSelect={vi.fn()}
-          onCreate={onCreate}
+          more={(count) => `+${count} more`}
+          onCreateRange={vi.fn()}
           onMove={vi.fn()}
-          onDay={vi.fn()}
-          onStep={onStep}
+          {...calls}
         />
       </I18nProvider>
     )
-    const list = cell(container, '2026-09-23').querySelector(
-      '[data-list]'
-    ) as HTMLElement
-    return { container, list, onStep, onCreate }
+    const { container, rerender } = render(grid(WEEK))
+    return {
+      container,
+      page: () => rerender(grid(WEEK.map((each) => addDays(each, 7)))),
+      ...calls,
+    }
   }
 
-  /** Gives the list a height and a content height, as a browser lays it out. */
-  const size = (list: HTMLElement, client: number, scroll: number) => {
-    Object.defineProperty(list, 'clientHeight', {
-      configurable: true,
-      value: client,
-    })
-    Object.defineProperty(list, 'scrollHeight', {
-      configurable: true,
-      value: scroll,
-    })
+  const keys = (element: Element) =>
+    [...element.querySelectorAll<HTMLElement>('[data-key]')].map(
+      (entry) => entry.dataset.key
+    )
+  const line = () => screen.queryByRole('button', { name: /more/ })
+  const open = () => {
+    fireEvent.click(line()!)
+    return screen.getByRole('dialog')
+  }
+  /** A whole press and release, as a mouse makes it. */
+  const press = (element: Element) => {
+    fireEvent.pointerDown(element, { pointerType: 'mouse', button: 0 })
+    fireEvent.pointerUp(element, { pointerType: 'mouse', button: 0 })
+    fireEvent.click(element)
   }
 
-  it('draws every event of a day in a list that scrolls, with no "more" line', () => {
-    const { container, list } = draw()
-    expect(list.querySelectorAll('[data-key]')).toHaveLength(8)
-    expect(list.classList.contains('overflow-y-auto')).toBe(true)
-    expect(container.textContent).not.toMatch(/more/)
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
-  it('scrolls an overflowing day under the wheel instead of paging', () => {
-    const { list, onStep } = draw()
-    size(list, 80, 320)
-    fireEvent.wheel(list.querySelector('[data-key]')!, { deltaY: 100 })
+  it('draws the events that fit whole and counts the rest', () => {
+    const { container } = draw()
+    // 125 pixels, less 20 for the count, hold two.
+    expect(keys(cell(container, day))).toEqual(['busy0', 'busy1'])
+    expect(line()!.textContent).toBe('+6 more')
+    expect(cell(container, day).contains(line())).toBe(true)
+  })
+
+  it('counts nothing on a day whose events just fit', () => {
+    const { container } = draw(busy.slice(0, 3), 145)
+    expect(keys(cell(container, day))).toHaveLength(3)
+    expect(line()).toBeNull()
+    cleanup()
+    const short = draw(busy.slice(0, 3), 144)
+    expect(keys(cell(short.container, day))).toHaveLength(2)
+    expect(line()!.textContent).toBe('+1 more')
+  })
+
+  it('leaves out of its room what the theme makes of the day numbers', () => {
+    // Three events fit 145 pixels but for a header drawn five pixels taller.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
+      function (this: Element) {
+        const { dataset } = this as HTMLElement
+        const height =
+          dataset?.week !== undefined
+            ? 145
+            : dataset?.events !== undefined
+              ? 113
+              : 0
+        return { height } as DOMRect
+      }
+    )
+    const { container } = draw(busy.slice(0, 3), 145)
+    expect(keys(cell(container, day))).toHaveLength(2)
+    expect(line()!.textContent).toBe('+1 more')
+  })
+
+  it('counts alone where the grid is given no words for it', () => {
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(150)
+    render(
+      <I18nProvider i18n={i18n}>
+        <MonthGrid
+          days={WEEK}
+          events={busy}
+          today={day}
+          onSelect={vi.fn()}
+          onCreate={vi.fn()}
+          onMove={vi.fn()}
+          onDay={vi.fn()}
+        />
+      </I18nProvider>
+    )
+    expect(screen.getByRole('button', { name: '+6' })).toBeTruthy()
+  })
+
+  it('lists the whole day, named by its date, without leaving the view', () => {
+    const { onDay } = draw()
+    const list = open()
+    expect(list.getAttribute('aria-label')).toMatch(/23/)
+    expect(keys(list)).toEqual(busy.map((event) => event.key))
+    expect(line()!.getAttribute('aria-expanded')).toBe('true')
+    expect(onDay).not.toHaveBeenCalled()
+  })
+
+  it('opens an event chosen from the list and closes the list', () => {
+    const { container, onSelect, onCreate } = draw()
+    fireEvent.click(open().querySelector('[data-key="busy7"]')!)
+    expect(onSelect).toHaveBeenCalledWith('busy7', cell(container, day))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(onCreate).not.toHaveBeenCalled()
+  })
+
+  it('pages under the wheel over a full day, and not over its list', () => {
+    const { container, onStep } = draw()
+    fireEvent.wheel(cell(container, day).querySelector('[data-key]')!, {
+      deltaY: 100,
+    })
+    expect(onStep).toHaveBeenCalledWith(1)
+    onStep.mockClear()
+    fireEvent.wheel(open().querySelector('[data-key]')!, { deltaY: 100 })
     expect(onStep).not.toHaveBeenCalled()
   })
 
-  it('pages under the wheel over a day whose events fit', () => {
-    const { list, onStep } = draw()
-    size(list, 320, 320)
-    fireEvent.wheel(list.querySelector('[data-key]')!, { deltaY: 100 })
-    expect(onStep).toHaveBeenCalledWith(1)
+  it('closes the list by its line, by Escape and when the range moves on', () => {
+    const { page } = draw()
+    open()
+    press(line()!)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.keyDown(open(), { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(line())
+    open()
+    page()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('creates nothing with the press that closes the list, and something with the next', async () => {
+    const { container, onCreate } = draw()
+    open()
+    // The list hears presses outside it from the next task on.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    press(cell(container, '2026-09-25'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(onCreate).not.toHaveBeenCalled()
+    press(cell(container, '2026-09-25'))
+    expect(onCreate).toHaveBeenCalledWith('2026-09-25')
+  })
+
+  it('opens the day from its number', () => {
+    const { onDay } = draw()
+    fireEvent.click(screen.getByRole('button', { name: '23' }))
+    expect(onDay).toHaveBeenCalledWith(day)
   })
 
   it("creates an event from the empty space below a day's events", () => {
-    const { list, onCreate } = draw()
-    fireEvent.click(list)
-    expect(onCreate).toHaveBeenCalledWith('2026-09-23')
+    const { container, onCreate } = draw(busy.slice(0, 1), 600)
+    fireEvent.click(
+      cell(container, day).querySelector('[data-list]')!.parentElement!
+    )
+    expect(onCreate).toHaveBeenCalledWith(day)
   })
 })
 
@@ -729,7 +770,7 @@ describe('MonthGrid day stacking', () => {
     expect(groups(container, '2026-09-22')).toEqual([['retreat', 'flight']])
   })
 
-  it('holds each group but the last to leave room for one of every later group', () => {
+  it('keeps one of every group in view, then fills the day from its top', () => {
     const long = (key: string) => ({
       key,
       title: key,
@@ -739,83 +780,48 @@ describe('MonthGrid day stacking', () => {
       allday: true,
       date: '2026-09-22',
     })
-    const { container } = draw(
-      [
-        long('long0'),
-        long('long1'),
-        timed('a', 23, 9),
-        timed('b', 23, 10),
-        timed('c', 23, 11),
-        ...holidays(1),
-      ],
-      180,
-      'last'
-    )
-    const [carried, starting] = cell(
-      container,
-      '2026-09-23'
-    ).querySelectorAll<HTMLElement>('[data-band]')
-    // 180 less the day number and the margin is 150, less one timed event
-    // and one all-day line for the groups below.
-    expect(carried.style.maxHeight).toBe('82px')
-    // The 94 the two carried lines leave, less one all-day line.
-    expect(list(container, '2026-09-23').style.maxHeight).toBe('66px')
-    expect(starting.style.maxHeight).toBe('')
-    expect(starting.classList.contains('flex-1')).toBe(true)
+    const events = [
+      long('long0'),
+      long('long1'),
+      timed('a', 23, 9),
+      timed('b', 23, 10),
+      timed('c', 23, 11),
+      ...holidays(1),
+    ]
+    // 155 pixels less 20 for the count: one of each takes 96, and the second
+    // carried line 28 of the 39 left.
+    expect(groups(draw(events, 180, 'last').container, '2026-09-23')).toEqual([
+      ['long0', 'long1'],
+      ['a'],
+      ['holiday0'],
+    ])
+    expect(screen.getByRole('button', { name: '+2' })).toBeTruthy()
   })
 
-  it('gives the first group its whole height while it leaves room for one of the second', () => {
-    const { container } = draw([...holidays(3), timed('standup', 23, 9)], 600)
-    // 600 less the day number and the margin, less one timed event.
-    expect(band(container, '2026-09-23').style.maxHeight).toBe('530px')
-    expect(list(container, '2026-09-23').classList.contains('flex-1')).toBe(
-      true
-    )
-  })
-
-  it('holds the first group to leave room for one of the second, the rest of it scrolling', () => {
+  it('keeps a timed event in view beneath more all-day ones than fit', () => {
     const { container } = draw([...holidays(4), timed('standup', 23, 9)], 150)
-    const bars = band(container, '2026-09-23')
-    // 150 less the day number, the margin and one timed event.
-    expect(bars.style.maxHeight).toBe('80px')
-    expect(bars.classList.contains('overflow-y-auto')).toBe(true)
-    expect(bars.querySelectorAll('[data-key]')).toHaveLength(4)
-    cleanup()
-    const last = draw([...holidays(4), timed('standup', 23, 9)], 150, 'last')
-    // With the timed ones first, room is left for one all-day line.
-    expect(list(last.container, '2026-09-23').style.maxHeight).toBe('92px')
+    // 125 pixels less 20 for the count and 40 for the timed one.
+    expect(groups(container, '2026-09-23')).toEqual([
+      ['holiday0', 'holiday1'],
+      ['standup'],
+    ])
   })
 
-  it('lets the first group take the whole day when there is no second', () => {
-    const { container } = draw(holidays(5), 150)
-    const bars = band(container, '2026-09-23')
-    expect(bars.style.maxHeight).toBe('')
-    expect(bars.classList.contains('flex-1')).toBe(true)
+  it('draws a whole day where there is room for it', () => {
+    const { container } = draw([...holidays(3), timed('standup', 23, 9)], 600)
+    expect(groups(container, '2026-09-23')).toEqual([
+      ['holiday0', 'holiday1', 'holiday2'],
+      ['standup'],
+    ])
+    expect(
+      cell(container, '2026-09-23').querySelector('[data-more]')
+    ).toBeNull()
   })
 
-  it('always shows at least one of the first group', () => {
+  it('only counts where there is no room for one event', () => {
     const { container } = draw([...holidays(3), timed('standup', 23, 9)], 60)
-    expect(band(container, '2026-09-23').style.maxHeight).toBe('28px')
-  })
-
-  it('scrolls a held group under the wheel instead of paging when it overflows', () => {
-    const { container, onStep } = draw(
-      [...holidays(4), timed('standup', 23, 9)],
-      150,
-      'first',
-      vi.fn()
-    )
-    const bars = band(container, '2026-09-23')
-    Object.defineProperty(bars, 'clientHeight', {
-      configurable: true,
-      value: 80,
-    })
-    Object.defineProperty(bars, 'scrollHeight', {
-      configurable: true,
-      value: 112,
-    })
-    fireEvent.wheel(bars.querySelector('[data-key]')!, { deltaY: 100 })
-    expect(onStep).not.toHaveBeenCalled()
+    expect(groups(container, '2026-09-23')).toEqual([])
+    expect(screen.getByRole('button', { name: '+4' })).toBeTruthy()
   })
 })
 

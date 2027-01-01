@@ -11,6 +11,7 @@ import {
   dayOfWeek,
   daysBetween,
   finished,
+  fitEntries,
   overlapColumns,
   rangeTitle,
   snap,
@@ -469,5 +470,54 @@ describe('finished', () => {
     expect(finished(holiday, midnight + 50 * 3600, '2026-09-24', utc)).toBe(
       true
     )
+  })
+})
+
+describe('fitEntries', () => {
+  const bars = (count: number, held?: number) => ({ count, line: 28, held })
+  const chips = (count: number, held?: number) => ({ count, line: 40, held })
+
+  it('draws everything where it fits exactly, with no line to say otherwise', () => {
+    expect(fitEntries([bars(2), chips(1)], 96, 20)).toEqual({
+      shown: [2, 1],
+      hidden: 0,
+    })
+  })
+
+  it('leaves out what does not fit whole, the line that says so included', () => {
+    // A pixel short of three, and 20 of the 119 go to the line.
+    expect(fitEntries([chips(3)], 119, 20)).toEqual({ shown: [2], hidden: 1 })
+    expect(fitEntries([chips(25)], 99, 20)).toEqual({ shown: [1], hidden: 24 })
+  })
+
+  it('gives every group one entry before any takes a second', () => {
+    expect(fitEntries([bars(6), chips(6)], 118, 20)).toEqual({
+      shown: [2, 1],
+      hidden: 9,
+    })
+    expect(fitEntries([bars(2), chips(3), bars(1)], 155, 20)).toEqual({
+      shown: [2, 1, 1],
+      hidden: 2,
+    })
+  })
+
+  it('gives a later group the room an earlier one has no entries left for', () => {
+    expect(fitEntries([bars(1), chips(6)], 130, 20)).toEqual({
+      shown: [1, 2],
+      hidden: 4,
+    })
+  })
+
+  it('says how many there are where there is no room for one', () => {
+    expect(fitEntries([chips(4)], 50, 20)).toEqual({ shown: [0], hidden: 4 })
+    expect(fitEntries([chips(4)], -5, 20)).toEqual({ shown: [0], hidden: 4 })
+  })
+
+  it('draws the held entries whatever the room, before any other', () => {
+    expect(fitEntries([bars(4), chips(4, 1)], 70, 20)).toEqual({
+      shown: [0, 1],
+      hidden: 7,
+    })
+    expect(fitEntries([chips(4, 2)], 30, 20)).toEqual({ shown: [2], hidden: 2 })
   })
 })

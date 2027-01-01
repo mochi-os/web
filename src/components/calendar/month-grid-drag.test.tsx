@@ -97,6 +97,22 @@ const chip = (title: string) =>
     .map((element) => element.closest('[data-key]'))
     .find(Boolean) as HTMLElement
 const ghost = () => screen.queryByTestId('ghost')
+/** Ten timed events on a day, whose cell has room for seven and their count. */
+const busy = (day: string): CalendarEvent[] =>
+  Array.from({ length: 10 }, (_, index) => ({
+    ...meeting,
+    key: `busy${index}`,
+    title: `Busy ${index}`,
+    start: at(day, 600 + index * 30),
+    finish: at(day, 620 + index * 30),
+  }))
+const more = (day: string) =>
+  cell(day).querySelector('[data-more]') as HTMLElement | null
+/** Opens a full day's list. */
+const open = (day: string) => {
+  fireEvent.click(more(day)!)
+  return screen.getByRole('dialog')
+}
 /** Lets the next move land on a day, as the browser reports the cell there. */
 const over = (day: string) => {
   under = () => cell(day)
@@ -172,27 +188,50 @@ describe('MonthGrid dragging a chip', () => {
     expect(onSelect).not.toHaveBeenCalled()
   })
 
-  it('shows a scrolled day its top, where the chip dragged onto it is drawn', () => {
-    const lunch: CalendarEvent = {
-      ...meeting,
-      key: 'e2',
-      title: 'Lunch',
-      start: at('2026-09-24', 720),
-      finish: at('2026-09-24', 780),
-    }
-    show([meeting, lunch])
-    const list = cell('2026-09-24').querySelector('[data-list]') as HTMLElement
-    Object.defineProperty(list, 'scrollTop', {
-      configurable: true,
-      writable: true,
-      value: 60,
-    })
+  it('shows a chip dragged onto a full day at its top', () => {
+    show([meeting, ...busy('2026-09-24')])
+    expect(more('2026-09-24')!.textContent).toBe('+3')
     fireEvent.pointerDown(chip('Standup'), pointer('mouse', 150, 300))
     over('2026-09-24')
     fireEvent.pointerMove(window, pointer('mouse', 350, 300))
-    expect(list.contains(ghost())).toBe(true)
-    expect(list.scrollTop).toBe(0)
+    expect(
+      cell('2026-09-24').querySelector('[data-list]')!.firstElementChild
+    ).toBe(ghost())
+    // It takes the place of one, which joins the rest.
+    expect(more('2026-09-24')!.textContent).toBe('+4')
     fireEvent.pointerUp(window, pointer('mouse', 350, 300))
+    expect(more('2026-09-24')!.textContent).toBe('+3')
+  })
+
+  it("drags an event out of a full day's list, keeping what the finger is on until it lets go", () => {
+    const { onMove } = show(busy('2026-09-22'))
+    const list = open('2026-09-22')
+    const last = list.querySelector('[data-key="busy9"]') as HTMLElement
+    expect(cell('2026-09-22').querySelector('[data-key="busy9"]')).toBeNull()
+    fireEvent.pointerDown(last, pointer('touch', 150, 300))
+    act(() => {
+      vi.advanceTimersByTime(300)
+    })
+    over('2026-09-24')
+    fireEvent.pointerMove(window, pointer('touch', 350, 300))
+    expect(cell('2026-09-24').contains(ghost())).toBe(true)
+    expect(screen.getAllByTestId('ghost')).toHaveLength(1)
+    // Out of sight and out of the pointer's way, but still on the page.
+    expect(list.classList.contains('invisible')).toBe(true)
+    expect(last.isConnected).toBe(true)
+    // Its own day shows where it came from, however full.
+    expect(
+      cell('2026-09-22')
+        .querySelector('[data-key="busy9"]')!
+        .classList.contains('opacity-40')
+    ).toBe(true)
+    fireEvent.pointerUp(window, pointer('touch', 350, 300))
+    expect(onMove).toHaveBeenCalledWith({
+      key: 'busy9',
+      day: '2026-09-24',
+      copy: false,
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('writes nothing for a chip dropped back on its own day', () => {
@@ -439,29 +478,30 @@ describe('MonthGrid dragging a bar', () => {
     fireEvent.pointerUp(window, pointer('mouse', 250, 300))
   })
 
-  it('shows each day it would land on its top, where the lifted copy is drawn', () => {
+  it('leads each day it would land on with the lifted copy, and keeps the bar it was lifted from', () => {
     // Starting before where the copy would, so only the lift puts the copy first.
-    const offsite: CalendarEvent = {
-      ...retreat,
-      key: 'e5',
-      title: 'Offsite',
-      readonly: true,
-    }
-    show([retreat, offsite])
-    const band = cell('2026-09-24').querySelector('[data-band]') as HTMLElement
-    Object.defineProperty(band, 'scrollTop', {
-      configurable: true,
-      writable: true,
-      value: 24,
-    })
-    fireEvent.pointerDown(chip('Retreat'), pointer('mouse', 150, 300))
-    over('2026-09-23')
-    fireEvent.pointerMove(window, pointer('mouse', 250, 300))
+    const offsites: CalendarEvent[] = Array.from(
+      { length: 12 },
+      (_, index) => ({
+        ...retreat,
+        key: `offsite${index}`,
+        title: `A${index}`,
+        readonly: true,
+      })
+    )
+    show([retreat, ...offsites])
+    // Its own day is too full to show it until it is lifted from the list.
+    expect(cell('2026-09-23').querySelector('[data-key="e3"]')).toBeNull()
+    const bar = open('2026-09-23').querySelector('[data-key="e3"]')!
+    fireEvent.pointerDown(bar, pointer('mouse', 250, 300))
+    over('2026-09-24')
+    fireEvent.pointerMove(window, pointer('mouse', 350, 300))
+    const band = cell('2026-09-23').querySelector('[data-band]') as HTMLElement
     expect(band.firstElementChild).toBe(
       screen.getAllByTestId('ghost').find((ghost) => band.contains(ghost))
     )
-    expect(band.scrollTop).toBe(0)
-    fireEvent.pointerUp(window, pointer('mouse', 250, 300))
+    expect(band.querySelector('[data-key="e3"]')).not.toBeNull()
+    fireEvent.pointerUp(window, pointer('mouse', 350, 300))
   })
 
   it('draws no lifted copy while the bar has not left its day', () => {
@@ -476,6 +516,21 @@ describe('MonthGrid dragging a bar', () => {
 })
 
 describe('MonthGrid keyboard', () => {
+  it("moves an event from a full day's list and back, its focus ending on the line it came from", () => {
+    const { onMove } = show(busy('2026-09-22'))
+    const last = open('2026-09-22').querySelector('[data-key="busy9"]')!
+    fireEvent.keyDown(last, { key: 'ArrowRight' })
+    expect(cell('2026-09-23').contains(ghost())).toBe(true)
+    expect(document.activeElement).toBe(ghost())
+    // Back on its own day, which has to show it for the arrows to go on.
+    fireEvent.keyDown(ghost()!, { key: 'ArrowLeft' })
+    const chip = cell('2026-09-22').querySelector('[data-key="busy9"]')!
+    expect(document.activeElement).toBe(chip)
+    fireEvent.keyDown(chip, { key: 'Escape' })
+    expect(document.activeElement).toBe(more('2026-09-22'))
+    expect(onMove).not.toHaveBeenCalled()
+  })
+
   it('moves a focused chip by a day and a week with the arrows, and drops it on Enter', () => {
     const { onMove } = show([meeting])
     const target = chip('Standup')

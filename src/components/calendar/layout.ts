@@ -463,3 +463,47 @@ export function snap(minutes: number, step: number): number {
   if (step <= 0) return Math.max(0, Math.round(minutes))
   return Math.max(0, Math.round(minutes / step) * step)
 }
+
+/** One of the groups of entries a day stacks in a cell of fixed height. */
+export interface Stacked {
+  count: number
+  /** How tall each entry is, the gap after it included. */
+  line: number
+  /** How many entries are drawn even where there is no room, none unless said. */
+  held?: number
+}
+
+/**
+ * How many entries of each group a cell with `room` pixels draws whole, and
+ * how many that leaves out; where any are, a line `more` pixels tall beneath
+ * them says so, and has its room set aside first. Every group gets one entry
+ * before any gets a second, and what room is left then goes to the groups in
+ * order.
+ */
+export function fitEntries(
+  groups: Stacked[],
+  room: number,
+  more: number
+): { shown: number[]; hidden: number } {
+  const count = groups.reduce((sum, group) => sum + group.count, 0)
+  const tall = groups.reduce((sum, group) => sum + group.count * group.line, 0)
+  if (tall <= room)
+    return { shown: groups.map((group) => group.count), hidden: 0 }
+  const shown = groups.map((group) => Math.min(group.held ?? 0, group.count))
+  let left =
+    room -
+    more -
+    groups.reduce((sum, group, index) => sum + shown[index] * group.line, 0)
+  const add = (index: number, most: number) => {
+    const { count, line } = groups[index]
+    const fits = Math.max(0, Math.floor(left / line))
+    const added = Math.min(count - shown[index], most, fits)
+    shown[index] += added
+    left -= added * line
+  }
+  groups.forEach((_, index) => {
+    if (shown[index] === 0) add(index, 1)
+  })
+  groups.forEach((_, index) => add(index, Infinity))
+  return { shown, hidden: count - shown.reduce((sum, each) => sum + each, 0) }
+}

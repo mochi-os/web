@@ -141,11 +141,6 @@ export class Scroll {
     return false
   }
 
-  /** Whether a movement is under way at `now`: a wheel event within the gap. */
-  active(now: number): boolean {
-    return now - this.time <= GAP
-  }
-
   /**
    * Heads for the nearest week once the wheel has stopped: the week the
    * fingers left the weeks nearest, or the one notches are already heading

@@ -210,12 +210,4 @@ describe('Scroll', () => {
     scroll.settle(HEIGHT)
     expect(animate(scroll)).toEqual([1, 1])
   })
-
-  it('is under way only while wheel events keep coming', () => {
-    const scroll = new Scroll()
-    expect(scroll.active(0)).toBe(false)
-    feed(scroll, 0, [10])
-    expect(scroll.active(50)).toBe(true)
-    expect(scroll.active(500)).toBe(false)
-  })
 })
