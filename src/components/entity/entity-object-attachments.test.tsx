@@ -66,3 +66,32 @@ describe('EntityObjectAttachments', () => {
     expect(overlay?.className).toContain('[@media(hover:none)]:flex')
   })
 })
+
+// A failed load left the field empty, and hid it from a reader altogether.
+describe('EntityObjectAttachments when the files fail to load', () => {
+  it.each([true, false])(
+    'says so and offers to try again (read-only: %s)',
+    async (readOnly) => {
+      const listAttachments = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('files are down'))
+        .mockResolvedValue({ data: { attachments: files } })
+      render(
+        <EntityObjectAttachments
+          containerId='c1'
+          objectId='o1'
+          readOnly={readOnly}
+          listAttachments={listAttachments}
+          uploadAttachments={vi.fn(async () => ({}))}
+          deleteAttachment={vi.fn(async () => ({}))}
+        />
+      )
+      expect(await screen.findByText('files are down')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+      expect((await screen.findAllByText('brief.pdf')).length).toBeGreaterThan(
+        0
+      )
+      expect(screen.queryByText('files are down')).toBeNull()
+    }
+  )
+})

@@ -20,6 +20,7 @@ import {
   useQueryWithError,
   useInfiniteQueryWithError,
 } from './use-query-with-error'
+import type { GameResultRow } from '../lib/game-stats'
 import { useGameWebsocketReady } from './use-game-websocket-manager'
 import {
   mergeNewestMessages,
@@ -61,11 +62,17 @@ export interface GameDrawApi {
   drawDecline: (gameId: string) => Promise<unknown>
 }
 
+/** The finished games, for an api that asks for them. */
+export interface GameResultsApi {
+  results: () => Promise<GameResultRow[]>
+}
+
 const gameQueryKeys = {
   all: () => ['games'] as const,
   detail: (gameId: string) => ['games', gameId] as const,
   messages: (gameId: string) => ['games', gameId, 'messages'] as const,
   newGame: () => ['games', 'new'] as const,
+  results: () => ['games', 'results'] as const,
 }
 
 const DEFAULT_PAGE_SIZE = 30
@@ -211,6 +218,24 @@ export function createGameHooks<A extends GameApiShape>(
       refetchInterval: ready ? false : GAMES_POLL,
       refetchOnWindowFocus: true,
       ...options,
+    })
+  }
+
+  // Narrowed as the draw calls are below.
+  const { results } = gamesApi as Partial<GameResultsApi>
+
+  /**
+   * Every finished game, those since deleted included. Kept current as the
+   * games list is: nothing writes to it, so while it is on screen a game that
+   * ends is picked up by the poll or when the window regains focus.
+   */
+  const useGameResultsQuery = () => {
+    const ready = useGameWebsocketReady()
+    return useQueryWithError({
+      queryKey: gameQueryKeys.results(),
+      queryFn: () => results!(),
+      refetchInterval: ready ? false : GAMES_POLL,
+      refetchOnWindowFocus: true,
     })
   }
 
@@ -464,9 +489,15 @@ export function createGameHooks<A extends GameApiShape>(
   // The cast is what lets one factory serve both: chess and go satisfy
   // GameDrawApi and see the draw hooks on the returned type, words does not and
   // does not. The runtime spread and the conditional type agree by
-  // construction, since both key on the same three calls being present.
+  // construction, since both key on the same three calls being present. The
+  // results hook is handed out the same way.
   return {
     ...base,
     ...(hasDraws ? drawHooks : {}),
-  } as typeof base & (A extends GameDrawApi ? typeof drawHooks : object)
+    ...(typeof results === 'function' ? { useGameResultsQuery } : {}),
+  } as typeof base &
+    (A extends GameDrawApi ? typeof drawHooks : object) &
+    (A extends GameResultsApi
+      ? { useGameResultsQuery: typeof useGameResultsQuery }
+      : object)
 }

@@ -78,6 +78,7 @@ import { getAppPath } from '../../lib/app-path'
 import { path, tryPath } from '../../lib/request-path'
 import { arraysEqual } from '../../lib/change-detection'
 import { canCreate, canDesign, canWrite } from '../../lib/entity-access'
+import { GeneralError } from '../../features/errors/general-error'
 import { getErrorMessage } from '../../lib/handle-server-error'
 import { exportEntityArchive, exportName } from '../../lib/entity-export'
 import { entityParentOf, isUnder } from '../../lib/entity-tree'
@@ -422,7 +423,6 @@ export function EntityObjectsPage<TObject extends EntityObject>({
   // rather than the labels object, which an app builds inline every render.
   const { noClasses } = labels
 
-
   const handleDataExport = useCallback(async () => {
     const warming = toast.loading(labels.loading)
     try {
@@ -594,9 +594,16 @@ export function EntityObjectsPage<TObject extends EntityObject>({
   const queryClient = useQueryClient()
 
   // Load objects
-  const { data: listed, isLoading: objectsLoading } = useQuery(
-    entityObjectsQuery(api.listObjects, containerId)
-  )
+  const {
+    data: listed,
+    isLoading: objectsLoading,
+    isError: objectsError,
+    error: objectsFailure,
+    refetch: refetchObjects,
+  } = useQuery(entityObjectsQuery(api.listObjects, containerId))
+  // A failed first load is not an empty board. A list already held stays on
+  // screen when a later reload fails.
+  const objectsMissing = objectsError && !listed
   // The moves and reparents still being written, in the order made, drawn
   // over the list as the server sent it (see EntityWrite).
   const [writes, setWrites] = useState<EntityWrite<TObject>[]>([])
@@ -712,7 +719,6 @@ export function EntityObjectsPage<TObject extends EntityObject>({
       return text
     }
   }, [design.fields, design.options, peopleMap, formatDay])
-
 
   // The moves not yet settled, in the order made. A refusal reads them at
   // once, before the next move's request is built, where `writes` holds them
@@ -1140,9 +1146,7 @@ export function EntityObjectsPage<TObject extends EntityObject>({
     // values (see searchText)
     if (filters.search) {
       const searchLower = filters.search.toLowerCase()
-      result = result.filter((obj) =>
-        searchText(obj).includes(searchLower)
-      )
+      result = result.filter((obj) => searchText(obj).includes(searchLower))
     }
 
     // Apply watched filter
@@ -1768,102 +1772,117 @@ export function EntityObjectsPage<TObject extends EntityObject>({
         {/* Content area */}
         <EntityContentScroller
           layout={activeView?.viewtype === 'list' ? 'list' : 'board'}
-          bare={!populated || objectsLoading}
+          bare={!populated || objectsLoading || objectsMissing}
         >
           <div ref={contentRef} className='contents'>
-          {!populated || objectsLoading ? (
-            <LoadingContent />
-          ) : activeView?.viewtype === 'list' ? (
-            renderTree({
-              objects: filteredObjects,
-              peopleMap,
-              viewFields: activeView?.fields,
-              viewShow: activeView?.show,
-              viewClasses: activeView?.classes,
-              statusField: activeView?.columns,
-              borderField: activeView?.border,
-              sort,
-              onCardClick: handleCardClick,
-              onReparent: canWrite(access) ? handleReparent : undefined,
-              onReorder: canWrite(access) ? handleReorder : undefined,
-              onMoveObject: canWrite(access) ? handleListMoveObject : undefined,
-              selectedObjectId: selectedObjectId ?? selectedCardId,
-              onCreateClick: canCreate(access)
-                ? handleOpenCreateDialog
-                : undefined,
-            })
-          ) : (
-            renderBoard({
-              objects: filteredObjects,
-              statusField: columnField,
-              rowField,
-              borderField: activeView?.border,
-              viewFields: activeView?.fields,
-              viewClasses: activeView?.classes,
-              sort,
-              peopleMap,
-              onCardClick: handleCardClick,
-              onCardDoubleClick: canCreate(access)
-                ? handleCreateChild
-                : undefined,
-              onCreateClick: canCreate(access) ? handleCreateClick : undefined,
-              onMoveObject: canWrite(access) ? handleMoveObject : undefined,
-              onReparentObject: canWrite(access) ? handleReparent : undefined,
-              onRenameColumn: canDesign(access)
-                ? handleRenameColumn
-                : undefined,
-              onDeleteColumn: canDesign(access)
-                ? handleDeleteColumn
-                : undefined,
-              isReordering: isReorderingColumns,
-              onReorderColumns: handleReorderColumns,
-              collapsedColumns: collapsedColumns[containerId]?.[columnField],
-              onToggleColumnCollapsed: (columnId) => {
-                // Folded or opened as the column on screen asks; the other
-                // boards and columns stored stay as they are.
-                const fold = !(
-                  collapsedColumns[containerId]?.[columnField] ?? []
-                ).includes(columnId)
-                setCollapsedColumns((previous) => {
-                  const board = previous[containerId] ?? {}
-                  const others = (board[columnField] ?? []).filter(
-                    (c) => c !== columnId
-                  )
-                  return {
-                    ...previous,
-                    [containerId]: {
-                      ...board,
-                      [columnField]: fold ? [...others, columnId] : others,
-                    },
-                  }
-                })
-              },
-              collapsedRows: rowField
-                ? collapsedRows[containerId]?.[rowField]
-                : undefined,
-              onToggleRowCollapsed: (rowId) => {
-                if (!rowField) return
-                const fold = !(
-                  collapsedRows[containerId]?.[rowField] ?? []
-                ).includes(rowId)
-                setCollapsedRows((previous) => {
-                  const board = previous[containerId] ?? {}
-                  const others = (board[rowField] ?? []).filter(
-                    (r) => r !== rowId
-                  )
-                  return {
-                    ...previous,
-                    [containerId]: {
-                      ...board,
-                      [rowField]: fold ? [...others, rowId] : others,
-                    },
-                  }
-                })
-              },
-              selectedObjectId: selectedObjectId ?? selectedCardId,
-              columnCounts,
-            })
-          )}
+            {!populated || objectsLoading ? (
+              <LoadingContent />
+            ) : objectsMissing ? (
+              <div className='p-4'>
+                <GeneralError
+                  error={objectsFailure}
+                  minimal
+                  mode='inline'
+                  reset={() => {
+                    void refetchObjects()
+                  }}
+                />
+              </div>
+            ) : activeView?.viewtype === 'list' ? (
+              renderTree({
+                objects: filteredObjects,
+                peopleMap,
+                viewFields: activeView?.fields,
+                viewShow: activeView?.show,
+                viewClasses: activeView?.classes,
+                statusField: activeView?.columns,
+                borderField: activeView?.border,
+                sort,
+                onCardClick: handleCardClick,
+                onReparent: canWrite(access) ? handleReparent : undefined,
+                onReorder: canWrite(access) ? handleReorder : undefined,
+                onMoveObject: canWrite(access)
+                  ? handleListMoveObject
+                  : undefined,
+                selectedObjectId: selectedObjectId ?? selectedCardId,
+                onCreateClick: canCreate(access)
+                  ? handleOpenCreateDialog
+                  : undefined,
+              })
+            ) : (
+              renderBoard({
+                objects: filteredObjects,
+                statusField: columnField,
+                rowField,
+                borderField: activeView?.border,
+                viewFields: activeView?.fields,
+                viewClasses: activeView?.classes,
+                sort,
+                peopleMap,
+                onCardClick: handleCardClick,
+                onCardDoubleClick: canCreate(access)
+                  ? handleCreateChild
+                  : undefined,
+                onCreateClick: canCreate(access)
+                  ? handleCreateClick
+                  : undefined,
+                onMoveObject: canWrite(access) ? handleMoveObject : undefined,
+                onReparentObject: canWrite(access) ? handleReparent : undefined,
+                onRenameColumn: canDesign(access)
+                  ? handleRenameColumn
+                  : undefined,
+                onDeleteColumn: canDesign(access)
+                  ? handleDeleteColumn
+                  : undefined,
+                isReordering: isReorderingColumns,
+                onReorderColumns: handleReorderColumns,
+                collapsedColumns: collapsedColumns[containerId]?.[columnField],
+                onToggleColumnCollapsed: (columnId) => {
+                  // Folded or opened as the column on screen asks; the other
+                  // boards and columns stored stay as they are.
+                  const fold = !(
+                    collapsedColumns[containerId]?.[columnField] ?? []
+                  ).includes(columnId)
+                  setCollapsedColumns((previous) => {
+                    const board = previous[containerId] ?? {}
+                    const others = (board[columnField] ?? []).filter(
+                      (c) => c !== columnId
+                    )
+                    return {
+                      ...previous,
+                      [containerId]: {
+                        ...board,
+                        [columnField]: fold ? [...others, columnId] : others,
+                      },
+                    }
+                  })
+                },
+                collapsedRows: rowField
+                  ? collapsedRows[containerId]?.[rowField]
+                  : undefined,
+                onToggleRowCollapsed: (rowId) => {
+                  if (!rowField) return
+                  const fold = !(
+                    collapsedRows[containerId]?.[rowField] ?? []
+                  ).includes(rowId)
+                  setCollapsedRows((previous) => {
+                    const board = previous[containerId] ?? {}
+                    const others = (board[rowField] ?? []).filter(
+                      (r) => r !== rowId
+                    )
+                    return {
+                      ...previous,
+                      [containerId]: {
+                        ...board,
+                        [rowField]: fold ? [...others, rowId] : others,
+                      },
+                    }
+                  })
+                },
+                selectedObjectId: selectedObjectId ?? selectedCardId,
+                columnCounts,
+              })
+            )}
           </div>
         </EntityContentScroller>
       </Main>

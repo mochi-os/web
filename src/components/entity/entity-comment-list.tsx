@@ -13,6 +13,7 @@ import { EmptyState } from '../ui/empty-state'
 import { ListSkeleton } from '../ui/list-skeleton'
 import { toast } from '../../lib/toast-utils'
 import { ENTITY_LIMIT } from '../../lib/entity-api'
+import { GeneralError } from '../../features/errors/general-error'
 import { getErrorMessage } from '../../lib/handle-server-error'
 import { useAttachmentError } from '../../hooks/use-attachment-error'
 import { useAuthStore } from '../../stores/auth-store'
@@ -107,7 +108,7 @@ export function EntityCommentList({
   const { progress: uploadProgress, upload } = useUploadProgress()
   const attachmentError = useAttachmentError()
 
-  const { data, isLoading } = useQuery(
+  const { data, isLoading, isError, error, refetch } = useQuery(
     entityCommentsQuery(listComments, containerId, objectId)
   )
 
@@ -420,7 +421,17 @@ export function EntityCommentList({
         </div>
       )}
 
-      {comments.length === 0 ? (
+      {isError && !data ? (
+        // A failed first load is not an item without comments.
+        <GeneralError
+          error={error}
+          minimal
+          mode='inline'
+          reset={() => {
+            void refetch()
+          }}
+        />
+      ) : comments.length === 0 ? (
         <EmptyState
           icon={MessageSquare}
           title={t`No comments yet`}

@@ -13,7 +13,12 @@ import {
   Outlet,
   RouterProvider,
 } from '@tanstack/react-router'
-import { reloadPage, startPageLoadRecovery } from './page-load-recovery'
+import { holdLeave } from './leave-hold'
+import {
+  loadPageAgain,
+  reloadPage,
+  startPageLoadRecovery,
+} from './page-load-recovery'
 import { prefetchRoute } from './route-prefetch'
 
 const MODULE_ERROR =
@@ -333,7 +338,9 @@ describe('startPageLoadRecovery', () => {
 
     await clickOpen()
 
-    expect(replace).toHaveBeenCalledExactlyOnceWith(POST_RELOAD)
+    expect(replace).toHaveBeenCalledExactlyOnceWith(
+      new URL('/chat/posts/5?_reload=2', original.origin).href
+    )
   })
 
   it('leaves an error that is not page code to the error screen', async () => {
@@ -413,5 +420,39 @@ describe('reloadPage', () => {
 
     expect(replace).not.toHaveBeenCalled()
     expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits for a page with unsaved edits to let go', async () => {
+    await open(setup(lazyRouteComponent(flaky(0))))
+    let leave = () => {}
+    const release = holdLeave({
+      held: () => true,
+      ask: (go) => {
+        leave = go
+      },
+    })
+
+    reloadPage(true)
+    expect(replace).not.toHaveBeenCalled()
+
+    release()
+    leave()
+    expect(replace).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('loadPageAgain', () => {
+  it('goes to a new address from a page already loaded again', () => {
+    // THE POINT: the same address with a '#' is a move within the page, so
+    // the browser loads nothing and Try again never ends.
+    const path = '/chat/posts/5?_reload=1&_shell=1#attachment-1'
+    loadedAt(path)
+
+    loadPageAgain(setup(lazyRouteComponent(flaky(0)), path), true)
+
+    expect(replace).toHaveBeenCalledExactlyOnceWith(
+      new URL('/chat/posts/5?_reload=2&_shell=1#attachment-1', original.origin)
+        .href
+    )
   })
 })

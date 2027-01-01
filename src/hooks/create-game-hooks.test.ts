@@ -260,6 +260,37 @@ describe('useGamesQuery polling', () => {
   })
 })
 
+describe('useGameResultsQuery', () => {
+  it('asks for the finished games', async () => {
+    const rows = [
+      {
+        id: 'g1',
+        players: [],
+        status: 'resigned',
+        winner: '',
+        ended: 1,
+        deleted: true,
+      },
+    ]
+    const results = vi.fn(() => Promise.resolve(rows))
+    const { useGameResultsQuery } = createGameHooks({
+      ...playable().api,
+      results,
+    })
+    const { result } = renderHook(() => useGameResultsQuery(), {
+      wrapper: wrap(new QueryClient()),
+    })
+    await waitFor(() => expect(result.current.data).toEqual(rows))
+    expect(results).toHaveBeenCalledTimes(1)
+  })
+
+  it('is not handed to an api without them', () => {
+    expect(createGameHooks(playable().api)).not.toHaveProperty(
+      'useGameResultsQuery'
+    )
+  })
+})
+
 interface Row {
   id: string
   game: string

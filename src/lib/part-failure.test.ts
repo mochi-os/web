@@ -8,7 +8,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { reportPartFailure } from './part-failure'
 
-const shown = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn() }))
+const shown = vi.hoisted(() => ({
+  error: vi.fn(),
+  info: vi.fn(),
+  dismiss: vi.fn(),
+}))
 const carried = vi.hoisted(() => ({ shellGet: vi.fn() }))
 const recovery = vi.hoisted(() => ({ reloadPage: vi.fn() }))
 const shell = vi.hoisted(() => ({ isInShell: vi.fn(() => false) }))
@@ -110,6 +114,37 @@ describe('reportPartFailure', () => {
     await reportPartFailure(gone)
 
     expect(shown.error).toHaveBeenCalledWith(CONNECTION)
+  })
+
+  it('blames the connection after 5 s without an answer', async () => {
+    vi.useFakeTimers()
+    try {
+      carried.shellGet.mockReturnValue(new Promise(() => {}))
+
+      const told = reportPartFailure(gone)
+      await vi.advanceTimersByTimeAsync(4999)
+      expect(shown.error).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await told
+
+      expect(shown.error).toHaveBeenCalledExactlyOnceWith(CONNECTION)
+      expect(shown.info).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('takes the last message away as the next one shows', async () => {
+    shown.error.mockReturnValueOnce('first')
+    vi.stubGlobal('fetch', answer(200))
+    await reportPartFailure(gone)
+    shown.dismiss.mockClear()
+
+    vi.stubGlobal('fetch', answer(404))
+    await reportPartFailure(gone)
+
+    expect(shown.dismiss).toHaveBeenCalledExactlyOnceWith('first')
+    expect(shown.info).toHaveBeenCalledTimes(1)
   })
 
   it('asks nothing while offline', async () => {

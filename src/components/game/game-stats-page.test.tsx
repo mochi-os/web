@@ -49,9 +49,27 @@ const stats = {
     { id: 'bob', name: 'Bob', played: 1, won: 1, lost: 0, drawn: 0, last: 1 },
   ],
   games: [
-    { id: 'g3', result: 'won' as const, ended: 300, opponents: ['ann'] },
-    { id: 'g2', result: 'won' as const, ended: 200, opponents: ['bob'] },
-    { id: 'g1', result: 'lost' as const, ended: 100, opponents: ['ann'] },
+    {
+      id: 'g3',
+      result: 'won' as const,
+      ended: 300,
+      opponents: ['ann'],
+      deleted: false,
+    },
+    {
+      id: 'g2',
+      result: 'won' as const,
+      ended: 200,
+      opponents: ['bob'],
+      deleted: false,
+    },
+    {
+      id: 'g1',
+      result: 'lost' as const,
+      ended: 100,
+      opponents: ['ann'],
+      deleted: false,
+    },
   ],
 }
 
@@ -121,6 +139,27 @@ describe('GameStatsPage', () => {
     const rows = screen.getAllByRole('row').slice(1)
     expect(rows[0]).toHaveTextContent('Won')
     expect(rows[1]).toHaveTextContent('Lost')
+  })
+
+  it('lists a deleted game without a link', () => {
+    render(
+      <GameStatsPage
+        title='Stats'
+        stats={{
+          ...stats,
+          games: stats.games.map((game) => ({
+            ...game,
+            deleted: game.id === 'g1',
+          })),
+        }}
+        labels={labels}
+        opponentId='ann'
+      />
+    )
+    expect(
+      screen.getAllByRole('link').map((link) => link.getAttribute('href'))
+    ).toEqual(['/g3'])
+    expect(screen.getAllByRole('row').slice(1)[1]).toHaveTextContent('Lost')
   })
 
   it('shows the whole record for an opponent it does not know', () => {

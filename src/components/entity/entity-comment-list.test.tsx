@@ -338,3 +338,32 @@ describe('EntityCommentList attachment edits', () => {
     await waitFor(() => expect(editor()).toBeNull())
   })
 })
+
+// A server error read as "No comments yet", as if the thread had been lost.
+describe('EntityCommentList when the comments fail to load', () => {
+  it('says so and offers to try again, rather than showing none', async () => {
+    const listComments = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('comments are down'))
+      .mockResolvedValue({
+        data: { comments: [by('c1', 'Ann')], count: 1 },
+      })
+    render(
+      <EntityCommentList
+        containerId='p1'
+        objectId='o1'
+        listComments={listComments}
+        listPeople={vi.fn(async () => ({ data: { people: [] } }))}
+        createComment={vi.fn()}
+        updateComment={vi.fn()}
+        deleteComment={vi.fn()}
+      />
+    )
+    expect(await screen.findByText('comments are down')).toBeInTheDocument()
+    expect(screen.queryByText('No comments yet')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('body c1')).toBeInTheDocument()
+    expect(screen.queryByText('comments are down')).toBeNull()
+  })
+})

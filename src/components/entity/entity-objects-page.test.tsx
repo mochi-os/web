@@ -210,6 +210,39 @@ describe('EntityObjectsPage', () => {
     error.mockRestore()
   })
 
+  // A server error drew an empty board, as if every item had gone.
+  it('says the items failed to load, and offers to try again', async () => {
+    const api = makeApi([])
+    ;(api.listObjects as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce(new Error('items are down'))
+      .mockResolvedValue({
+        data: { objects: createMockEntityObjects(1), watched: [] },
+      })
+    renderPage({ api })
+    expect(await screen.findByText('items are down')).toBeInTheDocument()
+    expect(screen.queryByTestId('board')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByTestId('board')).toBeInTheDocument()
+    expect(screen.queryByText('items are down')).toBeNull()
+  })
+
+  it('keeps the items on screen when a later reload fails', async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const api = makeApi(createMockEntityObjects(1))
+    renderPage({ api }, undefined, client)
+    expect(await screen.findByTestId('board')).toBeInTheDocument()
+    ;(api.listObjects as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error('items are down')
+    )
+    await act(() => client.invalidateQueries({ queryKey: ['objects', 'c1'] }))
+    expect(client.getQueryState(['objects', 'c1'])?.status).toBe('error')
+    expect(screen.getByTestId('board')).toBeInTheDocument()
+    expect(screen.queryByText('items are down')).toBeNull()
+  })
+
   // j/k stepped an index through the list as the server sent it, drawn
   // nowhere, and Enter opened whatever item that index named.
   it('steps j/k through the items in the order the view draws them, and draws the selection', async () => {
@@ -221,7 +254,12 @@ describe('EntityObjectsPage', () => {
           return (
             <div>
               {['obj-3', 'obj-1', 'obj-2'].map((id) => (
-                <div key={id} data-card-id={id} data-card-focus='' tabIndex={-1}>
+                <div
+                  key={id}
+                  data-card-id={id}
+                  data-card-focus=''
+                  tabIndex={-1}
+                >
                   {id}
                 </div>
               ))}
@@ -249,7 +287,11 @@ describe('EntityObjectsPage', () => {
       {
         design: createMockEntityDesign({
           views: [
-            createMockEntityView({ id: 'board', viewtype: 'board', columns: 'status' }),
+            createMockEntityView({
+              id: 'board',
+              viewtype: 'board',
+              columns: 'status',
+            }),
           ],
         }),
         renderBoard: (slot: EntityObjectsBoardSlotProps<EntityObject>) => {
@@ -303,8 +345,16 @@ describe('EntityObjectsPage', () => {
       fields: {
         task: [
           createMockEntityField({ id: 'title', name: 'Title' }),
-          createMockEntityField({ id: 'status', name: 'Status', fieldtype: 'enumerated' }),
-          createMockEntityField({ id: 'steps', name: 'Steps', fieldtype: 'checklist' }),
+          createMockEntityField({
+            id: 'status',
+            name: 'Status',
+            fieldtype: 'enumerated',
+          }),
+          createMockEntityField({
+            id: 'steps',
+            name: 'Steps',
+            fieldtype: 'checklist',
+          }),
         ],
       },
     })
@@ -355,7 +405,11 @@ describe('EntityObjectsPage', () => {
     renderPage({
       api,
       renderBoard: (slot) => (
-        <div>{Object.values(slot.peopleMap ?? {}).sort().join(',')}</div>
+        <div>
+          {Object.values(slot.peopleMap ?? {})
+            .sort()
+            .join(',')}
+        </div>
       ),
     })
     expect(await screen.findByText('Ada,Reader')).toBeInTheDocument()
@@ -365,8 +419,16 @@ describe('EntityObjectsPage', () => {
   // and two objects naming each other as parent kept it walking for ever.
   it('moves a card beside objects whose parents form a cycle', async () => {
     const objects = [
-      createMockEntityObject({ id: 'a', parent: 'b', values: { status: 'todo' } }),
-      createMockEntityObject({ id: 'b', parent: 'a', values: { status: 'todo' } }),
+      createMockEntityObject({
+        id: 'a',
+        parent: 'b',
+        values: { status: 'todo' },
+      }),
+      createMockEntityObject({
+        id: 'b',
+        parent: 'a',
+        values: { status: 'todo' },
+      }),
       createMockEntityObject({ id: 'c', values: { status: 'todo' } }),
     ]
     const api = makeApi(objects)
@@ -394,7 +456,11 @@ describe('EntityObjectsPage', () => {
     renderPage({
       api,
       renderBoard: (slot) => (
-        <button onClick={() => slot.onMoveObject?.('obj-2', 'done', { before: 'obj-1' })}>
+        <button
+          onClick={() =>
+            slot.onMoveObject?.('obj-2', 'done', { before: 'obj-1' })
+          }
+        >
           reorder
         </button>
       ),
@@ -606,15 +672,28 @@ describe('EntityObjectsPage', () => {
     async function run(api: EntityObjectsPageApi<EntityObject>) {
       renderPage({ api } as never)
       await openPageMenu()
-      fireEvent.click(await screen.findByRole('menuitem', { name: 'exportData' }))
+      fireEvent.click(
+        await screen.findByRole('menuitem', { name: 'exportData' })
+      )
       await waitFor(() => expect(navigation.save).toHaveBeenCalled())
     }
 
     it('says the backup lacks the attachments it could not fetch', async () => {
-      const success = vi.spyOn(toast, 'success').mockImplementation(() => 'toast')
-      const warning = vi.spyOn(toast, 'warning').mockImplementation(() => 'toast')
-      await run(exporting([{ remaining: 1, failed: 3 }, { remaining: 0, failed: 2 }]))
-      await waitFor(() => expect(warning).toHaveBeenCalledWith('exportMissing:2'))
+      const success = vi
+        .spyOn(toast, 'success')
+        .mockImplementation(() => 'toast')
+      const warning = vi
+        .spyOn(toast, 'warning')
+        .mockImplementation(() => 'toast')
+      await run(
+        exporting([
+          { remaining: 1, failed: 3 },
+          { remaining: 0, failed: 2 },
+        ])
+      )
+      await waitFor(() =>
+        expect(warning).toHaveBeenCalledWith('exportMissing:2')
+      )
       expect(success).not.toHaveBeenCalled()
     })
 
@@ -627,7 +706,9 @@ describe('EntityObjectsPage', () => {
         container: { ...container, name: 'Кафе Müller: 2026/1' },
       } as never)
       await openPageMenu()
-      fireEvent.click(await screen.findByRole('menuitem', { name: 'exportData' }))
+      fireEvent.click(
+        await screen.findByRole('menuitem', { name: 'exportData' })
+      )
       await waitFor(() => expect(navigation.save).toHaveBeenCalled())
       const today = new Date().toISOString().split('T')[0]
       expect(navigation.save.mock.calls.at(-1)?.[1]).toBe(
@@ -636,8 +717,12 @@ describe('EntityObjectsPage', () => {
     })
 
     it('reports a whole backup as downloaded', async () => {
-      const success = vi.spyOn(toast, 'success').mockImplementation(() => 'toast')
-      const warning = vi.spyOn(toast, 'warning').mockImplementation(() => 'toast')
+      const success = vi
+        .spyOn(toast, 'success')
+        .mockImplementation(() => 'toast')
+      const warning = vi
+        .spyOn(toast, 'warning')
+        .mockImplementation(() => 'toast')
       await run(exporting([{ remaining: 0 }]))
       await waitFor(() => expect(success).toHaveBeenCalled())
       expect(warning).not.toHaveBeenCalled()
@@ -714,9 +799,7 @@ describe('EntityObjectsPage', () => {
       document.head.append(meta)
     })
     afterEach(() => {
-      document.head
-        .querySelector('meta[name="mochi:app:identifier"]')
-        ?.remove()
+      document.head.querySelector('meta[name="mochi:app:identifier"]')?.remove()
     })
 
     // The board is a stub that shows what it was told is collapsed and
@@ -1950,14 +2033,16 @@ describe('EntityObjectsPage moves', () => {
       expect(
         invalidated.mock.calls.filter(
           ([filters]) =>
-            JSON.stringify(filters?.queryKey) === JSON.stringify(['objects', 'c1'])
+            JSON.stringify(filters?.queryKey) ===
+            JSON.stringify(['objects', 'c1'])
         )
       ).toHaveLength(2)
     )
     expect(
       invalidated.mock.calls.some(
         ([filters]) =>
-          JSON.stringify(filters?.queryKey) === JSON.stringify(['objects', 'c2'])
+          JSON.stringify(filters?.queryKey) ===
+          JSON.stringify(['objects', 'c2'])
       )
     ).toBe(false)
   })

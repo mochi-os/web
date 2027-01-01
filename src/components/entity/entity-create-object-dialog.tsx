@@ -85,9 +85,21 @@ export interface EntityCreateObjectDialogProps<TObject extends EntityObject> {
   ) => Promise<{ data: { people: { id: string; name: string }[] } }>
   createObject: (
     recordId: string,
-    data: { class: string; title?: string; parent?: string }
+    data: {
+      class: string
+      title?: string
+      parent?: string
+      values?: Record<string, string>
+    }
   ) => Promise<{
-    data: { id: string; number?: number; readable?: string; parent?: string }
+    data: {
+      id: string
+      number?: number
+      readable?: string
+      parent?: string
+      /** The values it was created with. Absent from an older server. */
+      values?: Record<string, string>
+    }
   }>
   setValue: (
     recordId: string,
@@ -152,6 +164,7 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
     number?: number
     readable?: string
     parent?: string
+    savedValues: Map<string, string>
   } | null>(null)
   const { formatList } = useFormat()
   // The values each field the design flags "remember" held on the last item
@@ -429,29 +442,49 @@ export function EntityCreateObjectDialog<TObject extends EntityObject>({
       // Find the title field from the class
       const selectedCls = design.classes.find((c) => c.id === selectedClass)
       const titleFieldId = selectedCls?.title
-
-      // Create the object, unless a failed earlier attempt already did
-      const created =
-        createdRef.current ??
-        (
-          await createObject(recordId, {
-            class: selectedClass,
-            title: titleFieldId
-              ? fieldValues[titleFieldId] || undefined
-              : undefined,
-            parent: parent || undefined,
-          })
-        ).data
-      createdRef.current = created
-
-      // Set all field values (skip title — already sent in create call)
-      const objectId = created.id
       const validFields = new Set(
         (design.fields[selectedClass] || []).map((f) => f.id)
       )
-      for (const [fieldId, value] of Object.entries(fieldValues)) {
-        if (fieldId !== titleFieldId && value && validFields.has(fieldId)) {
+      const values = Object.entries(fieldValues).filter(([fieldId]) =>
+        validFields.has(fieldId)
+      )
+
+      let created = createdRef.current
+      if (!created) {
+        const title = titleFieldId ? fieldValues[titleFieldId] : undefined
+        // The title has its own place in the request.
+        const otherValues = values.filter(
+          ([fieldId, value]) => fieldId !== titleFieldId && value
+        )
+        const { data } = await createObject(recordId, {
+          class: selectedClass,
+          title: title || undefined,
+          parent: parent || undefined,
+          // With the object, in one change: a request for each left a
+          // half-filled item when one failed, and had every open board
+          // reload once per field.
+          values: otherValues.length
+            ? Object.fromEntries(otherValues)
+            : undefined,
+        })
+        // Older owners saved the title but did not echo the values.
+        const savedValues = new Map(Object.entries(data.values ?? {}))
+        if (titleFieldId && title && !savedValues.has(titleFieldId)) {
+          savedValues.set(titleFieldId, title)
+        }
+        created = { ...data, savedValues }
+        createdRef.current = created
+      }
+
+      // Write what the object does not hold: everything, where the container's
+      // owner runs a server that takes no values in a create, and what was
+      // changed in the form since, where this is a retry. Keep each successful
+      // write so another retry compares against what the server now holds.
+      const objectId = created.id
+      for (const [fieldId, value] of values) {
+        if ((created.savedValues.get(fieldId) ?? '') !== value) {
           await setValue(recordId, objectId, fieldId, value)
+          created.savedValues.set(fieldId, value)
         }
       }
 

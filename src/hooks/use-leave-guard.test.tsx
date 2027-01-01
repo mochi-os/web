@@ -45,6 +45,7 @@ vi.mock('../lib/shell-bridge', () => ({
   shellAnswerLeave: state.answer,
 }))
 
+import { whenLeaveAllowed } from '../lib/leave-hold'
 import { useLeaveGuard } from './use-leave-guard'
 
 const here = { pathname: '/system/documents' }
@@ -114,5 +115,38 @@ describe('useLeaveGuard', () => {
     act(() => result.current.proceed())
     expect(state.proceed).toHaveBeenCalled()
     expect(state.answer).not.toHaveBeenCalled()
+  })
+
+  it('asks before a reload the page starts itself', () => {
+    const { result, rerender } = renderHook(() => useLeaveGuard(true))
+    const reload = vi.fn()
+
+    act(() => whenLeaveAllowed(reload))
+    expect(result.current.asking).toBe(true)
+    act(() => result.current.stay())
+    expect(result.current.asking).toBe(false)
+    expect(reload).not.toHaveBeenCalled()
+    expect(state.beforeunload!()).toBe(true)
+
+    act(() => whenLeaveAllowed(reload))
+    act(() => result.current.proceed())
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(state.unsaved).toHaveBeenLastCalledWith(false)
+    // A render before the document goes does not hold it again, which would
+    // show the browser's own prompt outside the shell.
+    rerender()
+    expect(state.beforeunload!()).toBe(false)
+  })
+
+  it('lets a reload go at once with nothing unsaved, or once the page has gone', () => {
+    const reload = vi.fn()
+    const { unmount } = renderHook(() => useLeaveGuard(false))
+    act(() => whenLeaveAllowed(reload))
+    expect(reload).toHaveBeenCalledTimes(1)
+    unmount()
+
+    renderHook(() => useLeaveGuard(true)).unmount()
+    whenLeaveAllowed(reload)
+    expect(reload).toHaveBeenCalledTimes(2)
   })
 })

@@ -92,6 +92,52 @@ describe('EntityCreateObjectDialog', () => {
     expect(setValue.mock.calls.every((call) => call[1] === 'o1')).toBe(true)
   })
 
+  // One request for each field made ten filled fields eleven requests, and a
+  // failure among them left a half-filled item.
+  it('sends the field values with the object, in one request', async () => {
+    const onCreated = vi.fn()
+    const values = { status: 'todo', priority: 'high' }
+    const createObject = vi.fn(async (..._args: unknown[]) => ({
+      data: { id: 'o1', values },
+    }))
+    const { setValue } = show({ createObject, onCreated })
+    const create = await screen.findByRole('button', { name: 'Create' })
+    fireEvent.submit(create.closest('form') as HTMLFormElement)
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(createObject).toHaveBeenCalledTimes(1)
+    expect(createObject.mock.calls[0][1]).toMatchObject({ values })
+    expect(setValue).not.toHaveBeenCalled()
+  })
+
+  // The container's owner may run a server from before a create took values:
+  // it ignores them, and its answer names none.
+  it('writes the values itself where the server took none', async () => {
+    const onCreated = vi.fn()
+    const { createObject, setValue } = show({ onCreated })
+    const create = await screen.findByRole('button', { name: 'Create' })
+    fireEvent.submit(create.closest('form') as HTMLFormElement)
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(createObject).toHaveBeenCalledTimes(1)
+    expect(setValue.mock.calls).toEqual([
+      ['r1', 'o1', 'status', 'todo'],
+      ['r1', 'o1', 'priority', 'high'],
+    ])
+  })
+
+  it('writes only what the object does not hold, such as a value changed before a retry', async () => {
+    const onCreated = vi.fn()
+    const { setValue } = show({
+      onCreated,
+      createObject: vi.fn(async () => ({
+        data: { id: 'o1', values: { status: 'todo', priority: 'low' } },
+      })),
+    })
+    const create = await screen.findByRole('button', { name: 'Create' })
+    fireEvent.submit(create.closest('form') as HTMLFormElement)
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(setValue.mock.calls).toEqual([['r1', 'o1', 'priority', 'high']])
+  })
+
   it('lists the parent classes the way the locale joins a list', async () => {
     // Every class needs a parent and nothing exists yet, so the class stays
     // on the first one and explains what it would need.
@@ -290,6 +336,55 @@ describe('EntityCreateObjectDialog making a copy', () => {
     await waitFor(() => expect(uploadAttachments).toHaveBeenCalledTimes(2))
     expect(copyAttachments).toHaveBeenCalledTimes(1)
   })
+
+  it.each(['First value', ''])(
+    'saves a field changed back to %j after another upload failure',
+    async (finalValue) => {
+      const onCreated = vi.fn()
+      const uploadAttachments = vi
+        .fn(async () => ({}))
+        .mockRejectedValueOnce(new Error('first upload refused'))
+        .mockRejectedValueOnce(new Error('second upload refused'))
+      const { setValue } = show({
+        defaultFields: [{ field: 'description', value: 'First value' }],
+        uploadAttachments,
+        onCreated,
+        createObject: vi.fn(async () => ({
+          data: { id: 'o1', values: { description: 'First value' } },
+        })),
+      })
+      const input = document.querySelector(
+        'input[type="file"]'
+      ) as HTMLInputElement
+      fireEvent.change(input, {
+        target: { files: [new File(['x'], 'extra.txt')] },
+      })
+      await submit()
+      await screen.findByText('first upload refused')
+      fireEvent.change(screen.getByDisplayValue('First value'), {
+        target: { value: 'Second value' },
+      })
+      await submit()
+      await screen.findByText('second upload refused')
+      expect(setValue).toHaveBeenLastCalledWith(
+        'r1',
+        'o1',
+        'description',
+        'Second value'
+      )
+      fireEvent.change(screen.getByDisplayValue('Second value'), {
+        target: { value: finalValue },
+      })
+      await submit()
+      await waitFor(() => expect(onCreated).toHaveBeenCalled())
+      expect(setValue).toHaveBeenLastCalledWith(
+        'r1',
+        'o1',
+        'description',
+        finalValue
+      )
+    }
+  )
 
   it('copies nothing for a new item that is no copy', async () => {
     const copyAttachments = vi.fn(async (..._args: unknown[]) => ({}))
