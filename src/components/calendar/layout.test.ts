@@ -490,18 +490,19 @@ describe('fitEntries', () => {
     expect(fitEntries([chips(25)], 99, 20)).toEqual({ shown: [1], hidden: 24 })
   })
 
-  it('gives every group one entry before any takes a second', () => {
-    expect(fitEntries([bars(6), chips(6)], 118, 20)).toEqual({
-      shown: [2, 1],
-      hidden: 9,
+  it('draws none after one left out, though a shorter one would fit', () => {
+    // 28 of the 158 are left once three are drawn: too few for a fourth.
+    expect(fitEntries([chips(4), bars(2)], 178, 20)).toEqual({
+      shown: [3, 0],
+      hidden: 3,
     })
-    expect(fitEntries([bars(2), chips(3), bars(1)], 155, 20)).toEqual({
-      shown: [2, 1, 1],
-      hidden: 2,
+    expect(fitEntries([bars(6), chips(6)], 118, 20)).toEqual({
+      shown: [3, 0],
+      hidden: 9,
     })
   })
 
-  it('gives a later group the room an earlier one has no entries left for', () => {
+  it('gives a later group the room past the whole of an earlier one', () => {
     expect(fitEntries([bars(1), chips(6)], 130, 20)).toEqual({
       shown: [1, 2],
       hidden: 4,

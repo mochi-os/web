@@ -126,6 +126,8 @@ export interface AttachmentComposerProps {
    * cells are its own shape, and after the rows it would sit alone on a line.
    */
   addSlot?: ReactNode
+  /** Drawn before the first item, such as the map a post shows its photos after. */
+  leadSlot?: ReactNode
   /** Offered when `state` is `error`. */
   onRetry?: () => void
   /**
@@ -151,6 +153,7 @@ export function AttachmentComposer({
   groupMedia = false,
   blockLabels,
   addSlot,
+  leadSlot,
   onRetry,
   onCaption,
   className,
@@ -190,7 +193,7 @@ export function AttachmentComposer({
     canMove: groupMedia ? sameBlock : undefined,
   })
 
-  if (items.length === 0 && !addSlot) return null
+  if (items.length === 0 && !addSlot && !leadSlot) return null
 
   const canDrag = reorderable && items.length > 1
   const removable = state !== 'uploading' && Boolean(onRemove)
@@ -264,6 +267,7 @@ export function AttachmentComposer({
         className={groupClass}
         {...getGroupProps()}
       >
+        {leadSlot}
         {order.flatMap((index, position) => {
           const item = items[index]
           const FileIcon = getFileIcon(item.type)

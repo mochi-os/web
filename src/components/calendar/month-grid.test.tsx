@@ -770,41 +770,25 @@ describe('MonthGrid day stacking', () => {
     expect(groups(container, '2026-09-22')).toEqual([['retreat', 'flight']])
   })
 
-  it('keeps one of every group in view, then fills the day from its top', () => {
-    const long = (key: string) => ({
-      key,
-      title: key,
-      colour: '#16a34a',
-      start: day(22, 0),
-      finish: day(24, 0),
-      allday: true,
-      date: '2026-09-22',
-    })
-    const events = [
-      long('long0'),
-      long('long1'),
-      timed('a', 23, 9),
-      timed('b', 23, 10),
-      timed('c', 23, 11),
-      ...holidays(1),
-    ]
-    // 155 pixels less 20 for the count: one of each takes 96, and the second
-    // carried line 28 of the 39 left.
-    expect(groups(draw(events, 180, 'last').container, '2026-09-23')).toEqual([
-      ['long0', 'long1'],
-      ['a'],
-      ['holiday0'],
+  it('leaves out what follows the first event with no room, in the order of the list', () => {
+    const { container } = draw([...holidays(4), timed('standup', 23, 9)], 150)
+    // 125 pixels less 20 for the count hold three all-day ones.
+    expect(groups(container, '2026-09-23')).toEqual([
+      ['holiday0', 'holiday1', 'holiday2'],
     ])
     expect(screen.getByRole('button', { name: '+2' })).toBeTruthy()
-  })
-
-  it('keeps a timed event in view beneath more all-day ones than fit', () => {
-    const { container } = draw([...holidays(4), timed('standup', 23, 9)], 150)
-    // 125 pixels less 20 for the count and 40 for the timed one.
-    expect(groups(container, '2026-09-23')).toEqual([
-      ['holiday0', 'holiday1'],
-      ['standup'],
+    cleanup()
+    // Three timed ones, which leave room for an all-day one but not for the
+    // timed one before it.
+    const last = draw(
+      [...holidays(2), ...[9, 10, 11, 12].map((hour) => timed(`at${hour}`, 23, hour))],
+      202,
+      'last'
+    )
+    expect(groups(last.container, '2026-09-23')).toEqual([
+      ['at9', 'at10', 'at11'],
     ])
+    expect(screen.getByRole('button', { name: '+3' })).toBeTruthy()
   })
 
   it('draws a whole day where there is room for it', () => {

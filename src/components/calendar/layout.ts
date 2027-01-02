@@ -476,9 +476,9 @@ export interface Stacked {
 /**
  * How many entries of each group a cell with `room` pixels draws whole, and
  * how many that leaves out; where any are, a line `more` pixels tall beneath
- * them says so, and has its room set aside first. Every group gets one entry
- * before any gets a second, and what room is left then goes to the groups in
- * order.
+ * them says so, and has its room set aside first. The entries drawn are the
+ * day's first, in order: none follows one left out, however short, so the
+ * line counts what comes after them. Only a held entry is drawn past that.
  */
 export function fitEntries(
   groups: Stacked[],
@@ -494,16 +494,12 @@ export function fitEntries(
     room -
     more -
     groups.reduce((sum, group, index) => sum + shown[index] * group.line, 0)
-  const add = (index: number, most: number) => {
-    const { count, line } = groups[index]
+  for (const [index, { count, line }] of groups.entries()) {
     const fits = Math.max(0, Math.floor(left / line))
-    const added = Math.min(count - shown[index], most, fits)
+    const added = Math.min(count - shown[index], fits)
     shown[index] += added
     left -= added * line
+    if (shown[index] < count) break
   }
-  groups.forEach((_, index) => {
-    if (shown[index] === 0) add(index, 1)
-  })
-  groups.forEach((_, index) => add(index, Infinity))
   return { shown, hidden: count - shown.reduce((sum, each) => sum + each, 0) }
 }

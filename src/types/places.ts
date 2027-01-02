@@ -13,9 +13,14 @@ export interface PlaceData {
   category?: string
 }
 
+/** Whether a post draws its place's map; it does unless this is false. */
+interface Mapped {
+  map?: boolean
+}
+
 export interface PostData {
-  checkin?: PlaceData
-  travelling?: { origin: PlaceData; destination: PlaceData }
+  checkin?: PlaceData & Mapped
+  travelling?: { origin: PlaceData; destination: PlaceData } & Mapped
   memory?: { year: number; years_ago: number }
   rss?: {
     title: string

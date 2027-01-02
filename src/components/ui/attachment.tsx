@@ -260,18 +260,31 @@ function AttachmentGroup({
 }
 
 /**
- * Width of one cell of a tile grid. The column count follows the grid's own
- * width (the composer makes it a size container), about 6rem a cell and three
- * at the fewest, so a row of photos fills the composer instead of leaving a
- * gutter at its end. The gap it subtracts is the grid's `gap-2`, read through
- * `--spacing` because a theme scales that unit: change the two together.
+ * How many columns a tile grid has. The count follows the grid's own width
+ * (the composer makes it a size container), about 6rem a cell and three at the
+ * fewest, so a row of photos fills the composer instead of leaving a gutter at
+ * its end.
  */
-const tileCellClass =
-  '[--columns:3] @min-[21.5rem]:[--columns:4] @min-[32rem]:[--columns:5] @min-[38.5rem]:[--columns:6] @min-[45rem]:[--columns:7] @min-[51.5rem]:[--columns:8] @min-[58rem]:[--columns:9] @min-[64.5rem]:[--columns:10] w-[calc((100%_-_(var(--columns)_-_1)_*_var(--spacing)_*_2)_/_var(--columns))]'
+const tileColumnsClass =
+  '[--columns:3] @min-[21.5rem]:[--columns:4] @min-[32rem]:[--columns:5] @min-[38.5rem]:[--columns:6] @min-[45rem]:[--columns:7] @min-[51.5rem]:[--columns:8] @min-[58rem]:[--columns:9] @min-[64.5rem]:[--columns:10]'
+
+/**
+ * Width of one cell of a tile grid. The gap it subtracts is the grid's
+ * `gap-2`, read through `--spacing` because a theme scales that unit: change
+ * the two together.
+ */
+const tileCellClass = `${tileColumnsClass} w-[calc((100%_-_(var(--columns)_-_1)_*_var(--spacing)_*_2)_/_var(--columns))]`
 
 /** The round controls and markers over a tile's preview. */
 const tileControlClass =
   'grid size-6 place-items-center rounded-full backdrop-blur-sm'
+
+/**
+ * A control revealed on hover where there is a pointer, always visible where
+ * there is not — a tap has no hover state to reveal it with.
+ */
+const tileRevealedClass =
+  'bg-black/55 text-white opacity-0 transition hover:bg-black/80 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-white group-hover/tile:opacity-100 [@media(hover:none)]:opacity-100'
 
 type AttachmentTileProps = Omit<React.ComponentProps<'div'>, 'children'> & {
   /**
@@ -356,10 +369,6 @@ function AttachmentTile({
   // Files still queued behind the one on the wire are dimmed, so the order the
   // upload is working through is legible without reading a single number.
   const waiting = progress?.state === 'waiting'
-  // Revealed on hover where there is a pointer, always visible where there is
-  // not — a tap has no hover state to reveal it with.
-  const revealedClass =
-    'bg-black/55 text-white opacity-0 transition hover:bg-black/80 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-white group-hover/tile:opacity-100 [@media(hover:none)]:opacity-100'
   const filledClass = 'bg-primary text-primary-foreground'
   return (
     <div
@@ -486,7 +495,7 @@ function AttachmentTile({
             aria-label={removeLabel}
             className={cn(
               tileControlClass,
-              revealedClass,
+              tileRevealedClass,
               'absolute top-1.5 right-1.5'
             )}
           >
@@ -507,7 +516,7 @@ function AttachmentTile({
                     filledClass,
                     'hover:bg-primary/85 focus-visible:outline-2 focus-visible:outline-white'
                   )
-                : revealedClass,
+                : tileRevealedClass,
               'absolute right-1.5 bottom-1.5'
             )}
           >
@@ -536,6 +545,55 @@ function AttachmentTile({
           />
         )}
       </div>
+    </div>
+  )
+}
+
+/**
+ * A cell of a tile grid two columns wide and as tall as the tiles beside it,
+ * filled by what it is given rather than by a file's preview. `label` names it
+ * and, like `removeLabel`, comes translated.
+ */
+function AttachmentWideTile({
+  label,
+  onRemove,
+  removeLabel,
+  className,
+  children,
+  ...props
+}: React.ComponentProps<'div'> & {
+  label: string
+  onRemove?: () => void
+  removeLabel?: string
+}) {
+  return (
+    <div
+      role='group'
+      aria-label={label}
+      data-slot='attachment-wide-tile'
+      className={cn(
+        'group/tile bg-muted relative shrink-0 overflow-hidden rounded-xl border',
+        tileColumnsClass,
+        'h-[calc((100cqw_-_(var(--columns)_-_1)_*_var(--spacing)_*_2)_/_var(--columns))] w-[calc((100%_-_(var(--columns)_-_1)_*_var(--spacing)_*_2)_/_var(--columns)_*_2_+_var(--spacing)_*_2)]',
+        className
+      )}
+      {...props}
+    >
+      {children}
+      {onRemove && (
+        <button
+          type='button'
+          onClick={onRemove}
+          aria-label={removeLabel}
+          className={cn(
+            tileControlClass,
+            tileRevealedClass,
+            'absolute top-1.5 right-1.5'
+          )}
+        >
+          <X className='size-3.5' strokeWidth={2.5} />
+        </button>
+      )}
     </div>
   )
 }
@@ -575,6 +633,7 @@ export {
   AttachmentAddTile,
   AttachmentProgress,
   AttachmentTile,
+  AttachmentWideTile,
   AttachmentGroup,
   AttachmentMedia,
   AttachmentContent,
